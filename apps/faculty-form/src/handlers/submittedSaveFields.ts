@@ -36,24 +36,11 @@ function invalidDate(): never {
   throw new RangeError('Invalid submitted date');
 }
 
-function isValidCalendarDate(value: string) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) return false;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-  const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  return month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth[month - 1];
-}
-
 export function toSubmittedCalendarDate(value: string | null | undefined): string | null {
   if (value == null) return null;
-  if (isValidCalendarDate(value)) return value;
-
-  const instant = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i;
-  const match = instant.exec(value);
-  if (!match || !isValidCalendarDate(match[1])) return invalidDate();
+  const dateOnly = new Date(`${value}T00:00:00Z`);
+  if (!Number.isNaN(dateOnly.getTime()) && dateOnly.toISOString().slice(0, 10) === value) return value;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return invalidDate();
 
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return invalidDate();
@@ -80,8 +67,12 @@ export function getSubmittedItemChanges(baseline: CourseItem, current: CourseIte
   const entries = Object.entries(SUBMITTED_EDITABLE_ITEM_FIELDS) as [EditableCourseItemField, EditableWireField][];
 
   for (const [courseField, wireField] of entries) {
-    const previousValue = normalizedItemValue(courseField, baseline[courseField]);
-    const currentValue = normalizedItemValue(courseField, current[courseField]);
+    const baselineValue = baseline[courseField];
+    const currentItemValue = current[courseField];
+    if (Object.is(baselineValue, currentItemValue)) continue;
+
+    const previousValue = normalizedItemValue(courseField, baselineValue);
+    const currentValue = normalizedItemValue(courseField, currentItemValue);
     if (!Object.is(previousValue, currentValue)) {
       Object.assign(changes, { [wireField]: currentValue });
     }
@@ -101,19 +92,17 @@ export function getSubmittedHeaderChanges(
   const currentNotes = current.submissionNotes == null || current.submissionNotes === '' ? null : current.submissionNotes;
   if (!Object.is(baselineNotes, currentNotes)) changes.submission_notes = currentNotes;
 
-  const baselineDate = toSubmittedCalendarDate(baseline.neededByDate);
-  const currentDate = toSubmittedCalendarDate(current.neededByDate);
-  if (!Object.is(baselineDate, currentDate)) changes.needed_by_date = currentDate;
+  if (!Object.is(baseline.neededByDate, current.neededByDate)) {
+    const baselineDate = toSubmittedCalendarDate(baseline.neededByDate);
+    const currentDate = toSubmittedCalendarDate(current.neededByDate);
+    if (!Object.is(baselineDate, currentDate)) changes.needed_by_date = currentDate;
+  }
 
   return changes;
 }
 
-export function createSubmittedItemData(
-  item: CourseItem,
-  displayOrder: number,
-  folderName?: string,
-): SubmittedSaveCreateItemData {
-  const transformed = transformItemForBackend(item, displayOrder, folderName);
+export function createSubmittedItemData(item: CourseItem): SubmittedSaveCreateItemData {
+  const transformed = transformItemForBackend(item, 0);
   const data = transformed.resource_data;
 
   return {
@@ -149,20 +138,20 @@ export function createSubmittedItemData(
     copy: data.copy ?? null,
     temporary_location_id: data.temporaryLocationId ?? null,
     permanent_location_id: data.permanentLocationId ?? null,
-    eds: {
-      dbId: data.eds?.dbId ?? null,
-      an: data.eds?.an ?? null,
-      plink: data.eds?.plink ?? null,
-    },
-    temporary_location: {
-      id: data.temporaryLocationObject?.id ?? null,
-      name: data.temporaryLocationObject?.name ?? null,
-      code: data.temporaryLocationObject?.code ?? null,
-    },
-    permanent_location: {
-      id: data.permanentLocationObject?.id ?? null,
-      name: data.permanentLocationObject?.name ?? null,
-      code: data.permanentLocationObject?.code ?? null,
-    },
+    eds: data.eds ? {
+      dbId: data.eds.dbId ?? null,
+      an: data.eds.an ?? null,
+      plink: data.eds.plink ?? null,
+    } : null,
+    temporary_location: data.temporaryLocationObject ? {
+      id: data.temporaryLocationObject.id ?? null,
+      name: data.temporaryLocationObject.name ?? null,
+      code: data.temporaryLocationObject.code ?? null,
+    } : null,
+    permanent_location: data.permanentLocationObject ? {
+      id: data.permanentLocationObject.id ?? null,
+      name: data.permanentLocationObject.name ?? null,
+      code: data.permanentLocationObject.code ?? null,
+    } : null,
   };
 }

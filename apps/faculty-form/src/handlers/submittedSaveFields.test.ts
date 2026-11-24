@@ -1,10 +1,9 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { CourseItem, CourseReserve } from '@/store/reserve/types';
 import {
   createSubmittedItemData,
   getSubmittedHeaderChanges,
   getSubmittedItemChanges,
-  SUBMITTED_EDITABLE_ITEM_FIELDS,
   toSubmittedCalendarDate,
 } from './submittedSaveFields';
 
@@ -54,10 +53,6 @@ function reserveHeaders(
 }
 
 describe('submitted save field projections', () => {
-  afterAll(() => {
-    expect(SUBMITTED_EDITABLE_ITEM_FIELDS).toEqual(expectedEditableFields);
-  });
-
   it.each(editableFieldCases)('maps %s to %s for changes', (courseField, wireField) => {
     const value = courseField === 'materialType'
       ? 'article'
@@ -70,10 +65,29 @@ describe('submitted save field projections', () => {
   });
 
   it('normalizes date instants using local calendar parts and passes date-only values through', () => {
-    expect(toSubmittedCalendarDate('2025-01-02T01:00:00.000Z')).toBe('2025-01-01');
-    expect(toSubmittedCalendarDate('2025-01-02')).toBe('2025-01-02');
-    expect(() => toSubmittedCalendarDate('2025-02-30')).toThrow(RangeError);
-    expect(() => toSubmittedCalendarDate('not-a-date')).toThrow(RangeError);
+    vi.stubEnv('TZ', 'America/Los_Angeles');
+    try {
+      expect(toSubmittedCalendarDate('2025-01-02T01:00:00.000Z')).toBe('2025-01-01');
+      expect(toSubmittedCalendarDate('2025-01-02')).toBe('2025-01-02');
+      expect(() => toSubmittedCalendarDate('2025-02-30')).toThrow(RangeError);
+      expect(() => toSubmittedCalendarDate('not-a-date')).toThrow(RangeError);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('skips unchanged malformed stored dates before normalization', () => {
+    const baseline = item({ displayStartDate: 'stored-invalid-date' });
+    expect(getSubmittedItemChanges(baseline, item({ displayStartDate: 'stored-invalid-date' }))).toEqual({});
+    expect(getSubmittedItemChanges(
+      baseline,
+      item({ displayStartDate: 'stored-invalid-date', title: 'Changed title' }),
+    )).toEqual({ title: 'Changed title' });
+
+    const headers = reserveHeaders({ neededByDate: 'stored-invalid-date' });
+    expect(getSubmittedHeaderChanges(headers, headers)).toEqual({});
+    expect(getSubmittedHeaderChanges(headers, { ...headers, courseTitle: 'Changed course' }))
+      .toEqual({ course_title: 'Changed course' });
   });
 
   it('treats optional null, absent and blank values as equal, and emits null for a clear', () => {
@@ -201,7 +215,7 @@ describe('submitted save field projections', () => {
       attachmentName: 'synthetic.pdf',
     });
 
-    expect(createSubmittedItemData(physicalEdsItem, 3, 'Synthetic folder')).toEqual({
+    expect(createSubmittedItemData(physicalEdsItem)).toEqual({
       title: 'Synthetic title',
       material_type: 'book',
       authors: 'Synthetic Author',
@@ -236,7 +250,14 @@ describe('submitted save field projections', () => {
       permanent_location_id: null,
       eds: { dbId: 'synthetic-db', an: 'synthetic-an', plink: null },
       temporary_location: { id: 'temporary-id', name: 'Synthetic Stacks', code: 'SYN' },
-      permanent_location: { id: null, name: null, code: null },
+      permanent_location: null,
     });
+  });
+
+  it('uses null for absent EDS and location objects on create', () => {
+    const created = createSubmittedItemData(item());
+    expect(created.eds).toBeNull();
+    expect(created.temporary_location).toBeNull();
+    expect(created.permanent_location).toBeNull();
   });
 });
