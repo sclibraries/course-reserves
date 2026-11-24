@@ -1,24 +1,19 @@
 import { useSortable } from '@dnd-kit/sortable';
 import { useDndContext } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Card, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { 
-  DropdownMenu, 
-  DropdownMenuContent, 
-  DropdownMenuItem, 
-  DropdownMenuTrigger 
-} from "@/components/ui/dropdown-menu";
 import { StatusBadge } from "@/components/StatusBadge";
-import { GripVertical, Edit2, ArrowUp, ArrowDown, FolderPlus, FolderMinus } from "lucide-react";
-import { DeleteItemDialog } from './DeleteItemDialog';
+import { GripVertical } from "lucide-react";
 import { ItemDropZones } from './ListDropZones';
+import { SortableItemActions } from './SortableItemActions';
+import { canEditItem } from '@/utils/submittedEditCapabilities';
 import type { CourseItem, CourseFolder } from "../store/courseReservesStore";
 import type { DiscoveryRecordReference } from '@/hooks/useOpenDiscoveryRecord';
 
 interface SortableItemProps {
   item: CourseItem;
+  requestCanEdit?: boolean;
   isNew?: boolean;
   index: number;
   positionLabel?: string;
@@ -38,6 +33,7 @@ interface SortableItemProps {
 
 export const SortableItem = ({ 
   item, 
+  requestCanEdit = true,
   isNew = false,
   index, 
   positionLabel,
@@ -78,7 +74,8 @@ export const SortableItem = ({
   };
   const isMoveUpDisabled = canMoveUp === undefined ? index <= 0 : !canMoveUp;
   const isMoveDownDisabled = canMoveDown === undefined ? index >= totalItems - 1 : !canMoveDown;
-  const edsRecord = item.eds?.dbId && item.eds.an ? item.eds : undefined;
+  const canEdit = canEditItem(requestCanEdit, item, 'edit');
+  const canDelete = canEditItem(requestCanEdit, item, 'delete');
 
   return (
     <Card
@@ -164,114 +161,21 @@ export const SortableItem = ({
             )}
           </div>
 
-          {/* Action buttons */}
-          <div className="flex flex-col gap-1">
-            {edsRecord && onViewFullRecord && (
-              <Button
-                variant="link"
-                size="sm"
-                className="h-auto p-0"
-                onClick={() => onViewFullRecord(edsRecord)}
-              >
-                View full record
-              </Button>
-            )}
-            {/* Folder management buttons */}
-            <div className="flex gap-1">
-              {/* Add to folder or remove from folder */}
-              {item.folderId ? (
-                // Item is in a folder - show remove button
-                onRemoveFromFolder && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 w-7 p-0 text-orange-600 hover:text-orange-700 hover:bg-orange-100"
-                    onClick={() => onRemoveFromFolder(item.id)}
-                    title="Remove from folder"
-                  >
-                    <FolderMinus className="h-3 w-3" />
-                  </Button>
-                )
-              ) : (
-                // Item is not in a folder - show add to folder dropdown
-                availableFolders.length > 0 && onAddToFolder && (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-7 w-7 p-0 text-blue-600 hover:text-blue-700 hover:bg-blue-100"
-                        title="Add to folder"
-                      >
-                        <FolderPlus className="h-3 w-3" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-48">
-                      {availableFolders.map((folder) => (
-                        <DropdownMenuItem
-                          key={folder.id}
-                          onClick={() => onAddToFolder(item.id, folder.id)}
-                          className="cursor-pointer"
-                        >
-                          {folder.title}
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                )
-              )}
-            </div>
-            
-            {/* Precision ordering buttons */}
-            <div className="flex gap-1">
-              {onMoveUp && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 w-7 p-0 disabled:cursor-not-allowed disabled:opacity-50"
-                  onClick={onMoveUp}
-                  disabled={isMoveUpDisabled}
-                  title="Move up"
-                >
-                  <ArrowUp className="h-3 w-3" />
-                </Button>
-              )}
-              {onMoveDown && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 w-7 p-0 disabled:cursor-not-allowed disabled:opacity-50"
-                  onClick={onMoveDown}
-                  disabled={isMoveDownDisabled}
-                  title="Move down"
-                >
-                  <ArrowDown className="h-3 w-3" />
-                </Button>
-              )}
-            </div>
-            
-            {/* Edit button */}
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 w-7 p-0"
-              onClick={() => onEdit(item)}
-              title="Edit item"
-            >
-              <Edit2 className="h-3 w-3" />
-            </Button>
-            
-            {/* Delete button */}
-            {onDelete && (
-              <DeleteItemDialog
-                itemTitle={item.title}
-                onDelete={() => onDelete(item.id)}
-                onMoveOutOfFolder={item.folderId && onRemoveFromFolder
-                  ? () => onRemoveFromFolder(item.id)
-                  : undefined}
-              />
-            )}
-          </div>
+          <SortableItemActions
+            item={item}
+            canEdit={canEdit}
+            canDelete={canDelete}
+            onEdit={onEdit}
+            onDelete={onDelete}
+            onViewFullRecord={onViewFullRecord}
+            onMoveUp={onMoveUp}
+            onMoveDown={onMoveDown}
+            isMoveUpDisabled={isMoveUpDisabled}
+            isMoveDownDisabled={isMoveDownDisabled}
+            availableFolders={availableFolders}
+            onAddToFolder={onAddToFolder}
+            onRemoveFromFolder={onRemoveFromFolder}
+          />
         </div>
       </CardHeader>
       {active && <ItemDropZones item={item} />}

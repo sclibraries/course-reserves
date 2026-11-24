@@ -1,6 +1,7 @@
 import React from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { notify } from '@/services/notify';
+import { getSafeErrorFeedback, notify } from '@/services/notify';
+import { CommunicationsAPI, type CreateMessageRequest } from '@/services/api/communications';
 import { Button } from '@/components/ui/button';
 import { useSubmissionEditor } from '@/hooks/useSubmissionEditor';
 import { usePreviousCourseDetection } from '@/hooks/usePreviousCourseDetection';
@@ -9,6 +10,7 @@ import { useSubmissionEditorDrafts } from '@/hooks/useSubmissionEditorDrafts';
 import { useSubmissionLock } from '@/hooks/useSubmissionLock';
 import { hasLocalMaterialEdits } from '@/store/reserve/submissionRefetchMerge';
 import { SubmissionLockBanner } from '@/components/SubmissionLockBanner';
+import { ItemLockNotice } from '@/components/ItemLockNotice';
 import { useReserveStore } from '@/store/useReserveStore';
 import { EMPTY_ADDED_MATERIALS, useAddedMaterialsVisitStore } from '@/store/addedMaterialsVisitStore';
 import { useUnsavedChangesWarning } from '@/hooks/useUnsavedChangesWarning';
@@ -65,6 +67,18 @@ const SubmissionEditor = () => {
     }
   }, [id]);
   const { isReadOnly, lockInfo } = useSubmissionLock(reserve, { onRefocus: refetchSubmission });
+  const handleItemMessage = async (data: CreateMessageRequest) => {
+    const submissionUuid = reserve.submissionUuid ?? id;
+    if (!submissionUuid) return;
+    try {
+      await new CommunicationsAPI().createMessage(submissionUuid, data);
+      notify.success('Message sent to library staff');
+    } catch (error) {
+      const feedback = getSafeErrorFeedback(error, "Couldn't send the message");
+      notify.error(feedback.message, { reference: feedback.reference });
+      throw error;
+    }
+  };
 
   const draftSync = useSubmissionEditorDrafts(id, reserve, !!user, isReadOnly, navigate);
   const {
@@ -190,6 +204,13 @@ const SubmissionEditor = () => {
                   Your unsaved changes could not be saved because library staff are working on this submission.
                 </p>
               )}
+            </div>
+          )}
+          {reserve.items.some((item) => item.lock?.locked) && (
+            <div className="mb-6 space-y-3">
+              {reserve.items.filter((item) => item.lock?.locked).map((item) => (
+                <ItemLockNotice key={item.id} item={item} onSubmit={handleItemMessage} />
+              ))}
             </div>
           )}
           <fieldset disabled={isReadOnly} className="space-y-6 border-0 p-0 m-0 min-w-0 disabled:opacity-70">

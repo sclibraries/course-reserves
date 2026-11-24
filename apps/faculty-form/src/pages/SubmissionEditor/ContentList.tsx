@@ -49,6 +49,7 @@ export default function ContentList({
   const {
     id,
     reserve,
+    isReadOnly,
     hasPreviousOffering,
     addedMaterials,
     itemHandlers,
@@ -197,6 +198,7 @@ export default function ContentList({
                     <SortableItem
                       key={contentItem.item.id}
                       item={contentItem.item}
+                      requestCanEdit={reserve.canEdit !== false && !isReadOnly}
                       onViewFullRecord={openDiscoveryRecord}
                       isNew={addedMaterials.some((added) => added.id === contentItem.item.id)}
                       index={contentItem.position}
