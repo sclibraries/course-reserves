@@ -3,7 +3,6 @@
 namespace app\services;
 
 use Yii;
-use app\models\FacultySubmission;
 use app\models\SubmissionNewResource;
 
 /** Expires and checks the locked items named by one faculty save. */
@@ -34,14 +33,6 @@ class FacultyItemLockConflict
     public function check(array $context, array $operations, $now)
     {
         $this->requireTransaction();
-        if (!isset($context['submission'], $context['items'], $context['item_attributes'], $context['evidence'])
-            || !isset($context['grouping']['folders'], $context['grouping']['containers'])
-            || !($context['submission'] instanceof FacultySubmission)
-            || !is_array($context['items']) || !is_array($context['item_attributes'])
-            || !is_array($context['evidence'])
-            || !is_array($context['grouping']['folders']) || !is_array($context['grouping']['containers'])) {
-            throw new \LogicException('Faculty save context is missing locked item data.');
-        }
         $foldersById = array_column($context['grouping']['folders'], null, 'folder_id');
         $items = [];
 
@@ -52,21 +43,10 @@ class FacultyItemLockConflict
 
             $kind = $operation['kind'];
             $id = (int)$operation['id'];
-            if (!isset($context['items'][$kind]) || !is_array($context['items'][$kind])
-                || !array_key_exists($id, $context['items'][$kind])) {
+            if (!isset($context['items'][$kind][$id])) {
                 throw new \DomainException('item_not_found');
             }
-            if (!isset($context['item_attributes'][$kind]) || !is_array($context['item_attributes'][$kind])
-                || !array_key_exists($id, $context['item_attributes'][$kind])
-                || !is_array($context['item_attributes'][$kind][$id])
-                || !isset($context['evidence'][$kind]) || !is_array($context['evidence'][$kind])
-                || !isset($context['evidence'][$kind][$id]) || !is_array($context['evidence'][$kind][$id])
-                || !isset($context['grouping']['containers'][$kind])
-                || !is_array($context['grouping']['containers'][$kind])
-                || !array_key_exists($id, $context['grouping']['containers'][$kind])) {
-                throw new \LogicException('Faculty save context is missing locked item data.');
-            }
-            if (array_diff(
+            if (!isset($context['evidence'][$kind][$id]) || array_diff(
                 ['open_run', 'publication_history', 'published', 'open_review'],
                 array_keys($context['evidence'][$kind][$id])
             )) {
@@ -74,11 +54,6 @@ class FacultyItemLockConflict
             }
 
             $folderId = $context['grouping']['containers'][$kind][$id];
-            if ($folderId !== null && (!isset($foldersById[$folderId])
-                || !array_key_exists('ambiguous', $foldersById[$folderId]))) {
-                throw new \LogicException('Faculty save context is missing folder grouping.');
-            }
-
             $items[] = [
                 'operation' => $operation,
                 'kind' => $kind,
@@ -144,9 +119,6 @@ class FacultyItemLockConflict
                 'SELECT * FROM submission_new_resources WHERE id = :id FOR UPDATE',
                 [':id' => $id]
             )->one();
-            if (!$item) {
-                throw new \DomainException('item_not_found');
-            }
             $context['items'][$kind][$id] = $item;
             $context['item_attributes'][$kind][$id] = $item->getAttributes();
             return;
@@ -156,9 +128,6 @@ class FacultyItemLockConflict
             'SELECT * FROM submission_reuse_resources WHERE id = :id FOR UPDATE',
             [':id' => $id]
         )->queryOne();
-        if (!$item) {
-            throw new \DomainException('item_not_found');
-        }
         $context['items'][$kind][$id] = $item;
         $context['item_attributes'][$kind][$id] = $item;
     }
