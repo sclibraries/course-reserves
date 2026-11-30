@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogFooter,
@@ -12,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useTermsStore } from "@/store/termsStore";
 import { Loader2 } from "lucide-react";
+import { SubmittedCourseDetails } from './SubmittedCourseDetails';
 
 export interface CourseData {
   courseCode: string;
@@ -24,12 +26,13 @@ export interface CourseData {
 interface CourseModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSave: (course: CourseData) => void;
+  onSave: (course: CourseData) => void | boolean;
   initialData?: CourseData;
   isEditing?: boolean;
+  submitted?: boolean;
 }
 
-export const CourseModal = ({ open, onOpenChange, onSave, initialData, isEditing = false }: CourseModalProps) => {
+export const CourseModal = ({ open, onOpenChange, onSave, initialData, isEditing = false, submitted = false }: CourseModalProps) => {
   const { 
     terms, 
     loading, 
@@ -92,7 +95,7 @@ export const CourseModal = ({ open, onOpenChange, onSave, initialData, isEditing
   const validateForm = (): boolean => {
     const newErrors: Record<string, string> = {};
 
-    if (!formData.courseCode.trim()) {
+    if (!submitted && !formData.courseCode.trim()) {
       newErrors.courseCode = "Course code is required";
     }
 
@@ -100,7 +103,7 @@ export const CourseModal = ({ open, onOpenChange, onSave, initialData, isEditing
       newErrors.courseTitle = "Course title is required";
     }
 
-    if (!formData.term.trim()) {
+    if (!submitted && !formData.term.trim()) {
       newErrors.term = "Term is required";
     }
 
@@ -111,7 +114,7 @@ export const CourseModal = ({ open, onOpenChange, onSave, initialData, isEditing
   const handleSave = () => {
     if (!validateForm()) return;
 
-    onSave(formData);
+    if (onSave(formData) === false) return;
     
     // Reset form
     const defaultTerm = getNextTermName();
@@ -148,10 +151,13 @@ export const CourseModal = ({ open, onOpenChange, onSave, initialData, isEditing
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>{isEditing ? 'Edit Course Details' : 'Create New Course Reserve'}</DialogTitle>
+          <DialogDescription className="sr-only">
+            {submitted ? 'Edit the course title and view course details managed by library staff.' : 'Edit course details.'}
+          </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 py-4">
-          <div className="space-y-2">
+          {submitted ? <SubmittedCourseDetails course={formData} /> : <div className="space-y-2">
             <Label htmlFor="courseCode">
               Course Code <span className="text-destructive">*</span>
             </Label>
@@ -166,6 +172,7 @@ export const CourseModal = ({ open, onOpenChange, onSave, initialData, isEditing
               <p className="text-sm text-destructive">{errors.courseCode}</p>
             )}
           </div>
+          }
 
           <div className="space-y-2">
             <Label htmlFor="courseTitle">
@@ -183,6 +190,7 @@ export const CourseModal = ({ open, onOpenChange, onSave, initialData, isEditing
             )}
           </div>
 
+          {!submitted && <>
           <div className="space-y-2">
             <Label htmlFor="section">Section</Label>
             <Input
@@ -260,6 +268,7 @@ export const CourseModal = ({ open, onOpenChange, onSave, initialData, isEditing
               <p className="text-sm text-destructive">{errors.term}</p>
             )}
           </div>
+          </>}
         </div>
 
         <DialogFooter>

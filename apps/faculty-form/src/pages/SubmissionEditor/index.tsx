@@ -19,6 +19,7 @@ import { createAddMaterialHandler } from '@/handlers/addMaterialHandler';
 import { createFolderHandlers, createCourseHandlers } from '@/handlers/folderHandlers';
 import { createDragHandlers } from '@/handlers/dragHandlers';
 import { createSubmissionHandlers } from '@/handlers/submissionHandlers';
+import { canEditItem } from '@/utils/submittedEditCapabilities';
 import { ItemModal } from '@/components/ItemModal';
 import { CourseModal } from '@/components/CourseModal';
 import CorrectionRequiredDialog from '@/components/Communications/CorrectionRequiredDialog';
@@ -66,6 +67,8 @@ const SubmissionEditor = () => {
     }
   }, [id]);
   const { isReadOnly, lockInfo } = useSubmissionLock(reserve, { onRefocus: refetchSubmission });
+  const submitted = reserve?.status === 'submitted';
+  const requestCanEdit = !isReadOnly;
   const handleItemMessage = async (data: CreateMessageRequest) => {
     const submissionUuid = reserve.submissionUuid ?? id;
     if (!submissionUuid) return;
@@ -147,7 +150,18 @@ const SubmissionEditor = () => {
 
   const itemHandlers = createItemHandlers(id!, wrappedAddItem, wrappedUpdateItem, wrappedDeleteItem, wrappedMoveItemInList, wrappedUpdateReserve, isSearching, setEditingItem, setModalOpen);
   const folderHandlers = createFolderHandlers(id!, reserve.folders, wrappedCreateFolder, wrappedUpdateFolder, wrappedDeleteFolder, toggleFolder);
-  const courseHandlers = createCourseHandlers(id!, wrappedUpdateReserve, setCourseModalOpen);
+  const courseHandlers = createCourseHandlers(id!, wrappedUpdateReserve, setCourseModalOpen, submitted, requestCanEdit);
+  const handleSaveItem = (data: Parameters<typeof itemHandlers.handleSaveItem>[0]) => {
+    const currentItem = editingItem && reserve.items.find((item) => item.id === editingItem.id);
+    const canSave = !submitted || (editingItem
+      ? !!currentItem && canEditItem(requestCanEdit, currentItem, 'edit')
+      : requestCanEdit);
+    if (!canSave) {
+      notify.error('This item can no longer be edited.');
+      return false;
+    }
+    return itemHandlers.handleSaveItem(data, editingItem);
+  };
   const dragHandlers = createDragHandlers(id!, wrappedMoveTo, isSearching);
   const submissionHandlers = createSubmissionHandlers(navigate, reserve, organizedContent, setShowSubmitDialog, draftSync);
   const ctxValue = {
@@ -216,9 +230,9 @@ const SubmissionEditor = () => {
           </fieldset>
         </main>
         )}
-        <ItemModal open={modalOpen} onOpenChange={setModalOpen} onSave={(data) => itemHandlers.handleSaveItem(data, editingItem)} initialData={editingItem} showSuccessToast={!isAddMaterialsPage} />
+        <ItemModal open={modalOpen} onOpenChange={setModalOpen} onSave={handleSaveItem} initialData={editingItem} showSuccessToast={!isAddMaterialsPage} submitted={submitted} />
         <SubmitDialog showSubmitDialog={showSubmitDialog} setShowSubmitDialog={setShowSubmitDialog} emailConfirmation={emailConfirmation} setEmailConfirmation={setEmailConfirmation} />
-        <CourseModal open={courseModalOpen} onOpenChange={setCourseModalOpen} onSave={courseHandlers.handleSaveCourse} initialData={{ courseCode: reserve.courseCode, courseTitle: reserve.courseTitle, section: reserve.section, instructors: reserve.instructors, term: reserve.term }} isEditing={true} />
+        <CourseModal open={courseModalOpen} onOpenChange={setCourseModalOpen} onSave={courseHandlers.handleSaveCourse} initialData={{ courseCode: reserve.courseCode, courseTitle: reserve.courseTitle, section: reserve.section, instructors: reserve.instructors, term: reserve.term }} isEditing={true} submitted={submitted} />
         <CorrectionRequiredDialog />
       </div>
     </SubmissionEditorContext.Provider>

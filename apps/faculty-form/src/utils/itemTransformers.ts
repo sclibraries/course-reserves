@@ -1,4 +1,5 @@
 import type { ItemData } from "@/components/ItemModal";
+import { toSubmittedCalendarDate } from "@/handlers/submittedSaveFields";
 
 /**
  * Material type mappings between store and UI formats
@@ -23,6 +24,25 @@ export const MATERIAL_TYPE_FROM_STORE: Record<string, string> = {
   'website': 'Website',
   'other': 'Other'
 };
+
+const UTC_MIDNIGHT_DATE = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.0+)?(?:Z|\+00:00)$/;
+
+function toLocalCalendarDate(value: string): Date {
+  const utcMidnightDate = UTC_MIDNIGHT_DATE.exec(value)?.[1];
+  let calendarDate: string | null;
+  try {
+    calendarDate = toSubmittedCalendarDate(utcMidnightDate ?? value);
+  } catch {
+    return new Date(value);
+  }
+  if (!calendarDate) return new Date(Number.NaN);
+
+  const [year, month, day] = calendarDate.split('-').map(Number);
+  const date = new Date(0);
+  date.setFullYear(year, month - 1, day);
+  date.setHours(0, 0, 0, 0);
+  return date;
+}
 
 /**
  * Transform CourseItem to ItemData format for editing
@@ -60,8 +80,8 @@ export const transformItemForEditing = (courseItem: {
     sourceLink: courseItem.url || '',
     requestType: '',
     publicNote: courseItem.notes || '',
-    displayStartDate: courseItem.displayStartDate ? new Date(courseItem.displayStartDate) : undefined,
-    displayEndDate: courseItem.displayEndDate ? new Date(courseItem.displayEndDate) : undefined,
+    displayStartDate: courseItem.displayStartDate ? toLocalCalendarDate(courseItem.displayStartDate) : undefined,
+    displayEndDate: courseItem.displayEndDate ? toLocalCalendarDate(courseItem.displayEndDate) : undefined,
     hasAttachment: courseItem.hasAttachment,
     attachmentName: courseItem.attachmentName,
     attachmentSize: courseItem.attachmentSize,

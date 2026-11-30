@@ -11,12 +11,13 @@ export type { ItemData } from './itemFormData';
 interface ItemModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSave: (item: ItemData) => void;
+  onSave: (item: ItemData) => void | boolean;
   initialData?: ItemData;
   showSuccessToast?: boolean;
+  submitted?: boolean;
 }
 
-export const ItemModal = ({ open, onOpenChange, onSave, initialData, showSuccessToast = true }: ItemModalProps) => {
+export const ItemModal = ({ open, onOpenChange, onSave, initialData, showSuccessToast = true, submitted = false }: ItemModalProps) => {
   const [formData, setFormData] = useState<ItemData>(createEmptyItemData);
 
   useEffect(() => {
@@ -33,7 +34,7 @@ export const ItemModal = ({ open, onOpenChange, onSave, initialData, showSuccess
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[95vh] w-[95vw] max-w-4xl">
         <DialogHeader><DialogTitle>{initialData ? 'Edit Item' : 'Add Item'}</DialogTitle></DialogHeader>
-        <ItemForm formData={formData} setFormData={setFormData} />
+        <ItemForm formData={formData} setFormData={setFormData} submitted={submitted} />
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button onClick={handleSave}>Save Item</Button>

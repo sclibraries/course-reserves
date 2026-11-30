@@ -14,7 +14,7 @@ import type { ItemData, ItemFormProps } from './itemFormData';
 
 export type { ItemData, ItemFormProps } from './itemFormData';
 
-export default function ItemForm({ formData, setFormData }: ItemFormProps) {
+export default function ItemForm({ formData, setFormData, submitted = false }: ItemFormProps & { submitted?: boolean }) {
   const update = (updates: Partial<ItemData>) => setFormData({ ...formData, ...updates });
   const FieldsComponent = MATERIAL_FIELDS[formData.materialType];
 
@@ -67,10 +67,16 @@ export default function ItemForm({ formData, setFormData }: ItemFormProps) {
             <Label htmlFor="sourceLink">Source Link/URL</Label>
             <Input id="sourceLink" type="url" value={formData.sourceLink} onChange={(event) => update({ sourceLink: event.target.value })} placeholder="https://" />
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="citation">Full Citation</Label>
-            <Textarea id="citation" value={formData.citation} onChange={(event) => update({ citation: event.target.value })} placeholder="Paste or enter the full citation here" rows={4} />
-          </div>
+          {submitted ? (
+            <p className="text-sm text-muted-foreground">
+              Full citations can’t be changed after submission; use this request’s messages to contact library staff about updates.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              <Label htmlFor="citation">Full Citation</Label>
+              <Textarea id="citation" value={formData.citation} onChange={(event) => update({ citation: event.target.value })} placeholder="Paste or enter the full citation here" rows={4} />
+            </div>
+          )}
           <div className="space-y-2">
             <Label>Display Dates (optional)</Label>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

@@ -7,9 +7,9 @@ import { expectNoAxeViolations } from '@/test/expectNoAxeViolations';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-function ControlledItemForm() {
+function ControlledItemForm({ submitted = false }: { submitted?: boolean }) {
   const [formData, setFormData] = useState<ItemData>({ ...createEmptyItemData(), materialType: 'Article' });
-  return <ItemForm formData={formData} setFormData={setFormData} />;
+  return <ItemForm formData={formData} setFormData={setFormData} submitted={submitted} />;
 }
 
 describe('ItemForm', () => {
@@ -30,11 +30,11 @@ describe('ItemForm', () => {
     document.body.innerHTML = '';
   });
 
-  const renderForm = () => {
+  const renderForm = (submitted = false) => {
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
-    act(() => root!.render(<ControlledItemForm />));
+    act(() => root!.render(<ControlledItemForm submitted={submitted} />));
   };
 
   const chooseMaterialType = (materialType: string) => {
@@ -52,6 +52,7 @@ describe('ItemForm', () => {
 
   it('offers Ebook and shows Pages to read only for books and chapters', async () => {
     renderForm();
+    expect(document.querySelector('#citation')).not.toBeNull();
 
     chooseMaterialType('Ebook');
     expect(document.querySelector('#materialType')?.textContent).toContain('Ebook');
@@ -64,5 +65,15 @@ describe('ItemForm', () => {
     expect(document.querySelector('#assignedPages')).not.toBeNull();
     chooseMaterialType('Article');
     expect(document.querySelector('#assignedPages')).toBeNull();
+  });
+
+  it('hides Full Citation on submitted requests and explains how to contact library staff', async () => {
+    renderForm(true);
+
+    expect(document.querySelector('#citation')).toBeNull();
+    expect(document.body.textContent).toContain(
+      'Full citations can’t be changed after submission; use this request’s messages to contact library staff about updates.',
+    );
+    await expectNoAxeViolations(container!);
   });
 });

@@ -63,14 +63,20 @@ export const createFolderHandlers = (
 export const createCourseHandlers = (
   reserveId: string,
   updateReserve: (id: string, updates: Partial<CourseReserve>) => void,
-  setCourseModalOpen: (open: boolean) => void
+  setCourseModalOpen: (open: boolean) => void,
+  submitted = false,
+  requestCanEdit = true
 ) => {
   const handleEditCourse = () => {
     setCourseModalOpen(true);
   };
 
   const handleSaveCourse = (courseData: CourseData) => {
-    updateReserve(reserveId, {
+    if (submitted && !requestCanEdit) {
+      notify.error('This request can no longer be edited.');
+      return false;
+    }
+    updateReserve(reserveId, submitted ? { courseTitle: courseData.courseTitle } : {
       courseCode: courseData.courseCode,
       courseTitle: courseData.courseTitle,
       section: courseData.section,
@@ -79,6 +85,7 @@ export const createCourseHandlers = (
     });
     setCourseModalOpen(false);
     notify.success('Course details updated');
+    return true;
   };
 
   return {

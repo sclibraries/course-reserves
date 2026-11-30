@@ -31,8 +31,7 @@ describe('ItemModal', () => {
     document.body.innerHTML = '';
   });
 
-  const renderModal = (initialData?: ItemData) => {
-    const onSave = vi.fn();
+  const renderModal = (initialData?: ItemData, onSave = vi.fn(), onOpenChange = vi.fn()) => {
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -41,7 +40,7 @@ describe('ItemModal', () => {
       root!.render(
         <ItemModal
           open={true}
-          onOpenChange={() => undefined}
+          onOpenChange={onOpenChange}
           onSave={onSave}
           initialData={initialData}
         />
@@ -110,6 +109,33 @@ describe('ItemModal', () => {
 
     expect(onSave).not.toHaveBeenCalled();
     expect(notify.error).toHaveBeenCalledWith('Item title is required.');
+  });
+
+  it('keeps the modal open and reports an error when the current capability refuses a save', () => {
+    const onOpenChange = vi.fn();
+    const onSave = vi.fn(() => {
+      notify.error('This item can no longer be edited.');
+      return false;
+    });
+    renderModal({
+      materialType: 'Book',
+      title: 'Synthetic title',
+      author: 'A. Example',
+      citation: '',
+      sourceLink: '',
+      requestType: 'link-physical',
+      publicNote: '',
+    }, onSave, onOpenChange);
+    fillInput('#title', 'Edited while the modal was open');
+
+    saveItem();
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(notify.error).toHaveBeenCalledWith('This item can no longer be edited.');
+    expect(notify.success).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect((document.querySelector('#title') as HTMLInputElement).value).toBe('Edited while the modal was open');
   });
 
   it('creates a print item from the empty form using the visible controls', () => {
