@@ -2,6 +2,7 @@
 
 require_once __DIR__ . '/../_support/Api109FunctionalCest.php';
 require_once __DIR__ . '/../_support/Api116B1CommittedConnection.php';
+require_once __DIR__ . '/../../services/ItemClaimExpiryService.php';
 
 use app\services\FacultyItemLockConflict;
 use app\services\FacultySaveContext;
