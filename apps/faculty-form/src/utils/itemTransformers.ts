@@ -27,21 +27,14 @@ export const MATERIAL_TYPE_FROM_STORE: Record<string, string> = {
 
 const UTC_MIDNIGHT_DATE = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.0+)?(?:Z|\+00:00)$/;
 
+// Server dates are calendar days; `new Date(value)` would show the day before west of UTC.
 function toLocalCalendarDate(value: string): Date {
-  const utcMidnightDate = UTC_MIDNIGHT_DATE.exec(value)?.[1];
-  let calendarDate: string | null;
   try {
-    calendarDate = toSubmittedCalendarDate(utcMidnightDate ?? value);
+    const [year, month, day] = toSubmittedCalendarDate(UTC_MIDNIGHT_DATE.exec(value)?.[1] ?? value)!.split('-').map(Number);
+    return new Date(year, month - 1, day);
   } catch {
     return new Date(value);
   }
-  if (!calendarDate) return new Date(Number.NaN);
-
-  const [year, month, day] = calendarDate.split('-').map(Number);
-  const date = new Date(0);
-  date.setFullYear(year, month - 1, day);
-  date.setHours(0, 0, 0, 0);
-  return date;
 }
 
 /**
