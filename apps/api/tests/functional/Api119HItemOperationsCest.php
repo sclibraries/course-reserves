@@ -120,7 +120,7 @@ class Api119HItemOperationsCest extends Api109FunctionalCest
         $db->createCommand()->update('submission_new_resources', [
             'display_order' => 1,
         ], ['id' => $rootId])->execute();
-        $folderId = $this->insertFolder($submissionId, 'Synthetic folder', null);
+        $folderId = $this->insertFolder($submissionId, 'Synthetic folder', 50);
         $folderNewId = $this->insertNewItem($submissionId, 'Synthetic folder', null, null);
         $sourceId = $this->createSource($this->materialTypeId('book'));
         $db->createCommand()->insert('submission_reuse_resources', [
@@ -131,7 +131,7 @@ class Api119HItemOperationsCest extends Api109FunctionalCest
         $reuseId = (int)$db->getLastInsertID();
         $db->createCommand()->insert('submission_reuse_resources', [
             'submission_id' => $submissionId, 'source_resource_id' => $sourceId,
-            'folder_name' => 'Missing folder', 'position_in_folder' => null, 'display_order' => 2,
+            'folder_name' => 'Missing folder', 'position_in_folder' => null, 'display_order' => null,
             'item_status' => 'pending',
         ])->execute();
         $orphanReuseId = (int)$db->getLastInsertID();
@@ -140,16 +140,30 @@ class Api119HItemOperationsCest extends Api109FunctionalCest
         $committed = false;
         try {
             $context = (new FacultySaveContext())->load($submissionId, date('Y-m-d H:i:s'));
+            $shownBefore = [
+                ['kind' => 'new', 'id' => $rootId], ['kind' => 'folder', 'id' => $folderId],
+                ['kind' => 'reuse', 'id' => $orphanReuseId],
+            ];
+            Assert::assertSame($shownBefore, $this->mixedRoot($submissionId));
             $applier = new FacultySaveApplier();
             $root = $applier->create($submissionId, $this->createData([
                 'barcode' => 'synthetic-manual-barcode', 'call_number' => 'Synthetic manual call number',
             ]), null, $context);
+            $context = $this->updatedContext($context, $root);
             $context['items']['new'][$root['id']] = $root['item'];
+            Assert::assertSame(array_merge($shownBefore, [['kind' => 'new', 'id' => $root['id']]]),
+                $this->mixedRoot($submissionId));
             Assert::assertSame([
                 ['kind' => 'new', 'id' => $rootId], ['kind' => 'reuse', 'id' => $orphanReuseId],
                 ['kind' => 'new', 'id' => $root['id']],
             ], $this->grouped($submissionId, $folderId)['root']);
-            Assert::assertNull($root['item']->display_order);
+            Assert::assertSame(4, (int)$root['item']->display_order);
+            Assert::assertContains([
+                'kind' => 'folder', 'id' => $folderId, 'column' => 'display_order', 'value' => 2,
+            ], $root['placement_updates']);
+            Assert::assertContains([
+                'kind' => 'reuse', 'id' => $orphanReuseId, 'column' => 'display_order', 'value' => 3,
+            ], $root['placement_updates']);
             $rootData = json_decode($root['item']->resource_data, true);
             Assert::assertSame('synthetic-manual-barcode', $rootData['barcode']);
             Assert::assertSame('Synthetic manual call number', $rootData['callNumber']);
@@ -434,10 +448,63 @@ class Api119HItemOperationsCest extends Api109FunctionalCest
         ];
     }
 
+    private function mixedRoot($submissionId)
+    {
+        $db = \Yii::$app->db;
+        $folders = $db->createCommand(
+            'SELECT * FROM submission_folders WHERE submission_id = :id', [':id' => $submissionId]
+        )->queryAll();
+        $items = [
+            'new' => $db->createCommand(
+                'SELECT * FROM submission_new_resources WHERE submission_id = :id', [':id' => $submissionId]
+            )->queryAll(),
+            'reuse' => $db->createCommand(
+                'SELECT * FROM submission_reuse_resources WHERE submission_id = :id', [':id' => $submissionId]
+            )->queryAll(),
+        ];
+        $grouped = (new FacultyFolderGrouping())->group($folders, $items);
+        $folderRows = array_column($folders, null, 'folder_id');
+        $itemRows = [
+            'new' => array_column($items['new'], null, 'id'),
+            'reuse' => array_column($items['reuse'], null, 'id'),
+        ];
+        $members = [];
+        foreach ($grouped['folders'] as $index => $folder) {
+            $members[] = [
+                'kind' => 'folder', 'id' => (int)$folder['folder_id'],
+                'display_order' => $folderRows[$folder['folder_id']]['display_order'], 'stable_order' => $index,
+            ];
+        }
+        foreach ($grouped['root'] as $index => $reference) {
+            $members[] = $reference + [
+                'display_order' => $itemRows[$reference['kind']][$reference['id']]['display_order'],
+                'stable_order' => count($grouped['folders']) + $index,
+            ];
+        }
+        usort($members, function ($left, $right) {
+            if ($left['display_order'] === null || $right['display_order'] === null) {
+                if ($left['display_order'] !== $right['display_order']) {
+                    return $left['display_order'] === null ? 1 : -1;
+                }
+            } elseif ((int)$left['display_order'] !== (int)$right['display_order']) {
+                return (int)$left['display_order'] <=> (int)$right['display_order'];
+            }
+            if ($left['kind'] !== $right['kind']) {
+                return $left['kind'] === 'folder' ? -1 : 1;
+            }
+            return $left['stable_order'] <=> $right['stable_order'];
+        });
+        return array_map(function ($member) {
+            return ['kind' => $member['kind'], 'id' => $member['id']];
+        }, $members);
+    }
+
     private function updatedContext(array $context, array $result)
     {
         foreach ($result['placement_updates'] as $update) {
-            if ($update['kind'] === 'new') {
+            if ($update['kind'] === 'folder') {
+                $context['folders'][$update['id']][$update['column']] = $update['value'];
+            } elseif ($update['kind'] === 'new') {
                 $context['items']['new'][$update['id']]->{$update['column']} = $update['value'];
             } else {
                 $context['items']['reuse'][$update['id']][$update['column']] = $update['value'];

@@ -5,12 +5,43 @@ namespace app\services;
 /** Maps normalized faculty changes onto one new-item row's stored fields. */
 class FacultySaveItemData
 {
-    private const FIELD_TARGETS = [
+    public const FIELD_TARGETS = [
+        'authors' => ['resource' => 'authors'],
+        'publisher' => ['resource' => 'publisher'],
+        'publicationYear' => ['resource' => 'publicationYear'],
+        'isbn' => ['resource' => 'isbn'],
+        'issn' => ['resource' => 'issn'],
+        'doi' => ['resource' => 'doi'],
+        'edition' => ['resource' => 'edition'],
+        'oclcNumber' => ['resource' => 'oclcNumber'],
+        'volume' => ['resource' => 'volume'],
+        'issue' => ['resource' => 'issue'],
+        'pages' => ['resource' => 'pages'],
+        'url' => ['resource' => 'url'],
+        'displayStartDate' => ['resource' => 'displayStartDate'],
+        'displayEndDate' => ['resource' => 'displayEndDate'],
         'journalTitle' => ['resource' => 'journal'],
         'material_type' => ['resource' => 'materialType'],
+        'instance_id' => ['resource' => 'instanceId'],
+        'instance_hrid' => ['resource' => 'instanceHrid'],
+        'holdings_id' => ['resource' => 'holdingsId'],
+        'chapter_title' => ['resource' => 'chapterTitle'],
+        'copy' => ['resource' => 'copy'],
+        'temporary_location_id' => ['resource' => 'temporaryLocationId'],
+        'permanent_location_id' => ['resource' => 'permanentLocationId'],
+        'temporary_location' => ['resource' => 'temporaryLocationObject'],
+        'permanent_location' => ['resource' => 'permanentLocationObject'],
+        'eds' => ['resource' => 'eds'],
+        'barcode' => ['resource' => 'barcode'],
+        'call_number' => ['resource' => 'callNumber'],
         'faculty_notes' => ['column' => 'faculty_notes'],
         'assignedPages' => ['column' => 'assigned_pages'],
     ];
+
+    public static function resourceDataKey($field)
+    {
+        return self::FIELD_TARGETS[$field]['resource'] ?? null;
+    }
 
     public function apply(array $item, array $changes)
     {

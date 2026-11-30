@@ -49,7 +49,7 @@ class FacultySavePlacement
         }));
 
         if ($target === null) {
-            list($displayOrder, $changed, $updates) = $this->rootOrder($references, $context);
+            list($displayOrder, $changed, $updates) = $this->rootOrder($references, $grouped, $context);
             $item->folder_name = null;
             $item->position_in_folder = null;
             $item->display_order = $displayOrder;
@@ -78,52 +78,87 @@ class FacultySavePlacement
             return $this->row($reference, $context)['position_in_folder'];
         }, $references);
         if (in_array(null, $positions, true)) {
-            $changed = [];
-            $updates = [];
-            foreach ($references as $index => $reference) {
-                $position = $index + 1;
-                $row = $this->row($reference, $context);
-                if ($row['position_in_folder'] === null || (int)$row['position_in_folder'] !== $position) {
-                    $updates[] = $this->update($reference, 'position_in_folder', $position, $context);
-                    $changed[] = $reference;
-                }
-            }
+            list($changed, $updates) = $this->numberMembers($references, 'position_in_folder', $context);
             return [count($references) + 1, $changed, $updates];
         }
         return [(empty($positions) ? 0 : max(array_map('intval', $positions))) + 1, [], []];
     }
 
-    private function rootOrder(array $references, array $context)
+    private function rootOrder(array $references, array $grouped, array $context)
     {
+        $members = $this->rootMembers($references, $grouped, $context);
         $orders = array_map(function ($reference) use ($context) {
             return $this->row($reference, $context)['display_order'];
-        }, $references);
+        }, $members);
+        if (in_array(null, $orders, true)) {
+            list($changed, $updates) = $this->numberMembers($members, 'display_order', $context);
+            return [count($members) + 1, $changed, $updates];
+        }
+
+        return [(empty($orders) ? 0 : max(array_map('intval', $orders))) + 1, [], []];
+    }
+
+    private function rootMembers(array $references, array $grouped, array $context)
+    {
+        $members = [];
+        foreach ($grouped['folders'] as $folder) {
+            $members[] = ['kind' => 'folder', 'id' => (int)$folder['folder_id']];
+        }
+        foreach ($references as $reference) {
+            $members[] = $reference;
+        }
+        foreach ($members as $index => $member) {
+            $members[$index]['stable_order'] = $index;
+        }
+        usort($members, function ($left, $right) use ($context) {
+            $leftOrder = $this->row($left, $context)['display_order'];
+            $rightOrder = $this->row($right, $context)['display_order'];
+            if ($leftOrder === null || $rightOrder === null) {
+                if ($leftOrder !== $rightOrder) {
+                    return $leftOrder === null ? 1 : -1;
+                }
+            } elseif ((int)$leftOrder !== (int)$rightOrder) {
+                return (int)$leftOrder <=> (int)$rightOrder;
+            }
+            if ($left['kind'] !== $right['kind']) {
+                return $left['kind'] === 'folder' ? -1 : 1;
+            }
+            return $left['stable_order'] <=> $right['stable_order'];
+        });
+        return array_map(function ($member) {
+            unset($member['stable_order']);
+            return $member;
+        }, $members);
+    }
+
+    private function numberMembers(array $references, $column, array $context)
+    {
         $changed = [];
         $updates = [];
-        if (in_array(null, $orders, true)) {
-            foreach ($references as $index => $reference) {
-                $order = $index + 1;
-                $row = $this->row($reference, $context);
-                if ($row['display_order'] === null || (int)$row['display_order'] !== $order) {
-                    $updates[] = $this->update($reference, 'display_order', $order, $context);
+        foreach ($references as $index => $reference) {
+            $value = $index + 1;
+            $row = $this->row($reference, $context);
+            if ($row[$column] === null || (int)$row[$column] !== $value) {
+                $updates[] = $this->update($reference, $column, $value, $context);
+                if ($reference['kind'] !== 'folder') {
                     $changed[] = $reference;
                 }
             }
-            $orders = range(1, count($references));
         }
-
-        $folderOrders = array_column($context['folders'], 'display_order');
-        if (in_array(null, $folderOrders, true)) {
-            return [null, $changed, $updates];
-        }
-        $orders = array_merge($orders, array_filter($folderOrders, function ($value) {
-            return $value !== null;
-        }));
-        return [(empty($orders) ? 0 : max(array_map('intval', $orders))) + 1, $changed, $updates];
+        return [$changed, $updates];
     }
 
     private function update(array $reference, $column, $value, array $context)
     {
+        if ($reference['kind'] === 'folder') {
+            $updated = Yii::$app->db->createCommand()->update(
+                'submission_folders', [$column => $value], ['folder_id' => (int)$reference['id']]
+            )->execute();
+            if ($updated !== 1) {
+                throw new \RuntimeException('Failed to save faculty folder placement.');
+            }
+            return ['kind' => 'folder', 'id' => (int)$reference['id'], 'column' => $column, 'value' => $value];
+        }
         if ($reference['kind'] === 'new') {
             $item = $context['items']['new'][$reference['id']];
             $item->$column = $value;
@@ -144,6 +179,9 @@ class FacultySavePlacement
 
     private function row(array $reference, array $context)
     {
+        if ($reference['kind'] === 'folder') {
+            return $context['folders'][$reference['id']];
+        }
         $item = $context['items'][$reference['kind']][$reference['id']];
         return $reference['kind'] === 'new' ? $item->getAttributes() : $item;
     }
