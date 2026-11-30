@@ -37,6 +37,12 @@ class Api119HContentCest extends Api109FunctionalCest
         ])->execute();
         $siblingId = (int)$db->getLastInsertID();
         $siblingBefore = $this->row($siblingId);
+        $db->createCommand()->insert('submission_new_resources', [
+            'submission_id' => $submissionId,
+            'resource_data' => json_encode(['title' => '', 'url' => 'ftp://example.test/disallowed']),
+            'item_status' => 'pending',
+        ])->execute();
+        $invalidContentId = (int)$db->getLastInsertID();
 
         $changes = [
             'title' => 'Faculty title', 'publicationYear' => '2026', 'material_type' => 'article',
@@ -63,7 +69,10 @@ class Api119HContentCest extends Api109FunctionalCest
         $result = $applier->apply($item, $changes);
 
         Assert::assertSame(1, $item->saveCalls);
-        Assert::assertSame(array_keys($changes), $result['changed_fields']);
+        Assert::assertSame([
+            'title', 'publicationYear', 'material_type', 'journalTitle', 'url', 'displayStartDate',
+            'pages', 'oclcNumber', 'faculty_notes', 'assignedPages',
+        ], $result['changed_fields']);
         Assert::assertContains('title', $result['publication_fields']);
         Assert::assertContains('display_start_date', $result['publication_fields']);
         Assert::assertContains('oclcNumber', $result['publication_fields']);
@@ -75,7 +84,7 @@ class Api119HContentCest extends Api109FunctionalCest
         Assert::assertSame('https://example.test/new', $data['url']);
         Assert::assertSame('article', $data['materialType']);
         Assert::assertSame('2027-01-02', $data['displayStartDate']);
-        Assert::assertNull($data['displayEndDate']);
+        Assert::assertArrayNotHasKey('displayEndDate', $data);
         Assert::assertSame('2026', $data['publicationYear']);
         Assert::assertSame('15-18', $data['pages']);
         Assert::assertSame('keep me', $data['unrelated']);
@@ -116,6 +125,15 @@ class Api119HContentCest extends Api109FunctionalCest
         Assert::assertSame(['faculty_notes'], $notesOnly['changed_fields']);
         Assert::assertSame([], $notesOnly['publication_fields']);
         Assert::assertSame($siblingBefore, $this->row($siblingId));
+
+        $invalidItem = SubmissionNewResource::findOne($invalidContentId);
+        $invalidChange = $applier->apply($invalidItem, ['faculty_notes' => 'Notes despite stored content']);
+        $storedInvalidItem = $this->row($invalidContentId);
+        Assert::assertSame(['faculty_notes'], $invalidChange['changed_fields']);
+        Assert::assertSame([], $invalidChange['publication_fields']);
+        Assert::assertSame('', json_decode($storedInvalidItem['resource_data'], true)['title']);
+        Assert::assertSame('ftp://example.test/disallowed', json_decode($storedInvalidItem['resource_data'], true)['url']);
+        Assert::assertSame('Notes despite stored content', $storedInvalidItem['faculty_notes']);
     }
 
     private function row($id)

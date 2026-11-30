@@ -116,16 +116,26 @@ class FacultySaveItemDataTest extends \Codeception\Test\Unit
         $this->assertSame(7, $result['before']['material_type']['staff_material_type_id']);
     }
 
-    public function testSameOriginalWithoutCorrectionIsANoOp()
+    /** @dataProvider noOriginalChangeCases */
+    public function testNullOrSameOriginalWithoutCorrectionIsANoOp(array $resourceData, array $changes)
     {
-        $item = ['resource_data' => json_encode(['title' => 'Same title', 'custom' => 'keep'])];
-        $result = (new FacultySaveItemData())->apply($item, ['title' => 'Same title']);
+        $result = (new FacultySaveItemData())->apply(['resource_data' => json_encode($resourceData)], $changes);
 
+        $this->assertSame($resourceData, $result['resource_data']);
         $this->assertSame([], $result['changed_fields']);
         $this->assertFalse($result['resource_data_changed']);
         $this->assertFalse($result['corrections_changed']);
         $this->assertSame([], $result['columns']);
         $this->assertSame([], $result['before']);
         $this->assertSame([], $result['after']);
+    }
+
+    public function noOriginalChangeCases()
+    {
+        return [
+            'same original' => [['title' => 'Same title', 'custom' => 'keep'], ['title' => 'Same title']],
+            'null on missing field' => [['custom' => 'keep'], ['authors' => null]],
+            'null on stored null' => [['authors' => null, 'custom' => 'keep'], ['authors' => null]],
+        ];
     }
 }

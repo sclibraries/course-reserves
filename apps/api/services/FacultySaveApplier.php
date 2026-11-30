@@ -23,12 +23,11 @@ class FacultySaveApplier
         foreach ($result['columns'] as $column => $value) {
             $item->$column = $value;
         }
-        if (array_key_exists('material_type', $changes)) {
+        if (in_array('material_type', $result['changed_fields'], true)) {
             $type = MaterialTypes::find()->where(['name' => $changes['material_type']])->one();
             $item->material_type_id = $type ? $type->material_type_id : null;
         }
 
-        $this->validateItem($item, $result['resource_data']);
         $afterSnapshot = PublicationDraftSnapshot::fromNewItem($item->getAttributes());
         $publicationFields = $this->changedFields($beforeSnapshot, $afterSnapshot);
         if (in_array('oclcNumber', $result['changed_fields'], true)) {
@@ -48,31 +47,6 @@ class FacultySaveApplier
         ];
     }
 
-    private function validateItem(SubmissionNewResource $item, array $resourceData)
-    {
-        list($hasTitle, $title) = SubmissionBibliographicFieldAliases::firstPresent($resourceData, 'title');
-        if (!$hasTitle) {
-            $sourceSnapshot = json_decode($item->source_snapshot_json, true);
-            if (isset($sourceSnapshot['title'])) {
-                $resourceData['title'] = $sourceSnapshot['title'];
-            }
-        } else {
-            $resourceData['title'] = $title;
-        }
-        list($hasUrl, $url) = $this->firstValue(
-            $resourceData,
-            SubmissionBibliographicFieldAliases::resourceDataFields()['url']
-        );
-        if ($hasUrl) {
-            $resourceData['url'] = $url;
-        }
-        // The shared validator also requires course metadata; this path validates only this item.
-        (new SubmissionPayloadService())->validate(
-            ['courseCode' => 'item', 'courseTitle' => 'item', 'term' => 'item'],
-            [['resource_data' => $resourceData]]
-        );
-    }
-
     private function changedFields(array $before, array $after)
     {
         $fields = [];
@@ -88,13 +62,4 @@ class FacultySaveApplier
         return $fields;
     }
 
-    private function firstValue(array $data, array $keys)
-    {
-        foreach ($keys as $key) {
-            if (array_key_exists($key, $data)) {
-                return [true, $data[$key]];
-            }
-        }
-        return [false, null];
-    }
 }
