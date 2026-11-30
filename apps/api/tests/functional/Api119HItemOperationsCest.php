@@ -23,6 +23,7 @@ class Api119HItemOperationsCest extends Api109FunctionalCest
         $submissionId = $this->createSubmission('create');
         $sourceId = $this->createSource($this->materialTypeId('book'));
         $transaction = \Yii::$app->db->beginTransaction();
+        $committed = false;
         try {
             $context = (new FacultySaveContext())->load($submissionId, date('Y-m-d H:i:s'));
             $result = (new FacultySaveApplier())->create($submissionId, $this->createData([
@@ -46,8 +47,9 @@ class Api119HItemOperationsCest extends Api109FunctionalCest
                 'is_reuse' => true,
             ]), null, $context);
             $transaction->commit();
+            $committed = true;
         } finally {
-            if ($transaction->isActive) {
+            if (!$committed && $transaction->isActive) {
                 $transaction->rollBack();
             }
         }
@@ -135,6 +137,7 @@ class Api119HItemOperationsCest extends Api109FunctionalCest
         $orphanReuseId = (int)$db->getLastInsertID();
 
         $transaction = $db->beginTransaction();
+        $committed = false;
         try {
             $context = (new FacultySaveContext())->load($submissionId, date('Y-m-d H:i:s'));
             $applier = new FacultySaveApplier();
@@ -190,16 +193,19 @@ class Api119HItemOperationsCest extends Api109FunctionalCest
             Assert::assertNull($moved->folder_name);
             Assert::assertNull($moved->position_in_folder);
             $transaction->commit();
+            $committed = true;
         } finally {
-            if ($transaction->isActive) {
+            if (!$committed && $transaction->isActive) {
                 $transaction->rollBack();
             }
         }
     }
 
     /** @dataProvider _operationErrorCases */
-    public function rejectsInvalidOperationsBeforeWriting(FunctionalTester $I, $case, $expectedCode)
+    public function rejectsInvalidOperationsBeforeWriting(FunctionalTester $I, \Codeception\Example $example)
     {
+        $case = $example[0];
+        $expectedCode = $example[1];
         $submissionId = $this->createSubmission('error-' . $case);
         $db = \Yii::$app->db;
         $itemId = (int)$db->createCommand(
@@ -280,6 +286,7 @@ class Api119HItemOperationsCest extends Api109FunctionalCest
         $this->mapTypesToSameFlow([$bookId]);
         $db = \Yii::$app->db;
         $transaction = $db->beginTransaction();
+        $committed = false;
         try {
             $context = (new FacultySaveContext())->load($submissionId, date('Y-m-d H:i:s'));
             $applier = new FacultySaveApplier();
@@ -331,8 +338,9 @@ class Api119HItemOperationsCest extends Api109FunctionalCest
                 'submission_id' => $submissionId, 'message' => 'Synthetic retained message',
             ]));
             $transaction->commit();
+            $committed = true;
         } finally {
-            if ($transaction->isActive) {
+            if (!$committed && $transaction->isActive) {
                 $transaction->rollBack();
             }
         }
