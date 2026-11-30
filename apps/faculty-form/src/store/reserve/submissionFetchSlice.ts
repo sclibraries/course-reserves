@@ -1,8 +1,9 @@
 import type { CourseReserve, ReserveSlice, SubmissionRefetchOptions } from './types';
 import { mergeRefetchedSubmission } from './submissionRefetchMerge';
-import { refreshSubmittedReserve } from './submittedEditSession';
+import { adoptSubmittedServerReserve, refreshSubmittedReserve } from './submittedEditSession';
 import { readAllSubmissions } from '@/services/api/facultySubmissionsApi';
 import { mapSubmissionDetailItem, mapSubmissionIndexItem } from './submissionMapping';
+import type { BackendSubmission } from './submissionMapping';
 
 const readPage = async (url: string) => {
   const { getAuthHeaders } = await import('../authStore');
@@ -15,8 +16,23 @@ const readPage = async (url: string) => {
 };
 
 export const createSubmissionFetchSlice: ReserveSlice<
-  'fetchSubmissions' | 'fetchSubmissionDetails'
+  'fetchSubmissions' | 'fetchSubmissionDetails' | 'adoptSavedSubmission'
 > = (set, get) => ({
+  adoptSavedSubmission: (reserveId, response) => set((state) => {
+    const current = state.reserves.find((reserve) => reserve.id === reserveId);
+    if (!current) return state;
+
+    const adopted = adoptSubmittedServerReserve({
+      ...mapSubmissionDetailItem(response),
+      access: current.access,
+      proxyCanEdit: current.proxyCanEdit,
+      assigneeStaffUserId: current.assigneeStaffUserId,
+    });
+    return {
+      reserves: state.reserves.map((reserve) => reserve.id === reserveId ? adopted : reserve),
+    };
+  }),
+
   fetchSubmissions: async (silent = false) => {
     if (!silent) set({ loading: true, error: null });
 

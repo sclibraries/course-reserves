@@ -516,7 +516,14 @@ describe('submitted item load and payload round-trip', () => {
   });
 
   it('adopts the top-level PUT response before success feedback and navigation', async () => {
-    const response = backendSubmission('submitted');
+    const response = {
+      ...backendSubmission('submitted'),
+      can_edit: false,
+      is_locked: false,
+      locked_at: null,
+      locked_by_staff_id: null,
+      lock_reason: null,
+    };
     const loaded = adoptSubmittedServerReserve(mapSubmissionDetailItem(response));
     const browserItemId = 'browser-item-604';
     const reserve: CourseReserve = {

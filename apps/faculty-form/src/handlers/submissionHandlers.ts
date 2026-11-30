@@ -9,9 +9,6 @@ import { CorrectionRequiredError, handleSubmitFailure } from "@/services/submiss
 import { getSubmissionErrorMessage, SubmissionResponseError } from "./submissionErrorMessage";
 import { buildSubmissionPayload } from './submissionPayload';
 import { useReserveStore } from '@/store/useReserveStore';
-import { mapSubmissionDetailItem } from '@/store/reserve/submissionMapping';
-import type { BackendSubmission } from '@/store/reserve/submissionMapping';
-import { adoptSubmittedServerReserve } from '@/store/reserve/submittedEditSession';
 import { shouldSubmitAsDraft } from './shouldSubmitAsDraft';
 
 type MixedContentItem = { 
@@ -143,35 +140,7 @@ export const createSubmissionHandlers = (
       }
 
       const result = await res.json();
-      if (
-        isUpdate && result?.submission_uuid === reserve.id &&
-        Array.isArray(result.folders) && Array.isArray(result.unfoldered_items)
-      ) {
-        const reserveStore = useReserveStore.getState();
-        const current = reserveStore.getReserveById(reserve.id) || reserve;
-        const submission = result as BackendSubmission;
-        const serverReserve = mapSubmissionDetailItem({
-          ...submission,
-          can_edit: 'can_edit' in submission ? submission.can_edit : current.canEdit ?? false,
-          is_locked: 'is_locked' in submission ? submission.is_locked : current.isLocked ?? false,
-          locked_at: 'locked_at' in submission ? submission.locked_at : current.lockedAt ?? null,
-          locked_by_staff_id: 'locked_by_staff_id' in submission
-            ? submission.locked_by_staff_id
-            : current.lockedBy,
-          lock_reason: 'lock_reason' in submission ? submission.lock_reason : current.lockReason ?? null,
-          access: 'access' in submission ? submission.access : current.access,
-          proxy_can_edit: 'proxy_can_edit' in submission
-            ? submission.proxy_can_edit
-            : current.proxyCanEdit,
-        });
-        const adopted = adoptSubmittedServerReserve({
-          ...serverReserve,
-          assigneeStaffUserId: current.assigneeStaffUserId,
-        });
-        useReserveStore.setState((state) => ({
-          reserves: state.reserves.map((stored) => stored.id === reserve.id ? adopted : stored),
-        }));
-      }
+      if (isUpdate) useReserveStore.getState().adoptSavedSubmission(reserve.id, result);
       const submissionUuid = isUpdate ? reserve.id : (
         result?.submission?.submission_uuid ||
         result?.data?.submission_uuid ||
