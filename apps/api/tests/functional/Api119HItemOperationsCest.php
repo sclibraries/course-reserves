@@ -173,7 +173,7 @@ class Api119HItemOperationsCest extends Api109FunctionalCest
             $folder = $applier->create($submissionId, $this->createData(), $folderId, $context);
             $context = $this->updatedContext($context, $folder);
             $context['items']['new'][$folder['id']] = $folder['item'];
-            Assert::assertNull($folder['item']->display_order);
+            Assert::assertSame(2, (int)$folder['item']->display_order);
             Assert::assertSame([
                 ['kind' => 'new', 'id' => $folderNewId], ['kind' => 'reuse', 'id' => $reuseId],
                 ['kind' => 'new', 'id' => $folder['id']],
