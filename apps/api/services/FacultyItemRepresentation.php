@@ -7,26 +7,10 @@ use app\models\FacultySubmission;
 /** Builds the faculty-safe item view from rows and evidence already read in bulk. */
 class FacultyItemRepresentation
 {
-    private const RESOURCE_FIELDS = [
-        'authors' => 'authors',
-        'publisher' => 'publisher',
-        'publicationYear' => 'publicationYear',
-        'isbn' => 'isbn',
-        'issn' => 'issn',
-        'doi' => 'doi',
-        'edition' => 'edition',
-        'oclcNumber' => 'oclcNumber',
-        'volume' => 'volume',
-        'issue' => 'issue',
-        'pages' => 'pages',
-        'url' => 'url',
-        'displayStartDate' => 'displayStartDate',
-        'displayEndDate' => 'displayEndDate',
-        'instance_hrid' => 'instanceHrid',
-        'chapter_title' => 'chapterTitle',
-        'copy' => 'copy',
-        'temporary_location_id' => 'temporaryLocationId',
-        'permanent_location_id' => 'permanentLocationId',
+    private const RESOURCE_FIELD_NAMES = [
+        'authors', 'publisher', 'publicationYear', 'isbn', 'issn', 'doi', 'edition', 'oclcNumber',
+        'volume', 'issue', 'pages', 'url', 'displayStartDate', 'displayEndDate', 'instance_hrid',
+        'chapter_title', 'copy', 'temporary_location_id', 'permanent_location_id',
     ];
 
     private $lockPredicate;
@@ -108,7 +92,8 @@ class FacultyItemRepresentation
             $ambiguousFolder
         );
         $values = [];
-        foreach (self::RESOURCE_FIELDS as $name => $key) {
+        foreach (self::RESOURCE_FIELD_NAMES as $name) {
+            $key = FacultySaveItemData::resourceDataKey($name);
             $values[$name] = $data[$key] ?? null;
         }
 
