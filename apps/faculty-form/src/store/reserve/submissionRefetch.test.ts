@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isSubmissionReadOnly } from '@/hooks/useSubmissionLock';
 import type { FacultyItemWire } from './facultyItemMapping';
 import type { CourseReserve } from './types';
+import type { BackendSubmission } from './submissionMapping';
+import { mapSubmissionDetailItem, mapSubmissionIndexItem } from './submissionMapping';
+import { adoptSubmittedServerReserve } from './submittedEditSession';
 
 type RefetchOptions = {
   previousServerReserve?: CourseReserve;
@@ -19,28 +22,33 @@ describe('submission refocus refresh', () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
-  it('keeps dirty local materials while refreshing submission status and lock fields', async () => {
-    const local = buildReserve();
+  it('keeps a dirty submitted copy during a detail refresh and reports remote changes', async () => {
+    const serverBeforeEdit = mapSubmissionDetailItem(backendSubmission({
+      unfoldered_items: [backendMaterial(22, 'Previous server title')],
+    }));
+    const tracked = adoptSubmittedServerReserve(serverBeforeEdit);
+    const local: CourseReserve = {
+      ...tracked,
+      courseTitle: 'Local course title',
+      items: tracked.items.map((item) => ({ ...item, title: 'Unsaved local title' })),
+    };
     store.setState({ reserves: [local] });
     const onRemoteItemsChanged = vi.fn();
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(backendResponse({
       status: 'complete', is_locked: true, can_edit: false, locked_by_staff_id: 17,
-      folders: [], unfoldered_items: [backendMaterial(22, 'Server title')],
+      unfoldered_items: [backendMaterial(22, 'Server title')],
     })));
 
     const fetchWithRefetchOptions = store.getState().fetchSubmissionDetails as unknown as (
       id: string, silent: boolean, options: RefetchOptions
     ) => Promise<CourseReserve | null>;
     const result = await fetchWithRefetchOptions('submission-1', true, {
-      previousServerReserve: buildReserve({
-        items: [{ id: 'material-new-22', backendItemId: '22', backendKind: 'new', title: 'Previous server title', materialType: 'book', status: 'draft' }],
-        folders: [],
-      }),
       onRemoteItemsChanged,
     });
 
-    expect(result?.items).toEqual(local.items);
-    expect(result?.folders).toEqual(local.folders);
+    expect(result?.items[0].title).toBe('Unsaved local title');
+    expect(result?.courseTitle).toBe('Local course title');
+    expect(result?.submittedBaseline).toEqual(local.submittedBaseline);
     expect(result).toMatchObject({
       status: 'complete', isLocked: true, canEdit: false, lockedBy: '17',
     });
@@ -49,17 +57,119 @@ describe('submission refocus refresh', () => {
     expect(store.getState().getReserveById('submission-1')).toEqual(result);
   });
 
-  it('applies the server copy when local edits are clean', async () => {
-    store.setState({ reserves: [buildReserve()] });
+  it('adopts a clean submitted copy and its baseline during detail refresh', async () => {
+    const local = adoptSubmittedServerReserve(mapSubmissionDetailItem(backendSubmission({
+      unfoldered_items: [backendMaterial(22, 'Previous server title')],
+    })));
+    store.setState({ reserves: [local] });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(backendResponse({
       status: 'submitted', is_locked: false, can_edit: true,
-      folders: [], unfoldered_items: [backendMaterial(22, 'Server title')],
+      unfoldered_items: [backendMaterial(22, 'Server title')],
     })));
 
     await store.getState().fetchSubmissionDetails('submission-1', true);
 
-    expect(store.getState().getReserveById('submission-1')?.items.map((item) => item.title))
-      .toEqual(['Server title']);
+    const refreshed = store.getState().getReserveById('submission-1');
+    expect(refreshed?.items.map((item) => item.title)).toEqual(['Server title']);
+    expect(refreshed?.submittedBaseline?.items[0].title).toBe('Server title');
+  });
+
+  it('replaces an old submitted copy and adopts a server baseline', async () => {
+    const oldCopy = {
+      ...mapSubmissionDetailItem(backendSubmission({
+        unfoldered_items: [backendMaterial(22, 'Old local title')],
+      })),
+      draftVersion: 2,
+    };
+    store.setState({ reserves: [oldCopy] });
+    const onRemoteItemsChanged = vi.fn();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(backendResponse({
+      status: 'complete', is_locked: true, can_edit: false,
+      draft_version: 4,
+      unfoldered_items: [backendMaterial(22, 'New server title')],
+    })));
+
+    const fetchWithRefetchOptions = store.getState().fetchSubmissionDetails as unknown as (
+      id: string, silent: boolean, options: RefetchOptions
+    ) => Promise<CourseReserve | null>;
+    const result = await fetchWithRefetchOptions('submission-1', true, { onRemoteItemsChanged });
+
+    expect(result?.items[0].title).toBe('New server title');
+    expect(result?.submittedBaseline?.items[0].title).toBe('New server title');
+    expect(result).toMatchObject({
+      status: 'complete', isLocked: true, canEdit: false, draftVersion: 4,
+    });
+    expect(onRemoteItemsChanged).toHaveBeenCalledWith(false);
+  });
+
+  it('keeps the existing refetch merge for server drafts', async () => {
+    const previousServer = mapSubmissionDetailItem(backendSubmission({
+      status: 'draft', unfoldered_items: [backendMaterial(22, 'Previous server title')],
+    }));
+    const local = mapSubmissionDetailItem(backendSubmission({
+      status: 'draft', unfoldered_items: [backendMaterial(22, 'Previous server title')],
+    }));
+    local.items[0].title = 'Unsaved draft title';
+    store.setState({ reserves: [local] });
+    const onRemoteItemsChanged = vi.fn();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(backendResponse({
+      status: 'draft', unfoldered_items: [backendMaterial(22, 'New server title')],
+    })));
+
+    const fetchWithRefetchOptions = store.getState().fetchSubmissionDetails as unknown as (
+      id: string, silent: boolean, options: RefetchOptions
+    ) => Promise<CourseReserve | null>;
+    const result = await fetchWithRefetchOptions('submission-1', true, {
+      previousServerReserve: previousServer,
+      onRemoteItemsChanged,
+    });
+
+    expect(result?.items[0].title).toBe('Unsaved draft title');
+    expect(result?.status).toBe('draft');
+    expect(onRemoteItemsChanged).toHaveBeenCalledWith(true);
+  });
+
+  it('keeps dirty submitted copies on an index refresh', async () => {
+    const tracked = adoptSubmittedServerReserve(mapSubmissionIndexItem(backendSubmission({
+      unfoldered_items: [backendMaterial(22, 'Previous server title')],
+    })));
+    const local: CourseReserve = {
+      ...tracked,
+      submissionNotes: 'Local note',
+      items: tracked.items.map((item) => ({ ...item, title: 'Unsaved local title' })),
+    };
+    store.setState({ reserves: [local] });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(backendResponse({
+      status: 'complete', can_edit: false,
+      unfoldered_items: [backendMaterial(22, 'Server title')],
+    })));
+
+    await store.getState().fetchSubmissions(true);
+
+    const refreshed = store.getState().getReserveById('submission-1');
+    expect(refreshed?.items[0].title).toBe('Unsaved local title');
+    expect(refreshed?.submissionNotes).toBe('Local note');
+    expect(refreshed?.submittedBaseline).toEqual(local.submittedBaseline);
+    expect(refreshed).toMatchObject({ status: 'complete', canEdit: false });
+  });
+
+  it('adopts clean submitted copies and baselines on an index refresh', async () => {
+    const local = adoptSubmittedServerReserve(mapSubmissionIndexItem(backendSubmission({
+      unfoldered_items: [backendMaterial(22, 'Previous server title')],
+    })));
+    store.setState({ reserves: [local] });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(backendResponse({
+      course_title: 'Updated course title',
+      unfoldered_items: [backendMaterial(22, 'Server title')],
+    })));
+
+    await store.getState().fetchSubmissions(true);
+
+    const refreshed = store.getState().getReserveById('submission-1');
+    expect(refreshed?.courseTitle).toBe('Updated course title');
+    expect(refreshed?.items[0].title).toBe('Server title');
+    expect(refreshed?.submittedBaseline?.courseTitle).toBe('Updated course title');
+    expect(refreshed?.submittedBaseline?.items[0].title).toBe('Server title');
   });
 
   it('does not fetch or replace local-only drafts', async () => {
@@ -117,23 +227,22 @@ function backendMaterial(id: number, title: string): FacultyItemWire {
   };
 }
 
-function backendResponse(submission: {
-  status: string;
-  is_locked: boolean;
-  can_edit: boolean;
-  folders: [];
-  locked_by_staff_id?: number;
-  unfoldered_items: ReturnType<typeof backendMaterial>[];
-}): Response {
+function backendSubmission(overrides: Partial<BackendSubmission> = {}): BackendSubmission {
+  return {
+    submission_uuid: 'submission-1', course_code: 'BIO 101', course_title: 'Biology',
+    section: '01', faculty_display_name: 'Faculty One', term_code: '2026FA',
+    updated_at: '2026-06-18T12:00:00.000Z', status: 'submitted', can_edit: true,
+    folders: [], unfoldered_items: [backendMaterial(22, 'Server title')],
+    ...overrides,
+  };
+}
+
+function backendResponse(overrides: Partial<BackendSubmission> = {}): Response {
   return {
     ok: true,
     json: async () => ({
       meta: { totalCount: 1 },
-      items: [{
-        submission_uuid: 'submission-1', course_code: 'BIO 101', course_title: 'Biology',
-        section: '01', faculty_display_name: 'Faculty One', term_code: '2026FA',
-        updated_at: '2026-06-18T12:00:00.000Z', folders: [], ...submission,
-      }],
+      items: [backendSubmission(overrides)],
     }),
   } as Response;
 }

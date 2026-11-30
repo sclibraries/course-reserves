@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FACULTY_ACCESS_TOKEN_COOKIE } from '@/services/session';
 import type { FacultyItemWire } from './reserve/facultyItemMapping';
 import type { CourseReserve } from './useReserveStore';
+import type { BackendSubmission } from './reserve/submissionMapping';
+import { mapSubmissionIndexItem } from './reserve/submissionMapping';
+import { adoptSubmittedServerReserve } from './reserve/submittedEditSession';
 
 let store: typeof import('./useReserveStore').useReserveStore;
 
@@ -132,6 +135,9 @@ describe('useReserveStore characterization', () => {
       }],
       meta: { totalCount: 1 },
     };
+    const expectedBaseline = adoptSubmittedServerReserve(
+      mapSubmissionIndexItem(responseBody.items[0] as unknown as BackendSubmission),
+    ).submittedBaseline;
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: true,
       json: async () => responseBody,
@@ -173,6 +179,7 @@ describe('useReserveStore characterization', () => {
       canEdit: false,
       submissionNotes: 'Please review chapter 1',
       neededByDate: '2026-08-20',
+      submittedBaseline: expectedBaseline,
     }]);
     const indexedReserve = store.getState().reserves[0];
 
@@ -209,6 +216,7 @@ describe('useReserveStore characterization', () => {
       canEdit: false,
       submissionNotes: 'Please review chapter 1',
       neededByDate: '2026-08-20',
+      submittedBaseline: expectedBaseline,
     });
     expect(detail?.items).toEqual(indexedReserve.items);
     expect(detail?.folders).toEqual(indexedReserve.folders);

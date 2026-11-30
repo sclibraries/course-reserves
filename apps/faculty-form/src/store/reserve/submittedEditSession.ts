@@ -146,7 +146,6 @@ function mergeAuthorityMetadata(local: CourseReserve, server: CourseReserve): Co
     ...local,
     status: server.status,
     lastUpdated: server.lastUpdated,
-    draftVersion: server.draftVersion,
     assigneeStaffUserId: server.assigneeStaffUserId,
     isLocked: server.isLocked,
     lockedAt: server.lockedAt,
@@ -181,7 +180,7 @@ export function refreshSubmittedReserve(
 
   const editStatus = getSubmittedEditStatus(local);
   if (editStatus.kind === 'untracked') {
-    return { reserve: mergeAuthorityMetadata(local, serverReserve), hasRemoteDataChanged: null };
+    return { reserve: adoptSubmittedServerReserve(serverReserve), hasRemoteDataChanged: null };
   }
   if (!editStatus.isDirty) {
     return { reserve: adoptSubmittedServerReserve(serverReserve), hasRemoteDataChanged: false };

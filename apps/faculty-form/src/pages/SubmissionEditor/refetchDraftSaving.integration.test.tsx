@@ -64,6 +64,7 @@ vi.mock('@/components/Communications/CorrectionRequiredDialog', () => ({ default
 import SubmissionEditor from './index';
 import { useDraftStore } from '@/store/draftStore';
 import { useReserveStore } from '@/store/useReserveStore';
+import { adoptSubmittedServerReserve } from '@/store/reserve/submittedEditSession';
 
 describe('SubmissionEditor refetch after the draft autosave stub resolves', () => {
   let container: HTMLDivElement;
@@ -74,7 +75,7 @@ describe('SubmissionEditor refetch after the draft autosave stub resolves', () =
     vi.useFakeTimers();
     localStorage.clear();
     useDraftStore.getState().clearAllDrafts();
-    useReserveStore.setState({ reserves: [buildReserve()] });
+    useReserveStore.setState({ reserves: [adoptSubmittedServerReserve(buildReserve({ submissionUuid: 'submission-1' }))] });
     fetchResponse = buildResponse({ title: 'Server copy after refocus' });
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => fetchResponse }) as Response));
     container = document.createElement('div');
