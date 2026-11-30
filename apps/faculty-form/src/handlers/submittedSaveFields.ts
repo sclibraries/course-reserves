@@ -56,8 +56,22 @@ function isDateField(field: EditableCourseItemField) {
   return field === 'displayStartDate' || field === 'displayEndDate';
 }
 
-function normalizedItemValue(field: EditableCourseItemField, value: unknown) {
-  if (isDateField(field)) return toSubmittedCalendarDate(value as string | null | undefined);
+const UNREADABLE_STORED_DATE = Symbol('unreadable stored date');
+
+function normalizedStoredDate(value: unknown) {
+  try {
+    return toSubmittedCalendarDate(value as string | null | undefined);
+  } catch {
+    return UNREADABLE_STORED_DATE;
+  }
+}
+
+function normalizedItemValue(field: EditableCourseItemField, value: unknown, stored = false) {
+  if (isDateField(field)) {
+    return stored
+      ? normalizedStoredDate(value)
+      : toSubmittedCalendarDate(value as string | null | undefined);
+  }
   if (field !== 'title' && field !== 'materialType' && (value == null || value === '')) return null;
   return value;
 }
@@ -71,7 +85,7 @@ export function getSubmittedItemChanges(baseline: CourseItem, current: CourseIte
     const currentItemValue = current[courseField];
     if (Object.is(baselineValue, currentItemValue)) continue;
 
-    const previousValue = normalizedItemValue(courseField, baselineValue);
+    const previousValue = normalizedItemValue(courseField, baselineValue, true);
     const currentValue = normalizedItemValue(courseField, currentItemValue);
     if (!Object.is(previousValue, currentValue)) {
       Object.assign(changes, { [wireField]: currentValue });
@@ -93,7 +107,7 @@ export function getSubmittedHeaderChanges(
   if (!Object.is(baselineNotes, currentNotes)) changes.submission_notes = currentNotes;
 
   if (!Object.is(baseline.neededByDate, current.neededByDate)) {
-    const baselineDate = toSubmittedCalendarDate(baseline.neededByDate);
+    const baselineDate = normalizedStoredDate(baseline.neededByDate);
     const currentDate = toSubmittedCalendarDate(current.neededByDate);
     if (!Object.is(baselineDate, currentDate)) changes.needed_by_date = currentDate;
   }

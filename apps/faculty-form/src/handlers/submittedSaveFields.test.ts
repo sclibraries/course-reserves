@@ -90,6 +90,23 @@ describe('submitted save field projections', () => {
       .toEqual({ course_title: 'Changed course' });
   });
 
+  it('treats an unreadable stored date as changed when the user replaces it', () => {
+    expect(getSubmittedItemChanges(
+      item({ displayStartDate: 'stored-invalid-date' }),
+      item({ displayStartDate: '2027-02-03' }),
+    )).toEqual({ displayStartDate: '2027-02-03' });
+    expect(getSubmittedItemChanges(
+      item({ displayEndDate: 'stored-invalid-date' }),
+      { ...item(), displayEndDate: null } as unknown as CourseItem,
+    )).toEqual({ displayEndDate: null });
+
+    const headers = reserveHeaders({ neededByDate: 'stored-invalid-date' });
+    expect(getSubmittedHeaderChanges(headers, { ...headers, neededByDate: '2027-02-03' }))
+      .toEqual({ needed_by_date: '2027-02-03' });
+    expect(getSubmittedHeaderChanges(headers, { ...headers, neededByDate: null }))
+      .toEqual({ needed_by_date: null });
+  });
+
   it('treats optional null, absent and blank values as equal, and emits null for a clear', () => {
     const absent = item();
     const blank = item({ notes: '' });
