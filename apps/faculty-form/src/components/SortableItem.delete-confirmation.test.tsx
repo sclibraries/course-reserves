@@ -7,7 +7,7 @@ import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { expectNoAxeViolations } from '@/test/expectNoAxeViolations';
 import type { CreateMessageRequest } from '@/services/api/communications';
 import type { CourseItem } from '@/store/courseReservesStore';
-import { ItemLockNotice } from './ItemLockNotice';
+import SubmissionEditorContext, { type SubmissionEditorContextValue } from '@/pages/SubmissionEditor/SubmissionEditorContext';
 import { SortableItem } from './SortableItem';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -81,20 +81,40 @@ describe('SortableItem delete confirmation', () => {
     rendered.cleanup();
   });
 
+  it('describes disabled actions when a read-only request has no item lock', () => {
+    const item = {
+      id: 'material-local-15',
+      title: 'Synthetic local item',
+      materialType: 'book',
+      status: 'draft',
+    } satisfies CourseItem;
+    const rendered = renderItem(item, vi.fn(), undefined, false);
+    const edit = getByRole(rendered.container, 'button', { name: 'Edit Synthetic local item' });
+    const remove = getByRole(rendered.container, 'button', { name: 'Delete Synthetic local item' });
+    const reasonId = `${item.id}-lock-reason`;
+
+    expect(edit.getAttribute('aria-disabled')).toBe('true');
+    expect(remove.getAttribute('aria-disabled')).toBe('true');
+    expect(edit.getAttribute('aria-describedby')).toBe(reasonId);
+    expect(remove.getAttribute('aria-describedby')).toBe(reasonId);
+    expect(document.getElementById(reasonId)?.textContent).toBe("This request can't be edited.");
+    rendered.cleanup();
+  });
+
   it('describes denied actions and sends locked-item messages with the correct resource ids', async () => {
     const onDelete = vi.fn();
     const onEdit = vi.fn();
     const onItemMessage = vi.fn(async (_request: CreateMessageRequest) => {});
     const newItem: CourseItem = {
       id: 'material-new-31', backendItemId: '31', backendKind: 'new',
-      title: 'Locked new item', materialType: 'book', status: 'draft',
-      lock: { locked: true, kind: 'staff', reason: 'This new item is being processed.' },
+      title: 'Locked new item', materialType: 'book', status: 'complete',
+      lock: { locked: true, kind: 'processing', reason: 'This new item is being processed.' },
       capabilities: { edit: false, delete: false, move: false, reorder: true },
     };
     const legacyItem: CourseItem = {
       id: 'material-reuse-42', backendItemId: '42', backendKind: 'reuse', isReuse: true,
-      title: 'Locked legacy item', materialType: 'book', status: 'draft',
-      lock: { locked: true, kind: 'staff', reason: 'This legacy item is being processed.' },
+      title: 'Locked legacy item', materialType: 'book', status: 'complete',
+      lock: { locked: true, kind: 'processing', reason: 'This legacy item is being processed.' },
       capabilities: { edit: false, delete: false, move: false, reorder: true },
     };
     const container = document.createElement('div');
@@ -106,16 +126,20 @@ describe('SortableItem delete confirmation', () => {
     };
     mountedCleanupCallbacks.add(cleanup);
     act(() => root.render(
-      <main>
-        <ItemLockNotice item={newItem} onSubmit={onItemMessage} />
-        <ItemLockNotice item={legacyItem} onSubmit={onItemMessage} />
-        <fieldset disabled>
+      <SubmissionEditorContext.Provider value={{
+        id: 'submission-message-test',
+        reserve: {} as SubmissionEditorContextValue['reserve'],
+        isReadOnly: false,
+        sendItemMessage: onItemMessage,
+      } as unknown as SubmissionEditorContextValue}>
+        <main>
           <DndContext>
             <SortableContext items={[newItem.id, legacyItem.id]} strategy={verticalListSortingStrategy}>
               {[newItem, legacyItem].map((item) => (
                 <SortableItem
                   key={item.id}
                   item={item}
+                  requestCanEdit
                   index={0}
                   totalItems={2}
                   onEdit={onEdit}
@@ -124,26 +148,28 @@ describe('SortableItem delete confirmation', () => {
               ))}
             </SortableContext>
           </DndContext>
-        </fieldset>
-      </main>,
+        </main>
+      </SubmissionEditorContext.Provider>,
     ));
 
-    const edit = getByRole(container, 'button', { name: 'Edit Locked new item' });
-    const deleteTrigger = getByRole(container, 'button', { name: 'Delete Locked new item' });
+    const row = getByRole(container, 'group', { name: 'Item row: Locked new item' });
+    const edit = getByRole(row, 'button', { name: 'Edit Locked new item' });
+    const deleteTrigger = getByRole(row, 'button', { name: 'Delete Locked new item' });
     expect(edit.getAttribute('aria-disabled')).toBe('true');
     expect(deleteTrigger.getAttribute('aria-disabled')).toBe('true');
     const reasonId = edit.getAttribute('aria-describedby');
     expect(reasonId).toBeTruthy();
+    expect(reasonId).toBe('material-new-31-lock-reason');
     expect(document.getElementById(reasonId!)?.textContent).toBe('This new item is being processed.');
     act(() => fireEvent.click(edit));
     act(() => fireEvent.click(deleteTrigger));
     expect(onEdit).not.toHaveBeenCalled();
     expect(onDelete).not.toHaveBeenCalled();
     expect(container.querySelector('[role="alertdialog"]')).toBeNull();
-    await expectNoAxeViolations(getByRole(container, 'region', { name: 'Locked item: Locked new item' }));
-    await expectNoAxeViolations(getByRole(container, 'group', { name: 'Actions for Locked new item' }));
+    await expectNoAxeViolations(row);
+    await expectNoAxeViolations(getByRole(row, 'group', { name: 'Actions for Locked new item' }));
 
-    const newMessageButton = getByRole(container, 'button', { name: 'Send a message about Locked new item' });
+    const newMessageButton = getByRole(row, 'button', { name: 'Send a message about Locked new item' });
     expect(newMessageButton.closest('fieldset[disabled]')).toBeNull();
     newMessageButton.focus();
     await act(async () => fireEvent.click(newMessageButton));
@@ -156,7 +182,8 @@ describe('SortableItem delete confirmation', () => {
     expect(onItemMessage.mock.calls[0]?.[0]).toMatchObject({ resource_id: 31 });
     await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
 
-    const legacyMessageButton = getByRole(container, 'button', { name: 'Send a message about Locked legacy item' });
+    const legacyRow = getByRole(container, 'group', { name: 'Item row: Locked legacy item' });
+    const legacyMessageButton = getByRole(legacyRow, 'button', { name: 'Send a message about Locked legacy item' });
     legacyMessageButton.focus();
     await act(async () => fireEvent.click(legacyMessageButton));
     const legacyDialog = getByRole(document.body, 'dialog');
@@ -174,7 +201,8 @@ describe('SortableItem delete confirmation', () => {
 function renderItem(
   item: CourseItem,
   onDelete: (itemId: string) => void,
-  onRemoveFromFolder?: (itemId: string) => void
+  onRemoveFromFolder?: (itemId: string) => void,
+  requestCanEdit = true
 ) {
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -184,6 +212,7 @@ function renderItem(
       <SortableContext items={[item.id]} strategy={verticalListSortingStrategy}>
         <SortableItem
           item={item}
+          requestCanEdit={requestCanEdit}
           index={0}
           totalItems={1}
           onEdit={vi.fn()}

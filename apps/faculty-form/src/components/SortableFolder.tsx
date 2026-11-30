@@ -22,6 +22,7 @@ import type { DiscoveryRecordReference } from '@/hooks/useOpenDiscoveryRecord';
 
 interface SortableFolderProps {
   folder: CourseFolder & { items: CourseItem[] };
+  requestCanEdit: boolean;
   index: number;
   onEditItem: (item: CourseItem) => void;
   onDeleteItem: (itemId: string) => void;
@@ -45,6 +46,7 @@ interface SortableFolderProps {
 
 export const SortableFolder = ({ 
   folder,
+  requestCanEdit,
   index,
   onEditItem,
   onDeleteItem,
@@ -260,6 +262,7 @@ export const SortableFolder = ({
 
       <SortableFolderContent
         folder={folder}
+        requestCanEdit={requestCanEdit}
         newItemIds={newItemIds}
         onEditItem={onEditItem}
         onDeleteItem={onDeleteItem}

@@ -10,7 +10,6 @@ import { useSubmissionEditorDrafts } from '@/hooks/useSubmissionEditorDrafts';
 import { useSubmissionLock } from '@/hooks/useSubmissionLock';
 import { hasLocalMaterialEdits } from '@/store/reserve/submissionRefetchMerge';
 import { SubmissionLockBanner } from '@/components/SubmissionLockBanner';
-import { ItemLockNotice } from '@/components/ItemLockNotice';
 import { useReserveStore } from '@/store/useReserveStore';
 import { EMPTY_ADDED_MATERIALS, useAddedMaterialsVisitStore } from '@/store/addedMaterialsVisitStore';
 import { useUnsavedChangesWarning } from '@/hooks/useUnsavedChangesWarning';
@@ -156,7 +155,7 @@ const SubmissionEditor = () => {
     hasPreviousOffering: previousCourseDetection.hasExactMatchCourses,
     isReadOnly, lockInfo,
     saveDraft, ensureServerUuid, isSaving, hasUnsavedChanges, lastSaveTime, saveError,
-    saveStatus,
+    saveStatus, sendItemMessage: handleItemMessage,
     itemHandlers, folderHandlers, courseHandlers, dragHandlers, submissionHandlers, submitButtonRef,
     markChanged,
     removeItemFromFolder: (...a: Parameters<typeof removeItemFromFolder>) => { removeItemFromFolder(...a); markChanged(); },
@@ -204,13 +203,6 @@ const SubmissionEditor = () => {
                   Your unsaved changes could not be saved because library staff are working on this submission.
                 </p>
               )}
-            </div>
-          )}
-          {reserve.items.some((item) => item.lock?.locked) && (
-            <div className="mb-6 space-y-3">
-              {reserve.items.filter((item) => item.lock?.locked).map((item) => (
-                <ItemLockNotice key={item.id} item={item} onSubmit={handleItemMessage} />
-              ))}
             </div>
           )}
           <fieldset disabled={isReadOnly} className="space-y-6 border-0 p-0 m-0 min-w-0 disabled:opacity-70">

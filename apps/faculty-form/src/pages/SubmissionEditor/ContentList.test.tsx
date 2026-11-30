@@ -57,6 +57,7 @@ const editorContext: SubmissionEditorContextValue = {
   hasUnsavedChanges: false,
   lastSaveTime: null,
   saveError: null,
+  sendItemMessage: vi.fn(),
   itemHandlers: {
     handleClearAll: vi.fn(), handleEditItem: vi.fn(), handleDeleteItem: vi.fn(),
     handleMoveUp: vi.fn(), handleMoveDown: vi.fn(),

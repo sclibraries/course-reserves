@@ -32,6 +32,7 @@ describe('SortableFolder accessibility', () => {
           <SortableContext items={['folder-1']} strategy={verticalListSortingStrategy}>
             <SortableFolder
               folder={{ id: 'folder-1', title: 'Week 1', isOpen: true, itemIds: [], items: [] }}
+              requestCanEdit
               index={0}
               onEditItem={() => undefined}
               onDeleteItem={() => undefined}

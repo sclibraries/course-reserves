@@ -96,6 +96,7 @@ export default function ContentList({
   const totalDisplayedItems =
     filteredContent.folders.reduce((acc, folder) => acc + folder.items.length, 0) +
     filteredContent.ungroupedItems.length;
+  const requestCanEdit = reserve.canEdit !== false && !isReadOnly;
 
   return (
     <>
@@ -170,6 +171,7 @@ export default function ContentList({
                       <SortableFolder
                         key={contentItem.folder.id}
                         folder={contentItem.folder}
+                        requestCanEdit={requestCanEdit}
                         onViewFullRecord={openDiscoveryRecord}
                         index={contentItem.position}
                         onEditItem={itemHandlers.handleEditItem}
@@ -198,7 +200,7 @@ export default function ContentList({
                     <SortableItem
                       key={contentItem.item.id}
                       item={contentItem.item}
-                      requestCanEdit={reserve.canEdit !== false && !isReadOnly}
+                      requestCanEdit={requestCanEdit}
                       onViewFullRecord={openDiscoveryRecord}
                       isNew={addedMaterials.some((added) => added.id === contentItem.item.id)}
                       index={contentItem.position}

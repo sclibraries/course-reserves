@@ -7,13 +7,14 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { GripVertical } from "lucide-react";
 import { ItemDropZones } from './ListDropZones';
 import { SortableItemActions } from './SortableItemActions';
+import { ItemLockNotice } from './ItemLockNotice';
 import { canEditItem } from '@/utils/submittedEditCapabilities';
 import type { CourseItem, CourseFolder } from "../store/courseReservesStore";
 import type { DiscoveryRecordReference } from '@/hooks/useOpenDiscoveryRecord';
 
 interface SortableItemProps {
   item: CourseItem;
-  requestCanEdit?: boolean;
+  requestCanEdit: boolean;
   isNew?: boolean;
   index: number;
   positionLabel?: string;
@@ -33,7 +34,7 @@ interface SortableItemProps {
 
 export const SortableItem = ({ 
   item, 
-  requestCanEdit = true,
+  requestCanEdit,
   isNew = false,
   index, 
   positionLabel,
@@ -81,6 +82,8 @@ export const SortableItem = ({
     <Card
       ref={setNodeRef}
       style={style}
+      role="group"
+      aria-label={`Item row: ${item.title}`}
       className={`group relative ${isDragging ? 'shadow-lg ring-2 ring-primary' : 'hover:shadow-md'}`}
     >
       <CardHeader className="pb-3">
@@ -159,10 +162,12 @@ export const SortableItem = ({
                 Note: {item.notes}
               </p>
             )}
+            {item.lock?.kind != null && <ItemLockNotice item={item} />}
           </div>
 
           <SortableItemActions
             item={item}
+            requestCanEdit={requestCanEdit}
             canEdit={canEdit}
             canDelete={canDelete}
             onEdit={onEdit}

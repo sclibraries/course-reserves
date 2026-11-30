@@ -80,6 +80,7 @@ function renderItem(
       <SortableContext items={[item.id]} strategy={verticalListSortingStrategy}>
         <SortableItem
           item={item}
+          requestCanEdit
           index={4}
           totalItems={5}
           onEdit={vi.fn()}
@@ -111,6 +112,7 @@ function renderFolderContent(folder: CourseFolder & { items: CourseItem[] }) {
     <DndContext>
       <SortableFolderContent
         folder={folder}
+        requestCanEdit
         newItemIds={[]}
         onEditItem={vi.fn()}
         onDeleteItem={vi.fn()}

@@ -4,6 +4,7 @@ import type { CourseReserve, CourseItem } from '@/store/courseReservesStore';
 import type { AddMaterialOptions } from '@/handlers/addMaterialHandler';
 import type { LockInfo } from '@/hooks/useSubmissionLock';
 import type { AddedMaterialVisitItem } from '@/store/addedMaterialsVisitStore';
+import type { CreateMessageRequest } from '@/services/api/communications';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyHandlers = Record<string, (...args: any[]) => any>;
@@ -24,6 +25,7 @@ export interface SubmissionEditorContextValue {
   hasUnsavedChanges: boolean;
   lastSaveTime: Date | null;
   saveError: string | null;
+  sendItemMessage: (data: CreateMessageRequest) => Promise<void>;
   // Handlers
   itemHandlers: AnyHandlers;
   folderHandlers: AnyHandlers;

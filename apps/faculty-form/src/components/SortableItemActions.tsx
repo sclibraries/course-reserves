@@ -12,6 +12,7 @@ import type { DiscoveryRecordReference } from '@/hooks/useOpenDiscoveryRecord';
 
 interface SortableItemActionsProps {
   item: CourseItem;
+  requestCanEdit: boolean;
   canEdit: boolean;
   canDelete: boolean;
   onEdit: (item: CourseItem) => void;
@@ -28,6 +29,7 @@ interface SortableItemActionsProps {
 
 export function SortableItemActions({
   item,
+  requestCanEdit,
   canEdit,
   canDelete,
   onEdit,
@@ -41,13 +43,15 @@ export function SortableItemActions({
   onAddToFolder,
   onRemoveFromFolder,
 }: SortableItemActionsProps) {
-  const reasonId = item.id;
+  const reasonId = `${item.id}-lock-reason`;
   const edsRecord = item.eds?.dbId && item.eds.an ? item.eds : undefined;
 
   return (
     <div role="group" aria-label={`Actions for ${item.title}`} className="flex flex-col gap-1">
-      {(!canEdit || !canDelete) && !item.lock?.locked && (
-        <span id={reasonId} className="sr-only">This item is restricted from editing or deletion.</span>
+      {(!canEdit || !canDelete) && item.lock?.kind == null && (
+        <span id={reasonId} className="sr-only">
+          {requestCanEdit ? 'This item is restricted from editing or deletion.' : "This request can't be edited."}
+        </span>
       )}
       {edsRecord && onViewFullRecord && (
         <Button variant="link" size="sm" className="h-auto p-0" onClick={() => onViewFullRecord(edsRecord)}>
@@ -138,7 +142,7 @@ export function SortableItemActions({
           itemTitle={item.title}
           canDelete={canDelete}
           reasonId={reasonId}
-          onDelete={() => { if (canDelete) onDelete(item.id); }}
+          onDelete={() => onDelete(item.id)}
           onMoveOutOfFolder={item.folderId && onRemoveFromFolder
             ? () => onRemoveFromFolder(item.id)
             : undefined}

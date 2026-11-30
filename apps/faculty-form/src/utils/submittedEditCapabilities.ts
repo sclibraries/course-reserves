@@ -17,3 +17,7 @@ export function canEditItem(
   if (!item.backendItemId) return true;
   return item.capabilities?.[capability] === true;
 }
+
+export function getItemMessageResourceId(item: Pick<CourseItem, 'backendKind' | 'backendItemId'>): number | undefined {
+  return item.backendKind === 'new' ? Number(item.backendItemId) : undefined;
+}

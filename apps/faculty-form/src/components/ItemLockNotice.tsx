@@ -1,44 +1,38 @@
+import { Link } from 'react-router-dom';
 import { MessageSquare } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import ItemMessageDialog from '@/components/Communications/ItemMessageDialog';
-import type { CreateMessageRequest } from '@/services/api/communications';
+import { useSubmissionEditorContext } from '@/pages/SubmissionEditor/SubmissionEditorContext';
+import { getItemMessageResourceId } from '@/utils/submittedEditCapabilities';
 import type { CourseItem } from '@/store/courseReservesStore';
 
-interface ItemLockNoticeProps {
-  item: CourseItem;
-  onSubmit: (data: CreateMessageRequest) => Promise<void>;
-}
-
-function getItemMessageResourceId(item: CourseItem): number | undefined {
-  if (item.backendKind !== 'new' || !item.backendItemId) return undefined;
-  const id = Number(item.backendItemId);
-  return Number.isSafeInteger(id) ? id : undefined;
-}
-
-export function ItemLockNotice({ item, onSubmit }: ItemLockNoticeProps) {
-  if (!item.lock?.locked) return null;
-  const resourceId = getItemMessageResourceId(item);
+export function ItemLockNotice({ item }: { item: CourseItem }) {
+  const { id, isReadOnly, sendItemMessage } = useSubmissionEditorContext();
+  if (item.lock?.kind == null) return null;
 
   return (
-    <section aria-label={`Locked item: ${item.title}`} className="flex min-w-0 flex-col gap-3 rounded-md border border-amber-300 bg-amber-50 p-4 text-amber-950 sm:flex-row sm:items-center sm:justify-between">
-      <div className="min-w-0">
-        <p className="break-words font-medium">{item.title}</p>
-        <p id={item.id} className="break-words text-sm">
-          {item.lock.reason || 'Library staff have restricted this item.'}
-        </p>
-      </div>
-      <ItemMessageDialog
-        itemTitle={item.title}
-        itemId={item.id}
-        resourceId={resourceId}
-        onSubmit={onSubmit}
-        trigger={(
-          <Button className="h-auto min-h-9 max-w-full min-w-0 whitespace-normal text-left [overflow-wrap:anywhere]" variant="outline" size="sm">
-            <MessageSquare aria-hidden="true" className="mr-2 h-4 w-4 shrink-0" />
-            <span>Send a message about {item.title}</span>
-          </Button>
-        )}
-      />
-    </section>
+    <div className="mt-2 min-w-0 space-y-1">
+      <p id={`${item.id}-lock-reason`} className="break-words text-xs text-muted-foreground">
+        {item.lock.reason}
+      </p>
+      {isReadOnly ? (
+        <Link className="inline-block min-h-9 py-2 text-sm text-primary underline underline-offset-4" to={`/submission/${id}`}>
+          Send a message from the request page
+        </Link>
+      ) : (
+        <ItemMessageDialog
+          itemTitle={item.title}
+          itemId={item.id}
+          resourceId={getItemMessageResourceId(item)}
+          onSubmit={sendItemMessage}
+          trigger={(
+            <Button className="h-auto min-h-9 max-w-full min-w-0 whitespace-normal px-0 text-left [overflow-wrap:anywhere]" variant="link" size="sm">
+              <MessageSquare aria-hidden="true" className="mr-2 h-4 w-4 shrink-0" />
+              <span>Send a message about {item.title}</span>
+            </Button>
+          )}
+        />
+      )}
+    </div>
   );
 }

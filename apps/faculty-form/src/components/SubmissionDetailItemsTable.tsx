@@ -11,6 +11,7 @@ import ItemMessageDialog from '@/components/Communications/ItemMessageDialog';
 import type { CreateMessageRequest } from '@/services/api/communications';
 import type { CourseItem, CourseReserve } from '@/store/courseReservesStore';
 import { getLayoutState } from '@/store/reserve/layoutState';
+import { getItemMessageResourceId } from '@/utils/submittedEditCapabilities';
 
 interface SubmissionDetailItemsTableProps {
   reserve: CourseReserve;
@@ -105,7 +106,7 @@ function renderItemRow(
   getItemUnreadCount: SubmissionDetailItemsTableProps['getItemUnreadCount'],
   inFolder: boolean
 ) {
-  const resourceId = item.backendKind === 'new' ? Number(item.backendItemId) : undefined;
+  const resourceId = getItemMessageResourceId(item);
   const totalCount = resourceId === undefined ? 0 : getItemMessageCount(resourceId);
   const unreadCount = resourceId === undefined ? 0 : getItemUnreadCount(resourceId);
   return (
