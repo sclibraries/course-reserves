@@ -106,7 +106,7 @@ class FacultyItemRepresentation
             'display_order' => self::integerOrNull($row['display_order']),
             'is_reuse' => $kind === 'reuse' || (bool)$row['is_reuse'],
             'status' => $row['item_status'],
-            'title' => $data['title'] ?? $row['source_resource_name'] ?? 'Untitled',
+            'title' => self::title($data, $row['source_resource_name'] ?? null),
             'journalTitle' => array_key_exists('journal', $data)
                 ? $data['journal']
                 : ($data['journalTitle'] ?? null),
@@ -140,6 +140,11 @@ class FacultyItemRepresentation
                 return $data[$key][$field] ?? null;
             }, $fields))
             : null;
+    }
+
+    public static function title(array $data, $sourceResourceName)
+    {
+        return $data['title'] ?? $sourceResourceName ?? 'Untitled';
     }
 
     private static function integerOrNull($value)
