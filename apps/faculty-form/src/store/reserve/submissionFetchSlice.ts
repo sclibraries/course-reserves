@@ -1,7 +1,9 @@
 import type { CourseReserve, ReserveSlice, SubmissionRefetchOptions } from './types';
 import { mergeRefetchedSubmission } from './submissionRefetchMerge';
+import { adoptSubmittedServerReserve, refreshSubmittedReserve } from './submittedEditSession';
 import { readAllSubmissions } from '@/services/api/facultySubmissionsApi';
 import { mapSubmissionDetailItem, mapSubmissionIndexItem } from './submissionMapping';
+import type { BackendSubmission } from './submissionMapping';
 
 const readPage = async (url: string) => {
   const { getAuthHeaders } = await import('../authStore');
@@ -14,8 +16,23 @@ const readPage = async (url: string) => {
 };
 
 export const createSubmissionFetchSlice: ReserveSlice<
-  'fetchSubmissions' | 'fetchSubmissionDetails'
+  'fetchSubmissions' | 'fetchSubmissionDetails' | 'adoptSavedSubmission'
 > = (set, get) => ({
+  adoptSavedSubmission: (reserveId, response) => set((state) => {
+    const current = state.reserves.find((reserve) => reserve.id === reserveId);
+    if (!current) return state;
+
+    const adopted = adoptSubmittedServerReserve({
+      ...mapSubmissionDetailItem(response),
+      access: current.access,
+      proxyCanEdit: current.proxyCanEdit,
+      assigneeStaffUserId: current.assigneeStaffUserId,
+    });
+    return {
+      reserves: state.reserves.map((reserve) => reserve.id === reserveId ? adopted : reserve),
+    };
+  }),
+
   fetchSubmissions: async (silent = false) => {
     if (!silent) set({ loading: true, error: null });
 
@@ -27,11 +44,17 @@ export const createSubmissionFetchSlice: ReserveSlice<
 
       set((state) => {
         const serverIds = new Set(backendReserves.map((reserve) => reserve.id));
+        const localById = new Map((state.reserves || []).map((reserve) => [reserve.id, reserve]));
         const localDrafts = (state.reserves || []).filter((reserve) => (
           reserve.id.startsWith('reserve-') &&
           (!reserve.submissionUuid || !serverIds.has(reserve.submissionUuid))
         ));
-        const merged = [...localDrafts, ...backendReserves];
+        const refreshedServerReserves = backendReserves.map((serverReserve) => (
+          serverReserve.status === 'draft'
+            ? serverReserve
+            : refreshSubmittedReserve(localById.get(serverReserve.id), serverReserve).reserve
+        ));
+        const merged = [...localDrafts, ...refreshedServerReserves];
         const hasChanged = JSON.stringify(state.reserves) !== JSON.stringify(merged);
         if (!hasChanged && silent) return state;
         return { reserves: merged, loading: false, error: null };
@@ -71,13 +94,19 @@ export const createSubmissionFetchSlice: ReserveSlice<
       set((state) => {
         const existingIndex = state.reserves.findIndex((item) => item.id === submissionId);
         const existingReserve = existingIndex >= 0 ? state.reserves[existingIndex] : undefined;
-        const result = mergeRefetchedSubmission(
-          existingReserve,
-          serverReserve,
-          refetchOptions?.previousServerReserve
-        );
-        mergedReserve = result.reserve;
-        hasRemoteItemsChanged = result.hasRemoteItemsChanged;
+        if (serverReserve.status === 'draft') {
+          const result = mergeRefetchedSubmission(
+            existingReserve,
+            serverReserve,
+            refetchOptions?.previousServerReserve
+          );
+          mergedReserve = result.reserve;
+          hasRemoteItemsChanged = result.hasRemoteItemsChanged;
+        } else {
+          const result = refreshSubmittedReserve(existingReserve, serverReserve);
+          mergedReserve = result.reserve;
+          hasRemoteItemsChanged = result.hasRemoteDataChanged === true;
+        }
         if (existingReserve && JSON.stringify(existingReserve) === JSON.stringify(mergedReserve) && silent) {
           return state;
         }

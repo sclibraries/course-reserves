@@ -140,6 +140,7 @@ export const createSubmissionHandlers = (
       }
 
       const result = await res.json();
+      if (isUpdate) useReserveStore.getState().adoptSavedSubmission(reserve.id, result);
       const submissionUuid = isUpdate ? reserve.id : (
         result?.submission?.submission_uuid ||
         result?.data?.submission_uuid ||

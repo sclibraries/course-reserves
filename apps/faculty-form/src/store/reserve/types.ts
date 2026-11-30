@@ -1,6 +1,7 @@
 import type { StateCreator } from 'zustand';
 import type { SUBMITTED_EDITABLE_ITEM_FIELDS } from '@/handlers/submittedSaveFields';
 import type { MoveTarget } from '@/utils/listLayout';
+import type { BackendSubmission } from './submissionMapping';
 
 type SubmittedEditableItemField = keyof typeof SUBMITTED_EDITABLE_ITEM_FIELDS;
 
@@ -225,6 +226,7 @@ export interface CourseReservesState {
     silent?: boolean,
     refetchOptions?: SubmissionRefetchOptions
   ) => Promise<CourseReserve | null>; // Fetch single submission with materials
+  adoptSavedSubmission: (reserveId: string, response: BackendSubmission) => void;
   deleteSubmission: (submissionId: string) => Promise<boolean>; // Delete a submission via API (only if not locked)
   applyLockState: (submissionId: string, lockData: { locked_by?: string | null; locked_at?: string | null; lock_reason?: string | null }) => void;
   startPolling: (intervalMs?: number) => void; // Start auto-refresh polling

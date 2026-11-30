@@ -11,6 +11,7 @@ import { createSubmissionHandlers } from './submissionHandlers';
 import { mapSubmissionDetailItem, mapSubmissionIndexItem } from '@/store/reserve/submissionMapping';
 import { adoptSubmittedServerReserve } from '@/store/reserve/submittedEditSession';
 import { useReserveStore } from '@/store/useReserveStore';
+import { notify } from '@/services/notify';
 import { useDraftStore } from '@/store/draftStore';
 import { useServerDraftSync } from '@/hooks/useServerDraftSync';
 import { SubmissionDetailItemsTable } from '@/components/SubmissionDetailItemsTable';
@@ -511,6 +512,62 @@ describe('submitted item load and payload round-trip', () => {
         expectedUpdateItem(specs[3], 1, null, null),
         expectedUpdateItem(specs[4], 2, null, null),
       ],
+    });
+  });
+
+  it('adopts the top-level PUT response before success feedback and navigation', async () => {
+    const response = {
+      ...backendSubmission('submitted'),
+      can_edit: false,
+      is_locked: false,
+      locked_at: null,
+      locked_by_staff_id: null,
+      lock_reason: null,
+    };
+    const loaded = adoptSubmittedServerReserve(mapSubmissionDetailItem(response));
+    const browserItemId = 'browser-item-604';
+    const reserve: CourseReserve = {
+      ...loaded,
+      access: 'proxy',
+      proxyCanEdit: false,
+      canEdit: false,
+      assigneeStaffUserId: 'synthetic-assignee',
+      items: loaded.items.map((item) => item.backendItemId === '604'
+        ? { ...item, id: browserItemId }
+        : item),
+      layout: loaded.layout.map((entry) => entry.id === 'material-new-604'
+        ? { ...entry, id: browserItemId }
+        : entry),
+    };
+    useReserveStore.setState({ reserves: [reserve] });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => response });
+    vi.stubGlobal('fetch', fetchMock);
+    const events: string[] = [];
+    const expectedBaseline = adoptSubmittedServerReserve(mapSubmissionDetailItem(response)).submittedBaseline;
+    let baselineAtToast: CourseReserve['submittedBaseline'];
+    let itemIdsAtToast: string[] = [];
+    vi.mocked(notify.success).mockImplementationOnce(() => {
+      events.push('toast');
+      const adopted = useReserveStore.getState().getReserveById(reserve.id);
+      baselineAtToast = adopted?.submittedBaseline;
+      itemIdsAtToast = adopted?.items.map((item) => item.id) || [];
+    });
+    const navigate = vi.fn(() => events.push('navigate'));
+    const handlers = createSubmissionHandlers(navigate, reserve, organizedContent(reserve), vi.fn());
+
+    await handlers.confirmSubmit(false);
+
+    const adopted = useReserveStore.getState().getReserveById(reserve.id);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(events).toEqual(['toast', 'navigate']);
+    expect(baselineAtToast).toEqual(expectedBaseline);
+    expect(itemIdsAtToast).toContain('material-new-604');
+    expect(adopted?.items.map((item) => item.id)).toContain('material-new-604');
+    expect(adopted?.items.map((item) => item.id)).not.toContain(browserItemId);
+    expect(adopted?.submittedBaseline).toEqual(expectedBaseline);
+    expect(adopted).toMatchObject({
+      access: 'proxy', proxyCanEdit: false, canEdit: false,
+      assigneeStaffUserId: 'synthetic-assignee',
     });
   });
 

@@ -141,7 +141,7 @@ describe('submitted edit sessions', () => {
     expect(getSubmittedHeaderChanges(undone.submittedBaseline!, undone)).toEqual({});
   });
 
-  it('preserves JSON reload equivalence and reports copies without a baseline as untracked', () => {
+  it('preserves JSON reload equivalence and replaces copies without a baseline', () => {
     const tracked = adoptSubmittedServerReserve(mappedServer());
     const reloaded = JSON.parse(JSON.stringify(tracked)) as CourseReserve;
     const server = mappedServer({ course_title: 'Changed on server' });
@@ -158,9 +158,9 @@ describe('submitted edit sessions', () => {
 
     expect(getSubmittedEditStatus(reloaded)).toEqual({ kind: 'tracked', isDirty: false });
     expect(JSON.stringify(afterReload)).toBe(JSON.stringify(beforeReload));
-    expect(getSubmittedEditStatus(untrackedResult.reserve)).toEqual({ kind: 'untracked' });
+    expect(getSubmittedEditStatus(untrackedResult.reserve)).toEqual({ kind: 'tracked', isDirty: false });
     expect(untrackedResult.hasRemoteDataChanged).toBeNull();
-    expect(untrackedResult.reserve).not.toHaveProperty('submittedBaseline');
+    expect(untrackedResult.reserve).toEqual(adoptSubmittedServerReserve(server));
   });
 });
 
