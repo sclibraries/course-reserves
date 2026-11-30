@@ -7,6 +7,7 @@ import { useSubmissionEditor } from '@/hooks/useSubmissionEditor';
 import { usePreviousCourseDetection } from '@/hooks/usePreviousCourseDetection';
 import { useOrganizedContent, useFilteredContent } from '@/hooks/useContentOrganization';
 import { useSubmissionEditorDrafts } from '@/hooks/useSubmissionEditorDrafts';
+import { useSubmittedEditSession } from '@/hooks/useSubmittedEditSession';
 import { useSubmissionLock } from '@/hooks/useSubmissionLock';
 import { hasLocalMaterialEdits } from '@/store/reserve/submissionRefetchMerge';
 import { SubmissionLockBanner } from '@/components/SubmissionLockBanner';
@@ -47,6 +48,7 @@ const SubmissionEditor = () => {
     createFolder, updateFolder, deleteFolder, toggleFolder,
     addItemToFolder, removeItemFromFolder, moveItemInFolder, moveFolderPosition,
   } = useSubmissionEditor();
+  const submittedEdit = useSubmittedEditSession(id, reserve);
 
   const firstName = user?.full_name?.split(' ')[0] || '';
   const previousCourseDetection = usePreviousCourseDetection(id, reserve?.courseCode, reserve?.items.length ?? 0, reserve?.folders.length ?? 0, firstName);
@@ -55,18 +57,24 @@ const SubmissionEditor = () => {
   const [hasRemoteItemsChanged, setHasRemoteItemsChanged] = React.useState(false);
   const serverReserveSnapshotRef = React.useRef<CourseReserve | undefined>(undefined);
   React.useEffect(() => {
-    if (!serverReserveSnapshotRef.current && reserve) serverReserveSnapshotRef.current = reserve;
+    if (!serverReserveSnapshotRef.current && reserve?.status === 'draft') {
+      serverReserveSnapshotRef.current = reserve;
+    }
   }, [reserve]);
   const refetchSubmission = React.useCallback(() => {
     if (id) {
-      void useReserveStore.getState().fetchSubmissionDetails(id, true, {
-        previousServerReserve: serverReserveSnapshotRef.current,
-        onServerReserveFetched: (serverReserve) => { serverReserveSnapshotRef.current = serverReserve; },
-        onRemoteItemsChanged: setHasRemoteItemsChanged,
-      });
+      const options = submittedEdit.isServerSubmission
+        ? { onRemoteItemsChanged: setHasRemoteItemsChanged }
+        : {
+          previousServerReserve: serverReserveSnapshotRef.current,
+          onServerReserveFetched: (serverReserve: CourseReserve) => { serverReserveSnapshotRef.current = serverReserve; },
+          onRemoteItemsChanged: setHasRemoteItemsChanged,
+        };
+      void useReserveStore.getState().fetchSubmissionDetails(id, true, options);
     }
-  }, [id]);
-  const { isReadOnly, lockInfo } = useSubmissionLock(reserve, { onRefocus: refetchSubmission });
+  }, [id, submittedEdit.isServerSubmission]);
+  const { isReadOnly: isLockedReadOnly, lockInfo } = useSubmissionLock(reserve, { onRefocus: refetchSubmission });
+  const isReadOnly = isLockedReadOnly || submittedEdit.isReadOnly;
   const submitted = reserve?.status === 'submitted';
   const requestCanEdit = !isReadOnly;
   const handleItemMessage = async (data: CreateMessageRequest) => {
@@ -84,9 +92,13 @@ const SubmissionEditor = () => {
 
   const draftSync = useSubmissionEditorDrafts(id, reserve, !!user, isReadOnly, navigate);
   const {
-    saveDraft, ensureServerUuid, markChanged, lastSaveTime, saveError, hasUnsavedChanges, isSaving,
+    saveDraft, ensureServerUuid, markChanged, lastSaveTime, saveError,
+    hasUnsavedChanges: hasDraftUnsavedChanges, isSaving,
     saveStatus, hasConflict, loadLatestVersion,
   } = draftSync;
+  const hasUnsavedChanges = submittedEdit.isServerSubmission
+    ? submittedEdit.isDirty
+    : hasDraftUnsavedChanges;
   const addedMaterials = useAddedMaterialsVisitStore((state) => state.itemsByReserve[id || ''] || EMPTY_ADDED_MATERIALS);
   const undoAddedMaterial = (itemId: string) => {
     if (reserve?.items.some((item) => item.id === itemId)) {
@@ -113,7 +125,9 @@ const SubmissionEditor = () => {
     defaultFolderId,
     onAdded: onAddedMaterial,
   });
-  const hasLocalEdits = hasLocalMaterialEdits(reserve, serverReserveSnapshotRef.current);
+  const hasLocalEdits = submittedEdit.isServerSubmission
+    ? submittedEdit.isDirty
+    : hasLocalMaterialEdits(reserve, serverReserveSnapshotRef.current);
 
   useUnsavedChangesWarning(true, hasUnsavedChanges);
   const organizedContent = useOrganizedContent(reserve);
@@ -165,9 +179,12 @@ const SubmissionEditor = () => {
   const dragHandlers = createDragHandlers(id!, wrappedMoveTo, isSearching);
   const submissionHandlers = createSubmissionHandlers(navigate, reserve, organizedContent, setShowSubmitDialog, draftSync);
   const ctxValue = {
-    id: id!, reserve, isEditingSubmission: reserve.status === 'submitted',
+    id: id!, reserve, isEditingSubmission: submittedEdit.isServerSubmission,
     hasPreviousOffering: previousCourseDetection.hasExactMatchCourses,
     isReadOnly, lockInfo,
+    submittedEditNotice: submittedEdit.hasOldCopyNotice,
+    submittedEditLoadError: submittedEdit.loadError,
+    retrySubmittedEditLoad: submittedEdit.retry,
     saveDraft, ensureServerUuid, isSaving, hasUnsavedChanges, lastSaveTime, saveError,
     saveStatus, sendItemMessage: handleItemMessage,
     itemHandlers, folderHandlers, courseHandlers, dragHandlers, submissionHandlers, submitButtonRef,

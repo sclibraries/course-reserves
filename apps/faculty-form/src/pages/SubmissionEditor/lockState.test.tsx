@@ -2,6 +2,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useEditorUIStore } from '@/store/useEditorUIStore';
+import { mapSubmissionDetailItem } from '@/store/reserve/submissionMapping';
+import { adoptSubmittedServerReserve } from '@/store/reserve/submittedEditSession';
 
 const mocks = vi.hoisted(() => ({
   fetchSubmissionDetails: vi.fn(),
@@ -12,10 +14,14 @@ const mocks = vi.hoisted(() => ({
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const lockedReserve = {
-  id: 'sub-1', courseCode: 'ENG 101', courseTitle: 'Intro', section: '01',
-  instructors: 'Prof', term: 'Fall 2026', status: 'submitted',
-  items: [], folders: [], isLocked: true, canEdit: false,
-  lockedBy: 'Jane Staff', lockedAt: '2026-06-20T10:00:00Z', lockReason: 'Processing',
+  ...adoptSubmittedServerReserve(mapSubmissionDetailItem({
+    submission_uuid: 'sub-1', course_code: 'ENG 101', course_title: 'Intro', section: '01',
+    faculty_display_name: 'Prof', term_code: 'Fall 2026', status: 'submitted',
+    updated_at: '2026-06-20T10:00:00Z', folders: [], unfoldered_items: [],
+    is_locked: true, can_edit: false, locked_by_staff_id: 17, locked_at: '2026-06-20T10:00:00Z',
+    lock_reason: 'Processing',
+  })),
+  lockedBy: 'Jane Staff',
 };
 
 const actingForMocks = vi.hoisted(() => ({
@@ -177,8 +183,10 @@ describe('SubmissionEditor lock state', () => {
     act(() => window.dispatchEvent(new Event('focus')));
 
     expect(mocks.fetchSubmissionDetails).toHaveBeenCalledWith(
-      'sub-1', true, expect.objectContaining({ previousServerReserve: lockedReserve })
+      'sub-1', true, expect.objectContaining({ onRemoteItemsChanged: expect.any(Function) })
     );
+    const lastFetchOptions = mocks.fetchSubmissionDetails.mock.calls[mocks.fetchSubmissionDetails.mock.calls.length - 1]?.[2];
+    expect(lastFetchOptions).not.toHaveProperty('previousServerReserve');
     expect(container!.textContent).toContain(
       'This submission was updated elsewhere. Your unsaved changes are kept.'
     );

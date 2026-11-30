@@ -17,6 +17,9 @@ export interface SubmissionEditorContextValue {
   // Lock / read-only state
   isReadOnly: boolean;
   lockInfo: LockInfo | null;
+  submittedEditNotice?: boolean;
+  submittedEditLoadError?: boolean;
+  retrySubmittedEditLoad?: () => void;
   // Draft saving
   saveDraft: () => Promise<boolean>;
   ensureServerUuid: () => Promise<string | undefined>;

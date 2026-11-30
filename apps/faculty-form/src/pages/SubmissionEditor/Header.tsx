@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { StatusBadge } from '@/components/StatusBadge';
 import { ArrowLeft, Copy } from 'lucide-react';
+import { notify } from '@/services/notify';
 import { useSubmissionEditorContext } from './SubmissionEditorContext';
 
 function formatSaveTime(date: Date): string {
@@ -30,6 +31,9 @@ export default function Header() {
     isEditingSubmission,
     hasPreviousOffering,
     isReadOnly,
+    submittedEditNotice,
+    submittedEditLoadError,
+    retrySubmittedEditLoad,
     saveDraft,
     isSaving,
     hasUnsavedChanges,
@@ -39,6 +43,14 @@ export default function Header() {
     submissionHandlers,
     submitButtonRef,
   } = useSubmissionEditorContext();
+
+  const handleSubmit = () => {
+    if (isEditingSubmission && !hasUnsavedChanges) {
+      notify.info('No changes to save');
+      return;
+    }
+    submissionHandlers.handleSubmit();
+  };
 
   return (
     <header className="border-b bg-card">
@@ -65,7 +77,7 @@ export default function Header() {
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <StatusBadge status="draft" />
             {(saveStatus === 'saving' || saveStatus === 'saved' || hasUnsavedChanges) && (
-              <span className="text-xs text-muted-foreground">
+              <span role="status" className="text-xs text-muted-foreground">
                 {isSaving ? 'Saving...' : saveStatus === 'saved'
                   ? (lastSaveTime ? `Saved ${formatSaveTime(lastSaveTime)}` : 'Saved')
                   : hasUnsavedChanges ? 'Unsaved changes' : ''}
@@ -76,9 +88,11 @@ export default function Header() {
                 {saveError || 'Not saved - retrying'}
               </span>
             )}
-            <Button variant="ghost" onClick={saveDraft} disabled={isSaving || isReadOnly}>
-              {isSaving ? 'Saving...' : 'Save Draft'}
-            </Button>
+            {!isEditingSubmission && (
+              <Button variant="ghost" onClick={saveDraft} disabled={isSaving || isReadOnly}>
+                {isSaving ? 'Saving...' : 'Save Draft'}
+              </Button>
+            )}
             {!isEditingSubmission && hasPreviousOffering && (
               <Button
                 variant="secondary"
@@ -91,10 +105,29 @@ export default function Header() {
                 Reuse last time’s list
               </Button>
             )}
-            <Button ref={submitButtonRef} onClick={submissionHandlers.handleSubmit} disabled={isReadOnly}>
+            <Button ref={submitButtonRef} onClick={handleSubmit} disabled={isReadOnly}>
               {isEditingSubmission ? 'Update Submission' : 'Submit to Library'}
             </Button>
           </div>
+          {submittedEditNotice && (
+            <div
+              role="status"
+              data-testid="submitted-edit-notice"
+              className="mt-2 min-w-0 break-words rounded-md border bg-muted px-4 py-3 text-sm text-foreground"
+            >
+              Older unsaved changes from this browser weren't kept.
+            </div>
+          )}
+          {submittedEditLoadError && (
+            <div role="alert" className="mt-2 flex min-w-0 flex-wrap items-center gap-3 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-foreground">
+              <p className="min-w-0 flex-1 break-words">
+                This submission couldn't be reloaded. It remains read-only until it can be loaded.
+              </p>
+              <Button variant="outline" size="sm" onClick={retrySubmittedEditLoad}>
+                Retry
+              </Button>
+            </div>
+          )}
         </div>
       </div>
     </header>
