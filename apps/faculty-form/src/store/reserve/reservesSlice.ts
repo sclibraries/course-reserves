@@ -3,7 +3,7 @@ import { fromLegacy } from '@/utils/listLayout';
 import { getLayoutState } from './layoutState';
 
 const RESERVE_CLONE_OMIT_KEYS = [
-  'submissionUuid', 'draftVersion', 'courseAssignmentId', 'academicPeriod',
+  'submissionUuid', 'submittedBaseline', 'draftVersion', 'courseAssignmentId', 'academicPeriod',
   'assigneeStaffUserId', 'isLocked', 'lockedAt', 'lockedBy', 'lockReason',
   'canEdit', 'access', 'proxyCanEdit',
 ] as const satisfies readonly (keyof CourseReserve)[];

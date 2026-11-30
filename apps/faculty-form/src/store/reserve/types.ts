@@ -1,5 +1,8 @@
 import type { StateCreator } from 'zustand';
+import type { SUBMITTED_EDITABLE_ITEM_FIELDS } from '@/handlers/submittedSaveFields';
 import type { MoveTarget } from '@/utils/listLayout';
+
+type SubmittedEditableItemField = keyof typeof SUBMITTED_EDITABLE_ITEM_FIELDS;
 
 export interface FolioLocation {
   id: string;
@@ -170,7 +173,40 @@ export interface CourseReserve {
   draftVersion?: number;
   submissionNotes?: string | null; // Faculty notes about the submission
   neededByDate?: string | null; // ISO date string when materials are needed
+  submittedBaseline?: SubmittedBaseline;
 }
+
+export interface SubmittedBaseline {
+  readonly version: 1;
+  readonly submissionUuid: string;
+  readonly courseTitle: string;
+  readonly submissionNotes?: string | null;
+  readonly neededByDate?: string | null;
+  readonly items: readonly SubmittedBaselineItem[];
+  readonly folders: readonly SubmittedBaselineFolder[];
+  readonly layout: readonly SubmittedBaselineLayoutEntry[];
+}
+
+export type SubmittedBaselineItem = Readonly<Pick<
+  CourseItem,
+  | SubmittedEditableItemField
+  | 'id'
+  | 'backendItemId'
+  | 'backendKind'
+>> & {
+  readonly identity: string;
+  readonly container: string | null;
+};
+
+export interface SubmittedBaselineFolder {
+  readonly identity: string;
+  readonly id: string;
+  readonly backendFolderId?: string;
+  readonly title: string;
+  readonly itemIds: readonly string[];
+}
+
+export type SubmittedBaselineLayoutEntry = Readonly<ListLayoutEntry>;
 
 export interface CourseReservesState {
   // Data

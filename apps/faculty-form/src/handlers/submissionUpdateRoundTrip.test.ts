@@ -9,6 +9,7 @@ import type { OrganizedContent } from '@/utils/contentSearch';
 import { buildSubmissionPayload } from './submissionPayload';
 import { createSubmissionHandlers } from './submissionHandlers';
 import { mapSubmissionDetailItem, mapSubmissionIndexItem } from '@/store/reserve/submissionMapping';
+import { adoptSubmittedServerReserve } from '@/store/reserve/submittedEditSession';
 import { useReserveStore } from '@/store/useReserveStore';
 import { useDraftStore } from '@/store/draftStore';
 import { useServerDraftSync } from '@/hooks/useServerDraftSync';
@@ -456,7 +457,7 @@ describe('submitted item load and payload round-trip', () => {
   });
 
   it('clones mapped items without server identities or lock state and keeps source values', () => {
-    const source = mapSubmissionDetailItem(backendSubmission());
+    const source = adoptSubmittedServerReserve(mapSubmissionDetailItem(backendSubmission('submitted')));
     useReserveStore.setState({ reserves: [source] });
 
     const cloneId = useReserveStore.getState().cloneReserve(source.id, {
@@ -468,6 +469,7 @@ describe('submitted item load and payload round-trip', () => {
     if (!reusedNewItem) throw new Error('Cloned reuse item was not stored');
 
     expect(clone).not.toHaveProperty('submissionUuid');
+    expect(clone).not.toHaveProperty('submittedBaseline');
     expect(clone).not.toHaveProperty('draftVersion');
     expect(clone).not.toHaveProperty('courseAssignmentId');
     expect(clone.folders[0]).not.toHaveProperty('backendFolderId');
