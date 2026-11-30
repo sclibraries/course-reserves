@@ -196,9 +196,8 @@ class Api119HItemOperationsCest extends Api109FunctionalCest
             $moveToRoot = $applier->move('new', $folderNewId, null, $context);
             $context = $this->updatedContext($context, $moveToRoot);
             Assert::assertSame($writeState, $this->publicationStateAndEvents($submissionId));
-            Assert::assertContains(['kind' => 'new', 'id' => $folderNewId], $moveToRoot['placement_changes']);
-            Assert::assertContains(['kind' => 'new', 'id' => $root['id']], $moveToRoot['placement_changes']);
-            Assert::assertContains(['kind' => 'reuse', 'id' => $orphanReuseId], $moveToRoot['placement_changes']);
+            // The root has no NULL orders after the first create, so only the moved item changes.
+            Assert::assertSame([['kind' => 'new', 'id' => $folderNewId]], $moveToRoot['placement_changes']);
             Assert::assertSame([
                 ['kind' => 'reuse', 'id' => $orphanReuseId], ['kind' => 'new', 'id' => $root['id']],
                 ['kind' => 'new', 'id' => $folderNewId],
