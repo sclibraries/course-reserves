@@ -6,6 +6,7 @@ import { notify } from '@/services/notify';
 import { useAddedMaterialsVisitStore } from '@/store/addedMaterialsVisitStore';
 import { useReserveStore, type CourseItem, type CourseReserve } from '@/store/courseReservesStore';
 import { canEditItem, type ItemEditCapability } from '@/utils/submittedEditCapabilities';
+import { REQUEST_EDIT_ERROR } from '@/utils/submittedLayoutChecks';
 import { useEditorStructureActions } from './useEditorStructureActions';
 
 interface UseSubmissionEditorActionsOptions {
@@ -35,7 +36,7 @@ export function useSubmissionEditorActions({
   const requestCanEdit = (reserve: CourseReserve | undefined) => Boolean(
     reserve && !isReadOnly && !isSubmissionReadOnly(reserve)
   );
-  const requestEditError = (reserve: CourseReserve | undefined) => reserve?.lockReason || 'This request can no longer be edited.';
+  const requestEditError = (reserve: CourseReserve | undefined) => reserve?.lockReason || REQUEST_EDIT_ERROR;
   const ambiguousFolderError = (reserve: CourseReserve | undefined, folderId?: string) => {
     const folder = reserve?.folders.find((candidate) => candidate.id === folderId);
     return folder?.ambiguous ? `Items can't be added to "${folder.title}" because this folder is ambiguous.` : undefined;
