@@ -16,17 +16,12 @@ class FacultySaveService
     private $publication;
     private $events;
 
-    public function __construct(
-        $contexts = null,
-        $applier = null,
-        $conflicts = null,
-        $publication = null,
-        $events = null,
-        $folderOperations = null
-    ) {
+    public function __construct($contexts = null, $applier = null, $conflicts = null,
+        $publication = null, $events = null, $folderOperations = null)
+    {
         $this->contexts = $contexts ?: new FacultySaveContext();
         $this->applier = $applier ?: new FacultySaveApplier();
-        $this->folderOperations = $folderOperations ?: new FacultyFolderOperations();
+        $this->folderOperations = $folderOperations ?: new FacultyFolderOperations(null, $this->contexts);
         $this->conflicts = $conflicts ?: new FacultyItemLockConflict();
         $this->publication = $publication ?: new SubmissionPublicationStateService();
         $this->events = $events ?: new WorkflowEventLog();
@@ -64,12 +59,11 @@ class FacultySaveService
                     $this->reject($this->error(422, $parsed['error_code'], $this->message($parsed['error_code'])));
                 }
                 foreach ($parsed['operations'] as $operation) {
-                    if (in_array($operation['op'], [
-                        'rename_folder', 'delete_folder', 'reorder_folder', 'reorder_root',
-                    ], true)) {
+                    if (in_array($operation['op'], ['reorder_folder', 'reorder_root'], true)) {
                         $this->reject($this->error(422, 'payload_format', $this->message('payload_format')));
                     }
                 }
+                $this->folderOperations->validate($context, $parsed['operations']);
 
                 $headerChanged = $this->applyHeaders($submission, $parsed['submission']);
                 if ($headerChanged) {
@@ -92,25 +86,32 @@ class FacultySaveService
                 $audits = [];
 
                 foreach ($parsed['operations'] as $operation) {
-                    if ($operation['op'] !== 'create_folder') {
+                    if ($operation['op'] !== 'delete_item') {
                         continue;
                     }
-                    $result = $this->folderOperations->create($submissionId, $operation, $context);
-                    if (isset($result['clash'])) {
-                        $refusal = $this->error(
-                            422, 'folder_name_taken', $this->message('folder_name_taken')
-                        );
-                        $refusal['body'] += $result['clash'];
-                        $this->reject($refusal);
-                    }
-                    $created[$operation['client_key']] = $result['id'];
+                    $this->applier->delete($operation['kind'], $operation['id'], $context);
                     $itemsChanged = true;
-                    $this->addPlacementChanges($publicationFields, $result['placement_changes']);
                     $context = $this->reload($submissionId, $now);
                 }
 
+                $folderResult = $this->folderOperations->apply(
+                    $submissionId, $parsed['operations'], $context, $now
+                );
+                if (isset($folderResult['clash'])) {
+                    $refusal = $this->error(422, 'folder_name_taken', $this->message('folder_name_taken'));
+                    $refusal['body'] += $folderResult['clash'];
+                    $this->reject($refusal);
+                }
+                $created += $folderResult['created'];
+                $itemsChanged = $itemsChanged || $folderResult['changed'];
+                $this->addPlacementChanges($publicationFields, $folderResult['placement_changes']);
+                $context = $folderResult['context'];
+
                 foreach ($parsed['operations'] as $operation) {
                     $op = $operation['op'];
+                    if ($op === 'delete_item') {
+                        continue;
+                    }
                     if ($op === 'create_item') {
                         $result = $this->applier->create(
                             $submissionId,
@@ -147,10 +148,6 @@ class FacultySaveService
                             $this->addPlacementChanges($publicationFields, $result['placement_changes']);
                             $context = $this->reload($submissionId, $now);
                         }
-                    } elseif ($op === 'delete_item') {
-                        $this->applier->delete($operation['kind'], $operation['id'], $context);
-                        $itemsChanged = true;
-                        $context = $this->reload($submissionId, $now);
                     }
                 }
 
@@ -195,6 +192,7 @@ class FacultySaveService
                 'unknown_folder' => 422,
                 'item_read_only' => 422,
                 'folder_ambiguous' => 409,
+                'folder_name_shared' => 409,
             ][$code] ?? 422;
             return $this->error($status, $code, $this->message($code));
         }
@@ -264,6 +262,7 @@ class FacultySaveService
             'duplicate_reference' => 'The save request repeats an operation reference.',
             'unknown_folder' => 'The requested folder was not found.',
             'folder_ambiguous' => 'The requested folder name is ambiguous.',
+            'folder_name_shared' => 'The requested folder shares a name with another folder.',
             'item_not_found' => 'The requested item was not found.',
             'item_read_only' => 'This item cannot be changed here.',
             'folder_name_taken' => 'A folder with this name cannot be created.',

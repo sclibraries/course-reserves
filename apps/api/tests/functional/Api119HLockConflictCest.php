@@ -51,7 +51,16 @@ class Api119HLockConflictCest extends Api109FunctionalCest
         $transaction = \Yii::$app->db->beginTransaction();
         try {
             $context = (new FacultySaveContext())->load($submissionId, $now);
-            $body = (new FacultyItemLockConflict())->check($context, $parsed['operations'], $now)['body'];
+            try {
+                $body = (new FacultyItemLockConflict())->check($context, $parsed['operations'], $now)['body'];
+                if ($case === 'ambiguous-move') {
+                    Assert::fail('An ambiguous source must return folder_ambiguous.');
+                }
+            } catch (\DomainException $exception) {
+                Assert::assertSame('ambiguous-move', $case);
+                Assert::assertSame('folder_ambiguous', $exception->getMessage());
+                return;
+            }
             $expectedConflicts = [];
             foreach ($expected as $conflict) {
                 $expectedConflicts[] = [
@@ -339,15 +348,7 @@ class Api119HLockConflictCest extends Api109FunctionalCest
             ]];
         }
         $cases['ambiguous-move'] = [[
-            'ambiguous-move',
-            'new',
-            'ambiguous',
-            ['move_item'],
-            [[
-                'title' => 'Synthetic item lock target',
-                'reason' => 'move',
-                'lock' => null,
-            ]],
+            'ambiguous-move', 'new', 'ambiguous', ['move_item'], [],
         ]];
         $cases['operation-order'] = [[
             'operation-order',
