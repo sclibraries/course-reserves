@@ -35,8 +35,33 @@ class FacultyItemLockConflict
         $this->requireTransaction();
         $foldersById = array_column($context['grouping']['folders'], null, 'folder_id');
         $items = [];
+        $folderConflicts = [];
 
         foreach ($operations as $operation) {
+            if (in_array($operation['op'], ['rename_folder', 'delete_folder'], true)) {
+                $id = (int)$operation['id'];
+                $folderConflicts[] = [
+                    'folder_id' => $id,
+                    'name' => $context['folders'][$id]['folder_name'],
+                    'reason' => $operation['op'] === 'rename_folder' ? 'folder_rename' : 'folder_delete',
+                    'items' => [],
+                ];
+                $index = count($folderConflicts) - 1;
+                foreach ($foldersById[$id]['items'] as $member) {
+                    $kind = $member['kind'];
+                    $memberId = (int)$member['id'];
+                    $this->requireEvidence($context, $kind, $memberId);
+                    $memberFolderId = $context['grouping']['containers'][$kind][$memberId];
+                    $items[] = [
+                        'kind' => $kind,
+                        'id' => $memberId,
+                        'ambiguous_folder' => $memberFolderId !== null
+                            && $foldersById[$memberFolderId]['ambiguous'],
+                        'folder_conflict' => $index,
+                    ];
+                }
+                continue;
+            }
             if (!isset(self::CAPABILITIES[$operation['op']])) {
                 continue;
             }
@@ -46,19 +71,19 @@ class FacultyItemLockConflict
             if (!isset($context['items'][$kind][$id])) {
                 throw new \DomainException('item_not_found');
             }
-            if (!isset($context['evidence'][$kind][$id]) || array_diff(
-                ['open_run', 'publication_history', 'published', 'open_review'],
-                array_keys($context['evidence'][$kind][$id])
-            )) {
-                throw new \LogicException('Faculty save context is missing item evidence.');
-            }
+            $this->requireEvidence($context, $kind, $id);
 
             $folderId = $context['grouping']['containers'][$kind][$id];
+            $ambiguous = $folderId !== null && $foldersById[$folderId]['ambiguous'];
+            if ($operation['op'] === 'move_item' && $ambiguous) {
+                throw new \DomainException('folder_ambiguous');
+            }
             $items[] = [
                 'operation' => $operation,
                 'kind' => $kind,
                 'id' => $id,
-                'ambiguous_folder' => $folderId !== null && $foldersById[$folderId]['ambiguous'],
+                'ambiguous_folder' => $ambiguous,
+                'folder_conflict' => null,
             ];
         }
 
@@ -81,7 +106,6 @@ class FacultyItemLockConflict
                 $item = $context['item_attributes'][$kind][$id];
             }
 
-            $reason = self::CAPABILITIES[$named['operation']['op']];
             $lock = $predicate->evaluate(
                 $context['submission'],
                 $kind,
@@ -89,6 +113,18 @@ class FacultyItemLockConflict
                 $context['evidence'][$kind][$id],
                 $named['ambiguous_folder']
             );
+            if ($named['folder_conflict'] !== null) {
+                if ($lock['lock'] !== null) {
+                    $folderConflicts[$named['folder_conflict']]['items'][] = [
+                        'kind' => $kind,
+                        'id' => $id,
+                        'title' => $this->title($item),
+                        'lock' => $lock['lock'],
+                    ];
+                }
+                continue;
+            }
+            $reason = self::CAPABILITIES[$named['operation']['op']];
             if (!$lock['capabilities'][$reason]) {
                 $conflicts[] = [
                     'kind' => $kind,
@@ -100,16 +136,29 @@ class FacultyItemLockConflict
             }
         }
 
+        $folderConflicts = array_values(array_filter($folderConflicts, function ($folder) {
+            return $folder['items'];
+        }));
         return [
             'context' => $context,
-            'body' => $conflicts ? [
+            'body' => $conflicts || $folderConflicts ? [
                 'error_code' => 'item_locked',
                 'message' => self::MESSAGE,
                 'reference' => FailureReference::generate(),
                 'conflicts' => $conflicts,
-                'folder_conflicts' => [],
+                'folder_conflicts' => $folderConflicts,
             ] : null,
         ];
+    }
+
+    private function requireEvidence(array $context, $kind, $id)
+    {
+        if (!isset($context['evidence'][$kind][$id]) || array_diff(
+            ['open_run', 'publication_history', 'published', 'open_review'],
+            array_keys($context['evidence'][$kind][$id])
+        )) {
+            throw new \LogicException('Faculty save context is missing item evidence.');
+        }
     }
 
     private function refreshItem(array &$context, $kind, $id)
