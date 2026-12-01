@@ -11,14 +11,22 @@ class FacultySaveService
 
     private $contexts;
     private $applier;
+    private $folderOperations;
     private $conflicts;
     private $publication;
     private $events;
 
-    public function __construct($contexts = null, $applier = null, $conflicts = null, $publication = null, $events = null)
-    {
+    public function __construct(
+        $contexts = null,
+        $applier = null,
+        $conflicts = null,
+        $publication = null,
+        $events = null,
+        $folderOperations = null
+    ) {
         $this->contexts = $contexts ?: new FacultySaveContext();
         $this->applier = $applier ?: new FacultySaveApplier();
+        $this->folderOperations = $folderOperations ?: new FacultyFolderOperations();
         $this->conflicts = $conflicts ?: new FacultyItemLockConflict();
         $this->publication = $publication ?: new SubmissionPublicationStateService();
         $this->events = $events ?: new WorkflowEventLog();
@@ -57,7 +65,7 @@ class FacultySaveService
                 }
                 foreach ($parsed['operations'] as $operation) {
                     if (in_array($operation['op'], [
-                        'create_folder', 'rename_folder', 'delete_folder', 'reorder_folder', 'reorder_root',
+                        'rename_folder', 'delete_folder', 'reorder_folder', 'reorder_root',
                     ], true)) {
                         $this->reject($this->error(422, 'payload_format', $this->message('payload_format')));
                     }
@@ -84,12 +92,30 @@ class FacultySaveService
                 $audits = [];
 
                 foreach ($parsed['operations'] as $operation) {
+                    if ($operation['op'] !== 'create_folder') {
+                        continue;
+                    }
+                    $result = $this->folderOperations->create($submissionId, $operation, $context);
+                    if (isset($result['clash'])) {
+                        $refusal = $this->error(
+                            422, 'folder_name_taken', $this->message('folder_name_taken')
+                        );
+                        $refusal['body'] += $result['clash'];
+                        $this->reject($refusal);
+                    }
+                    $created[$operation['client_key']] = $result['id'];
+                    $itemsChanged = true;
+                    $this->addPlacementChanges($publicationFields, $result['placement_changes']);
+                    $context = $this->reload($submissionId, $now);
+                }
+
+                foreach ($parsed['operations'] as $operation) {
                     $op = $operation['op'];
                     if ($op === 'create_item') {
                         $result = $this->applier->create(
                             $submissionId,
                             $operation['data'],
-                            $this->folderId($operation['folder']),
+                            $this->folderId($operation['folder'], $created),
                             $context
                         );
                         $created[$operation['client_key']] = $result['id'];
@@ -113,7 +139,7 @@ class FacultySaveService
                         $result = $this->applier->move(
                             $operation['kind'],
                             $operation['id'],
-                            $this->folderId($operation['to_folder']),
+                            $this->folderId($operation['to_folder'], $created),
                             $context
                         );
                         if ($result['placement_changes']) {
@@ -206,9 +232,12 @@ class FacultySaveService
         return $this->contexts->load($submissionId, $now);
     }
 
-    private function folderId($folder)
+    private function folderId($folder, array $created)
     {
-        return isset($folder['id']) ? (int)$folder['id'] : null;
+        if ($folder === null) {
+            return null;
+        }
+        return isset($folder['client_key']) ? (int)$created[$folder['client_key']] : (int)$folder['id'];
     }
 
     private function itemKey($kind, $id)
@@ -237,6 +266,7 @@ class FacultySaveService
             'folder_ambiguous' => 'The requested folder name is ambiguous.',
             'item_not_found' => 'The requested item was not found.',
             'item_read_only' => 'This item cannot be changed here.',
+            'folder_name_taken' => 'A folder with this name cannot be created.',
         ][$code] ?? 'The save request could not be applied.';
     }
 

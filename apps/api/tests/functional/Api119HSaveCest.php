@@ -64,8 +64,8 @@ class Api119HSaveCest extends Api109FunctionalCest
         }
 
         $payload = ['invalid' => true];
-        if ($case === 'unsupported_folder') {
-            $payload = $this->payload([['op' => 'create_folder', 'client_key' => 'new-folder', 'name' => 'Synthetic']]);
+        if ($case === 'unsupported_reorder') {
+            $payload = $this->payload([['op' => 'reorder_root', 'order' => []]]);
         } elseif ($case === 'missing_item') {
             $foreignSubmissionId = $this->createSubmission('foreign-item');
             $foreignId = $this->firstItemId($foreignSubmissionId);
@@ -355,7 +355,7 @@ class Api119HSaveCest extends Api109FunctionalCest
             'course lock precedes parse' => [['course_locked', 423, null]],
             'noneditable status precedes parse' => [['not_editable', 400, null]],
             'parser error envelope' => [['invalid_payload', 422, 'payload_format']],
-            'folder operations not yet supported' => [['unsupported_folder', 422, 'payload_format']],
+            'root reorder stays unsupported' => [['unsupported_reorder', 422, 'payload_format']],
             'foreign item id maps to not found' => [['missing_item', 404, 'item_not_found']],
             'unknown folder maps to unprocessable' => [['unknown_folder', 422, 'unknown_folder']],
             'ambiguous target maps to conflict' => [['ambiguous_folder', 409, 'folder_ambiguous']],
