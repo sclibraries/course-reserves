@@ -78,7 +78,7 @@ export function SortableFolderActions({
       <Button
         variant="ghost"
         size="sm"
-        className="h-7 w-7 p-0 disabled:opacity-40"
+        className="h-9 w-9 p-0 disabled:opacity-40"
         onClick={(event) => { event.stopPropagation(); onMoveUp(); }}
         disabled={!canMoveUp}
         aria-label="Move folder up"
@@ -89,7 +89,7 @@ export function SortableFolderActions({
       <Button
         variant="ghost"
         size="sm"
-        className="h-7 w-7 p-0 disabled:opacity-40"
+        className="h-9 w-9 p-0 disabled:opacity-40"
         onClick={(event) => { event.stopPropagation(); onMoveDown(); }}
         disabled={!canMoveDown}
         aria-label="Move folder down"
@@ -102,7 +102,7 @@ export function SortableFolderActions({
         ref={editButtonRef}
         variant="ghost"
         size="sm"
-        className="h-7 w-7 p-0"
+        className="h-9 w-9 p-0"
         onClick={(event) => {
           event.stopPropagation();
           if (!changeRefusal) setIsEditingTitle(true);
@@ -148,7 +148,7 @@ export function SortableFolderActions({
       <Button
         variant="ghost"
         size="sm"
-        className="h-7 w-7 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
+        className="h-9 w-9 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
         onClick={(event) => {
           event.stopPropagation();
           if (!changeRefusal && confirm(`Delete folder "${folder.title}" and move all items out of the folder?`)) {

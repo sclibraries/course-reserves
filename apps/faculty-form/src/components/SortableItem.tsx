@@ -89,7 +89,7 @@ export const SortableItem = ({
           {/* Position indicator and drag handle */}
           <div className="flex items-center gap-3 flex-shrink-0">
             {/* Position number */}
-            <div className="bg-primary/10 text-primary text-sm font-semibold rounded-full min-w-8 h-8 w-fit px-2 whitespace-nowrap flex items-center justify-center">
+            <div className="bg-primary text-primary-foreground text-sm font-semibold rounded-full min-w-8 h-8 w-fit px-2 whitespace-nowrap flex items-center justify-center">
               {positionLabel ?? index + 1}
             </div>
             
@@ -127,7 +127,7 @@ export const SortableItem = ({
                   item.status === 'needs-review' ? 'in-review' : 
                   item.status === 'complete' ? 'complete' : 'draft'
                 } 
-                className="text-xs flex-shrink-0"
+                className="text-xs flex-shrink-0 text-foreground"
               />
             </div>
 
