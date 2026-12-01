@@ -144,7 +144,7 @@ class Api119HSaveCest extends Api109FunctionalCest
         ], [
             'submission_notes' => null,
             'needed_by_date' => '2027-02-03',
-            'course_title' => 'Synthetic updated course title',
+            'course_title' => $this->prefix . 'updated course title',
         ]));
 
         Assert::assertArrayNotHasKey('status_code', $result);
@@ -154,7 +154,7 @@ class Api119HSaveCest extends Api109FunctionalCest
         $savedSubmission = FacultySubmission::findOne($submissionId);
         Assert::assertNull($savedSubmission->submission_notes);
         Assert::assertSame('2027-02-03', $savedSubmission->needed_by_date);
-        Assert::assertSame('Synthetic updated course title', $savedSubmission->course_title);
+        Assert::assertSame($this->prefix . 'updated course title', $savedSubmission->course_title);
 
         $primary = $this->itemRow($primaryId);
         Assert::assertSame('Updated synthetic title', json_decode($primary['resource_data'], true)['title']);
@@ -219,7 +219,7 @@ class Api119HSaveCest extends Api109FunctionalCest
         ], $this->payload([], [
             'submission_notes' => null,
             'needed_by_date' => '2027-02-03',
-            'course_title' => 'Synthetic updated course title',
+            'course_title' => $this->prefix . 'updated course title',
         ]));
         Assert::assertArrayNotHasKey('status_code', $noOp);
         Assert::assertSame($staleTimestamp, $db->createCommand(

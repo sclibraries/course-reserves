@@ -129,7 +129,7 @@ class FacultySaveService
                 }
 
                 if (!$headerChanged && $itemsChanged) {
-                    $this->saveSubmission($context['submission']);
+                    $context['submission']->touch('updated_at');
                 }
 
                 foreach ($publicationFields as $key => $fields) {

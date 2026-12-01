@@ -90,7 +90,8 @@ class FacultySubmission extends ActiveRecord
         return [
             [['shibboleth_user_id', 'term_code', 'course_code', 'course_title'], 'required'],
             [['submission_notes', 'faculty_display_name', 'proxy_display_name', 'duplicate_note', 'lock_reason', 'entered_by', 'entry_source'], 'string'],
-            [['needed_by_date', 'locked_at'], 'date'],
+            [['needed_by_date'], 'date', 'format' => 'php:Y-m-d'],
+            [['locked_at'], 'date'],
             [['created_at', 'updated_at', 'submitted_at'], 'safe'],
             [['email_confirmation_sent', 'is_duplicate_previous', 'is_locked', 'offering_id'], 'integer'],
             [['email_confirmation_status'], 'string', 'max' => 32],
