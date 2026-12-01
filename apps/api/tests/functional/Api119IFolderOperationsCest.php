@@ -3,6 +3,8 @@
 require_once __DIR__ . '/../_support/Api109FunctionalCest.php';
 
 use app\services\FacultyFolderGrouping;
+use app\services\FacultySaveApplier;
+use app\services\FacultySaveContext;
 use app\services\FacultySaveService;
 use app\services\ItemClaimExpiryService;
 use PHPUnit\Framework\Assert;
@@ -457,6 +459,81 @@ class Api119IFolderOperationsCest extends Api109FunctionalCest
         Assert::assertSame([
             ['kind' => 'new', 'id' => $renameFirst], ['kind' => 'new', 'id' => $renameReuse],
         ], $this->folderItems($grouping, $renameId));
+    }
+
+    public function refusesAnImplicitMoveOfAnUnrelatedLockedOrphan(FunctionalTester $I)
+    {
+        $submissionId = $this->createSubmission('implicit-locked-move');
+        $folderName = $this->prefix . 'target folder';
+        $this->insertFolder($submissionId, $folderName, 1);
+        $editableId = $this->firstItemId($submissionId);
+        $lockedNewId = $this->insertNewItem($submissionId, $this->prefix . 'new orphan', null, null);
+        $sourceId = $this->createSource($this->materialTypeId('book'));
+        $lockedReuseId = $this->insertReuseItem(
+            $submissionId, $sourceId, $this->prefix . 'reuse orphan', null, null
+        );
+        \Yii::$app->db->createCommand()->update('submission_new_resources', [
+            'locked_for_faculty_at' => date('Y-m-d H:i:s'),
+        ], ['id' => $lockedNewId])->execute();
+        $before = $this->folderState($submissionId);
+
+        $contexts = new class extends FacultySaveContext {
+            public $loaded;
+
+            public function load($submissionId, $now)
+            {
+                $this->loaded = parent::load($submissionId, $now);
+                return $this->loaded;
+            }
+        };
+        $applier = new class($contexts, $lockedNewId, $lockedReuseId, $folderName) extends FacultySaveApplier {
+            private $contexts;
+            private $lockedNewId;
+            private $lockedReuseId;
+            private $folderName;
+
+            public function __construct($contexts, $lockedNewId, $lockedReuseId, $folderName)
+            {
+                $this->contexts = $contexts;
+                $this->lockedNewId = $lockedNewId;
+                $this->lockedReuseId = $lockedReuseId;
+                $this->folderName = $folderName;
+            }
+
+            public function apply(\app\models\SubmissionNewResource $item, array $changes)
+            {
+                $result = parent::apply($item, $changes);
+                $locked = $this->contexts->loaded['items']['new'][$this->lockedNewId];
+                $locked->folder_name = $this->folderName;
+                $locked->position_in_folder = 1;
+                $locked->save(false);
+                \Yii::$app->db->createCommand()->update('submission_reuse_resources', [
+                    'folder_name' => $this->folderName, 'position_in_folder' => 1,
+                ], ['id' => $this->lockedReuseId])->execute();
+                return $result;
+            }
+        };
+        $result = (new FacultySaveService($contexts, $applier))->update($submissionId, [
+            'username' => $this->prefix . 'faculty', 'role' => 'faculty',
+        ], $this->payload([
+            ['op' => 'change_item', 'kind' => 'new', 'id' => $editableId, 'changes' => ['title' => 'Changed title']],
+        ], ['course_title' => $this->prefix . 'changed header']));
+
+        Assert::assertSame(409, $result['status_code']);
+        Assert::assertSame(['error_code', 'message', 'reference', 'conflicts', 'folder_conflicts'],
+            array_keys($result['body']));
+        Assert::assertSame('item_locked', $result['body']['error_code']);
+        Assert::assertSame('Some items can no longer be changed.', $result['body']['message']);
+        Assert::assertSame([[
+            'kind' => 'new', 'id' => $lockedNewId, 'title' => $this->prefix . 'synthetic item',
+            'reason' => 'move', 'lock' => 'finished',
+        ], [
+            'kind' => 'reuse', 'id' => $lockedReuseId, 'title' => 'Synthetic API-109 source',
+            'reason' => 'move', 'lock' => 'legacy',
+        ]], $result['body']['conflicts']);
+        Assert::assertSame([], $result['body']['folder_conflicts']);
+        Assert::assertSame(1, preg_match('/^[A-HJ-NP-Z2-9]{6}$/', $result['body']['reference']));
+        Assert::assertSame($before, $this->folderState($submissionId));
     }
 
     public function exactNoOpRenameDoesNotWriteOrTouchSubmission(FunctionalTester $I)
