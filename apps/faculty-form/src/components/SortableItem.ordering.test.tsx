@@ -3,7 +3,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DndContext } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { fireEvent, getAllByRole, getByRole, queryByRole } from '@testing-library/dom';
 import type { CourseFolder, CourseItem } from '@/store/courseReservesStore';
+import type { ItemControlState } from '@/utils/submittedLayoutChecks';
 import { SortableFolderContent } from './SortableFolderContent';
 import { SortableItem } from './SortableItem';
 
@@ -61,6 +63,72 @@ describe('SortableItem ordering controls', () => {
     expect(positionLabels(rendered.container)).toEqual(['Week 1 · 1', 'Week 1 · 2']);
     rendered.cleanup();
   });
+
+  it('refuses moving a locked item while keeping its reorder controls available', () => {
+    const lockedItem: CourseItem = {
+      id: 'locked-item',
+      backendItemId: 'synthetic-server-item',
+      title: 'Locked synthetic article',
+      materialType: 'article',
+      status: 'draft',
+      lock: { locked: true, reason: 'Library staff are processing this item.' },
+      capabilities: { edit: true, delete: true, move: false, reorder: true },
+      folderId: 'week-1',
+    };
+    const folder: CourseFolder & { items: CourseItem[] } = {
+      id: 'week-1',
+      title: 'Week 1',
+      isOpen: true,
+      itemIds: ['item-before', lockedItem.id, 'item-after'],
+      items: [
+        { id: 'item-before', title: 'Before', materialType: 'book', status: 'draft', folderId: 'week-1' },
+        lockedItem,
+        { id: 'item-after', title: 'After', materialType: 'book', status: 'draft', folderId: 'week-1' },
+      ],
+    };
+    const controlState: ItemControlState = {
+      canMoveUp: true,
+      canMoveDown: true,
+      moveOutRefusal: 'Library staff are processing this item.',
+      addFolderIds: [],
+      reorderOnlyIn: 'Week 1',
+    };
+    const controlStates = new Map<string, ItemControlState>(folder.items.map((item, index) => [
+      item.id,
+      item.id === lockedItem.id ? controlState : {
+        canMoveUp: index > 0,
+        canMoveDown: index < folder.items.length - 1,
+        addFolderIds: [],
+      },
+    ]));
+    const onRemove = vi.fn();
+    const rendered = renderFolderContent(folder, controlStates, onRemove);
+    const row = getByRole(rendered.container, 'group', { name: 'Item row: Locked synthetic article' });
+    const removeButtons = getAllByRole(rendered.container, 'button', {
+      name: 'Remove Locked synthetic article from folder',
+    });
+
+    expect(removeButtons).toHaveLength(2);
+    for (const button of removeButtons) {
+      expect(button.getAttribute('aria-disabled')).toBe('true');
+      expect(button.getAttribute('aria-describedby')).toBe('locked-item-lock-reason locked-item-reorder-only-in');
+      button.focus();
+      expect(document.activeElement).toBe(button);
+      act(() => fireEvent.click(button));
+    }
+    expect(document.getElementById('locked-item-lock-reason')?.textContent)
+      .toBe('Library staff are processing this item.');
+    expect(onRemove).not.toHaveBeenCalled();
+    expect(row.textContent).toContain('You can reorder this item within Week 1.');
+    expect(getByRole(row, 'button', { name: 'Move up' }).hasAttribute('disabled')).toBe(false);
+    expect(getByRole(row, 'button', { name: 'Move down' }).hasAttribute('disabled')).toBe(false);
+
+    const deleteTrigger = getByRole(row, 'button', { name: 'Delete Locked synthetic article' });
+    deleteTrigger.focus();
+    act(() => fireEvent.click(deleteTrigger));
+    expect(queryByRole(document.body, 'button', { name: 'Move out of folder' })).toBeNull();
+    rendered.cleanup();
+  });
 });
 
 function renderItem(
@@ -70,6 +138,8 @@ function renderItem(
     onMoveDown: () => void;
     canMoveUp?: boolean;
     canMoveDown?: boolean;
+    controlState?: ItemControlState;
+    onRemoveFromFolder?: (itemId: string) => void;
   }
 ) {
   const container = document.createElement('div');
@@ -84,7 +154,14 @@ function renderItem(
           index={4}
           totalItems={5}
           onEdit={vi.fn()}
-          {...props}
+          onMoveUp={props.onMoveUp}
+          onMoveDown={props.onMoveDown}
+          onRemoveFromFolder={props.onRemoveFromFolder}
+          controlState={props.controlState ?? {
+            canMoveUp: props.canMoveUp ?? false,
+            canMoveDown: props.canMoveDown ?? false,
+            addFolderIds: [],
+          }}
         />
       </SortableContext>
     </DndContext>
@@ -104,7 +181,17 @@ function renderItem(
   };
 }
 
-function renderFolderContent(folder: CourseFolder & { items: CourseItem[] }) {
+function renderFolderContent(
+  folder: CourseFolder & { items: CourseItem[] },
+  itemControlStates: ReadonlyMap<string, ItemControlState> = new Map<string, ItemControlState>(
+    folder.items.map((item, index) => [item.id, {
+      canMoveUp: index > 0,
+      canMoveDown: index < folder.items.length - 1,
+      addFolderIds: [],
+    }]),
+  ),
+  onRemove = vi.fn(),
+) {
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root: Root = createRoot(container);
@@ -116,10 +203,9 @@ function renderFolderContent(folder: CourseFolder & { items: CourseItem[] }) {
         newItemIds={[]}
         onEditItem={vi.fn()}
         onDeleteItem={vi.fn()}
-        onRemoveItemFromFolder={vi.fn()}
+        onRemoveItemFromFolder={onRemove}
         onMoveItemInFolder={vi.fn()}
-        canMoveItemUp={() => true}
-        canMoveItemDown={() => true}
+        itemControlStates={itemControlStates}
       />
     </DndContext>
   ));

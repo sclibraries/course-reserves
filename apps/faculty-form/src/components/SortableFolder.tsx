@@ -1,24 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
 import { useSortable } from '@dnd-kit/sortable';
 import { useDndContext } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
 import { Card, CardHeader } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { 
-  GripVertical, 
-  Edit2, 
-  Trash2, 
-  Check,
-  X,
-  ArrowUp,
-  ArrowDown
-} from "lucide-react";
+import { GripVertical } from "lucide-react";
 import { SortableFolderContent } from './SortableFolderContent';
 import { SortableFolderTitle } from './SortableFolderTitle';
 import { FolderDropZones } from './ListDropZones';
+import { SortableFolderActions } from './SortableFolderActions';
 import type { CourseFolder, CourseItem } from "../store/courseReservesStore";
 import type { DiscoveryRecordReference } from '@/hooks/useOpenDiscoveryRecord';
+import type { ItemControlState } from '@/utils/submittedLayoutChecks';
 
 interface SortableFolderProps {
   folder: CourseFolder & { items: CourseItem[] };
@@ -31,6 +22,9 @@ interface SortableFolderProps {
   onDeleteFolder: (folderId: string) => void;
   onToggleFolder: (folderId: string) => void;
   onAddMaterials?: (folderId: string) => void;
+  changeRefusal?: string;
+  addMaterialsRefusal?: string;
+  itemControlStates: ReadonlyMap<string, ItemControlState>;
   newItemIds?: string[];
   onRemoveItemFromFolder: (itemId: string) => void;
   onMoveItemInFolder: (folderId: string, itemId: string, direction: 'up' | 'down') => void;
@@ -38,8 +32,6 @@ interface SortableFolderProps {
   onMoveFolderDown: () => void;
   canMoveFolderUp: boolean;
   canMoveFolderDown: boolean;
-  canMoveItemUp: (itemId: string) => boolean;
-  canMoveItemDown: (itemId: string) => boolean;
   itemPositionById?: Map<string, number>;
   isDragDisabled?: boolean;
 }
@@ -55,6 +47,9 @@ export const SortableFolder = ({
   onDeleteFolder,
   onToggleFolder,
   onAddMaterials,
+  changeRefusal,
+  addMaterialsRefusal,
+  itemControlStates,
   newItemIds = [],
   onRemoveItemFromFolder,
   onMoveItemInFolder,
@@ -62,8 +57,6 @@ export const SortableFolder = ({
   onMoveFolderDown,
   canMoveFolderUp,
   canMoveFolderDown,
-  canMoveItemUp,
-  canMoveItemDown,
   itemPositionById,
   isDragDisabled = false
 }: SortableFolderProps) => {
@@ -84,38 +77,10 @@ export const SortableFolder = ({
   });
   const { active } = useDndContext();
 
-  const [isEditingTitle, setIsEditingTitle] = useState(false);
-  const [editingTitle, setEditingTitle] = useState(folder.title);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const editButtonRef = useRef<HTMLButtonElement>(null);
-  const restoreFocusRef = useRef(false);
-
-  useEffect(() => {
-    if (isEditingTitle) inputRef.current?.focus();
-    else if (restoreFocusRef.current) editButtonRef.current?.focus();
-    restoreFocusRef.current = false;
-  }, [isEditingTitle]);
-
   const style = {
     transform: CSS.Transform.toString(transform),
     transition,
     opacity: isDragging ? 0.5 : 1,
-  };
-
-  const handleSaveTitle = (restoreFocus = true) => {
-    if (editingTitle.trim() && editingTitle !== folder.title) {
-      onUpdateFolder(folder.id, { title: editingTitle.trim() });
-    } else {
-      setEditingTitle(folder.title);
-    }
-    restoreFocusRef.current = restoreFocus;
-    setIsEditingTitle(false);
-  };
-
-  const handleCancelEdit = () => {
-    setEditingTitle(folder.title);
-    restoreFocusRef.current = true;
-    setIsEditingTitle(false);
   };
 
   const handleToggle = () => {
@@ -155,107 +120,18 @@ export const SortableFolder = ({
 
           <SortableFolderTitle folder={folder} onToggle={handleToggle} />
 
-          <div className="flex flex-wrap items-center gap-1 sm:flex-nowrap">
-            {onAddMaterials && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 px-2 text-xs"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onAddMaterials(folder.id);
-                }}
-              >
-                Add materials
-              </Button>
-            )}
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 w-7 p-0 disabled:opacity-40"
-              onClick={(e) => {
-                e.stopPropagation();
-                onMoveFolderUp();
-              }}
-              disabled={!canMoveFolderUp}
-              title="Move folder up"
-            >
-              <ArrowUp className="h-3 w-3" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 w-7 p-0 disabled:opacity-40"
-              onClick={(e) => {
-                e.stopPropagation();
-                onMoveFolderDown();
-              }}
-              disabled={!canMoveFolderDown}
-              title="Move folder down"
-            >
-              <ArrowDown className="h-3 w-3" />
-            </Button>
-            
-            <Button
-              ref={editButtonRef}
-              variant="ghost"
-              size="sm"
-              className="h-7 w-7 p-0"
-              onClick={(e) => {
-                e.stopPropagation();
-                setIsEditingTitle(true);
-              }}
-              aria-label="Edit folder name"
-              title="Edit folder name"
-            >
-              <Edit2 className="h-3 w-3" />
-            </Button>
-
-            {isEditingTitle && (
-              <form
-                className="flex items-center gap-2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  handleSaveTitle();
-                }}
-                onBlur={(event) => {
-                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) handleSaveTitle(false);
-                }}
-              >
-                <Input
-                  ref={inputRef}
-                  aria-label="Folder name"
-                  value={editingTitle}
-                  onChange={(event) => setEditingTitle(event.target.value)}
-                  className="h-6 w-40 text-sm font-medium"
-                  onKeyDown={(event) => {
-                    if (event.key === 'Escape') handleCancelEdit();
-                  }}
-                />
-                <Button type="submit" size="sm" variant="ghost" className="h-6 w-6 p-0" aria-label="Save folder name">
-                  <Check className="h-3 w-3" />
-                </Button>
-                <Button type="button" size="sm" variant="ghost" className="h-6 w-6 p-0" onClick={handleCancelEdit} aria-label="Cancel folder name edit">
-                  <X className="h-3 w-3" />
-                </Button>
-              </form>
-            )}
-            
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 w-7 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
-              onClick={(e) => {
-                e.stopPropagation();
-                if (confirm(`Delete folder "${folder.title}" and move all items out of the folder?`)) {
-                  onDeleteFolder(folder.id);
-                }
-              }}
-              title="Delete folder"
-            >
-              <Trash2 className="h-3 w-3" />
-            </Button>
-          </div>
+          <SortableFolderActions
+            folder={folder}
+            changeRefusal={changeRefusal}
+            addMaterialsRefusal={addMaterialsRefusal}
+            canMoveUp={canMoveFolderUp}
+            canMoveDown={canMoveFolderDown}
+            onAddMaterials={onAddMaterials}
+            onMoveUp={onMoveFolderUp}
+            onMoveDown={onMoveFolderDown}
+            onUpdateFolder={onUpdateFolder}
+            onDeleteFolder={onDeleteFolder}
+          />
         </div>
         {active && <FolderDropZones folder={folder} />}
       </CardHeader>
@@ -269,8 +145,7 @@ export const SortableFolder = ({
         onViewFullRecord={onViewFullRecord}
         onRemoveItemFromFolder={onRemoveItemFromFolder}
         onMoveItemInFolder={onMoveItemInFolder}
-        canMoveItemUp={canMoveItemUp}
-        canMoveItemDown={canMoveItemDown}
+        itemControlStates={itemControlStates}
         itemPositionById={itemPositionById}
         isDragDisabled={isDragDisabled}
       />

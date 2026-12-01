@@ -9,6 +9,7 @@ import { ItemDropZones } from './ListDropZones';
 import { SortableItemActions } from './SortableItemActions';
 import { ItemLockNotice } from './ItemLockNotice';
 import { canEditItem } from '@/utils/submittedEditCapabilities';
+import type { ItemControlState } from '@/utils/submittedLayoutChecks';
 import type { CourseItem, CourseFolder } from "../store/courseReservesStore";
 import type { DiscoveryRecordReference } from '@/hooks/useOpenDiscoveryRecord';
 
@@ -18,9 +19,8 @@ interface SortableItemProps {
   isNew?: boolean;
   index: number;
   positionLabel?: string;
-  totalItems: number;
-  canMoveUp?: boolean;
-  canMoveDown?: boolean;
+  totalItems?: number;
+  controlState: ItemControlState;
   onEdit: (item: CourseItem) => void;
   onMoveUp?: () => void;
   onMoveDown?: () => void;
@@ -38,9 +38,7 @@ export const SortableItem = ({
   isNew = false,
   index, 
   positionLabel,
-  totalItems, 
-  canMoveUp,
-  canMoveDown,
+  controlState,
   onEdit, 
   onMoveUp, 
   onMoveDown,
@@ -73,8 +71,8 @@ export const SortableItem = ({
     transition,
     opacity: isDragging ? 0.5 : 1,
   };
-  const isMoveUpDisabled = canMoveUp === undefined ? index <= 0 : !canMoveUp;
-  const isMoveDownDisabled = canMoveDown === undefined ? index >= totalItems - 1 : !canMoveDown;
+  const isMoveUpDisabled = !controlState.canMoveUp;
+  const isMoveDownDisabled = !controlState.canMoveDown;
   const canEdit = canEditItem(requestCanEdit, item, 'edit');
   const canDelete = canEditItem(requestCanEdit, item, 'delete');
 
@@ -162,12 +160,18 @@ export const SortableItem = ({
                 Note: {item.notes}
               </p>
             )}
+            {controlState.reorderOnlyIn && (
+              <p id={`${item.id}-reorder-only-in`} className="break-words text-xs text-muted-foreground">
+                You can reorder this item within {controlState.reorderOnlyIn}.
+              </p>
+            )}
             {item.lock?.kind != null && <ItemLockNotice item={item} />}
           </div>
 
           <SortableItemActions
             item={item}
             requestCanEdit={requestCanEdit}
+            controlState={controlState}
             canEdit={canEdit}
             canDelete={canDelete}
             onEdit={onEdit}

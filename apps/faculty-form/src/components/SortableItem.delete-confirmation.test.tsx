@@ -97,7 +97,7 @@ describe('SortableItem delete confirmation', () => {
     expect(remove.getAttribute('aria-disabled')).toBe('true');
     expect(edit.getAttribute('aria-describedby')).toBe(reasonId);
     expect(remove.getAttribute('aria-describedby')).toBe(reasonId);
-    expect(document.getElementById(reasonId)?.textContent).toBe("This request can't be edited.");
+    expect(document.getElementById(reasonId)?.textContent).toBe('This request can no longer be edited.');
     rendered.cleanup();
   });
 
@@ -142,6 +142,7 @@ describe('SortableItem delete confirmation', () => {
                   requestCanEdit
                   index={0}
                   totalItems={2}
+                  controlState={{ canMoveUp: false, canMoveDown: false, addFolderIds: [] }}
                   onEdit={onEdit}
                   onDelete={onDelete}
                 />
@@ -215,6 +216,7 @@ function renderItem(
           requestCanEdit={requestCanEdit}
           index={0}
           totalItems={1}
+          controlState={{ canMoveUp: false, canMoveDown: false, addFolderIds: [] }}
           onEdit={vi.fn()}
           onDelete={onDelete}
           onRemoveFromFolder={onRemoveFromFolder}

@@ -6,6 +6,7 @@ import { SortableItem } from './SortableItem';
 import { X } from 'lucide-react';
 import type { CourseFolder, CourseItem } from '../store/courseReservesStore';
 import type { DiscoveryRecordReference } from '@/hooks/useOpenDiscoveryRecord';
+import type { ItemControlState } from '@/utils/submittedLayoutChecks';
 
 interface SortableFolderContentProps {
   folder: CourseFolder & { items: CourseItem[] };
@@ -16,8 +17,7 @@ interface SortableFolderContentProps {
   onViewFullRecord?: (record: DiscoveryRecordReference) => void;
   onRemoveItemFromFolder: (itemId: string) => void;
   onMoveItemInFolder: (folderId: string, itemId: string, direction: 'up' | 'down') => void;
-  canMoveItemUp: (itemId: string) => boolean;
-  canMoveItemDown: (itemId: string) => boolean;
+  itemControlStates: ReadonlyMap<string, ItemControlState>;
   itemPositionById?: Map<string, number>;
   isDragDisabled?: boolean;
 }
@@ -33,8 +33,7 @@ export function SortableFolderContent({
   onViewFullRecord,
   onRemoveItemFromFolder,
   onMoveItemInFolder,
-  canMoveItemUp,
-  canMoveItemDown,
+  itemControlStates,
   itemPositionById,
   isDragDisabled = false,
 }: SortableFolderContentProps) {
@@ -46,6 +45,11 @@ export function SortableFolderContent({
           <div className="space-y-2 ml-4 border-l border-muted pl-4">
             {folder.items.map((item, itemIndex) => {
               const itemPosition = itemPositionById?.get(item.id) ?? itemIndex;
+              const controlState = itemControlStates.get(item.id)!;
+              const removeReasonId = `${item.id}-lock-reason`;
+              const removeReasonIds = controlState.reorderOnlyIn
+                ? `${removeReasonId} ${item.id}-reorder-only-in`
+                : removeReasonId;
               return (
                 <div key={item.id} className="relative">
                   <SortableItem
@@ -56,8 +60,7 @@ export function SortableFolderContent({
                     index={itemPosition}
                     positionLabel={`${folder.title} · ${itemPosition + 1}`}
                     totalItems={folder.items.length}
-                    canMoveUp={canMoveItemUp(item.id)}
-                    canMoveDown={canMoveItemDown(item.id)}
+                    controlState={controlState}
                     onEdit={onEditItem}
                     onDelete={onDeleteItem}
                     onViewFullRecord={onViewFullRecord}
@@ -70,7 +73,12 @@ export function SortableFolderContent({
                     variant="ghost"
                     size="sm"
                     className="absolute top-2 right-2 z-30 h-6 w-6 p-0 opacity-0 hover:opacity-100 focus:opacity-100 bg-background/80 hover:bg-background"
-                    onClick={() => onRemoveItemFromFolder(item.id)}
+                    onClick={() => {
+                      if (!controlState.moveOutRefusal) onRemoveItemFromFolder(item.id);
+                    }}
+                    aria-label={`Remove ${item.title} from folder`}
+                    aria-disabled={Boolean(controlState.moveOutRefusal)}
+                    aria-describedby={controlState.moveOutRefusal ? removeReasonIds : undefined}
                     title="Remove from folder"
                   >
                     <X className="h-3 w-3" />

@@ -1,10 +1,50 @@
 import type { CourseItem, CourseReserve } from '@/store/courseReservesStore';
-import type { ListLayoutState } from '@/utils/listLayout';
+import { canMove, move, moveOutOfFolder, moveTo, type ListLayoutState } from '@/utils/listLayout';
 import { canEditItem } from './submittedEditCapabilities';
 import { findFolderByName } from './folderNames';
 
 export const REQUEST_EDIT_ERROR = 'This request can no longer be edited.';
 const AMBIGUOUS_FOLDER_ERROR = 'The library needs to tidy this folder. To change it, send a message.';
+
+export interface ItemControlState {
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  moveOutRefusal?: string;
+  addFolderIds: string[];
+  reorderOnlyIn?: string;
+}
+
+export function itemControlState(
+  layout: ListLayoutState,
+  itemId: string,
+  requestCanEdit: boolean,
+): ItemControlState {
+  const item = layout.items.find((candidate) => candidate.id === itemId);
+  if (!item) return { canMoveUp: false, canMoveDown: false, addFolderIds: [] };
+
+  const changeIsAllowed = (after: ListLayoutState) => (
+    after !== layout && !layoutChangeRefusal(layout, after, itemId, requestCanEdit)
+  );
+  const canMoveInDirection = (direction: 'up' | 'down') => (
+    canMove(layout, itemId, direction) && changeIsAllowed(move(layout, itemId, direction))
+  );
+  const canMoveUp = canMoveInDirection('up');
+  const canMoveDown = canMoveInDirection('down');
+  const afterMoveOut = moveOutOfFolder(layout, itemId);
+  const moveOutRefusal = afterMoveOut === layout
+    ? undefined
+    : layoutChangeRefusal(layout, afterMoveOut, itemId, requestCanEdit);
+  const addFolderIds = layout.folders
+    .filter((folder) => folder.id !== item.folderId && (
+      changeIsAllowed(moveTo(layout, itemId, { intoFolder: folder.id }))
+    ))
+    .map((folder) => folder.id);
+  const reorderOnlyIn = !canEditItem(requestCanEdit, item, 'move') && (canMoveUp || canMoveDown)
+    ? layout.folders.find((folder) => folder.id === item.folderId)?.title ?? 'the list'
+    : undefined;
+
+  return { canMoveUp, canMoveDown, moveOutRefusal, addFolderIds, reorderOnlyIn };
+}
 
 export function layoutChangeRefusal(
   before: ListLayoutState,

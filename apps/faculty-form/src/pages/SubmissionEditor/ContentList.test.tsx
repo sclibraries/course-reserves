@@ -2,6 +2,7 @@ import { act, useMemo, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, getByRole, queryByRole } from '@testing-library/dom';
 import type { CourseReserve } from '@/store/courseReservesStore';
 import type { DiscoverySearchResult } from '@/services/discoverySearchService';
 import { retrieveDiscoveryRecord } from '@/services/discoverySearchService';
@@ -42,6 +43,32 @@ const reserve: CourseReserve = {
     { kind: 'item', id: 'loose-target' },
   ],
   lastUpdated: 'Oct 19, 2026',
+};
+
+const reserveWithAmbiguousFolder: CourseReserve = {
+  ...reserve,
+  items: [
+    { id: 'root-item', title: 'Root synthetic item', materialType: 'book', status: 'draft' },
+    {
+      id: 'locked-root-item',
+      backendItemId: 'synthetic-server-item',
+      title: 'Locked root item',
+      materialType: 'book',
+      status: 'draft',
+      lock: { locked: true, kind: 'processing', reason: 'Library staff are processing this item.' },
+      capabilities: { edit: true, delete: true, move: false, reorder: true },
+    },
+  ],
+  folders: [
+    { id: 'ambiguous-folder', title: 'Ambiguous week', isOpen: true, itemIds: [], ambiguous: true },
+    { id: 'ordinary-folder', title: 'Ordinary week', isOpen: true, itemIds: [] },
+  ],
+  layout: [
+    { kind: 'folder', id: 'ambiguous-folder' },
+    { kind: 'folder', id: 'ordinary-folder' },
+    { kind: 'item', id: 'root-item' },
+    { kind: 'item', id: 'locked-root-item' },
+  ],
 };
 
 const editorContext: SubmissionEditorContextValue = {
@@ -159,6 +186,33 @@ describe('SubmissionEditor ContentList', () => {
     }
   });
 
+  it('does not offer an ambiguous folder as an add destination', () => {
+    renderList({ reserve: reserveWithAmbiguousFolder });
+
+    const lockedItemRow = getByRole(document.body, 'group', { name: 'Item row: Locked root item' });
+    const lockedAddButton = getByRole(lockedItemRow, 'button', { name: 'Add to folder' });
+    expect(lockedAddButton.getAttribute('aria-disabled')).toBe('true');
+    expect(lockedAddButton.getAttribute('aria-describedby')).toContain('locked-root-item-lock-reason');
+    expect(lockedAddButton.getAttribute('aria-describedby')).toContain('locked-root-item-reorder-only-in');
+    expect(lockedItemRow.textContent).toContain('You can reorder this item within the list.');
+    lockedAddButton.focus();
+    expect(document.activeElement).toBe(lockedAddButton);
+    act(() => fireEvent.pointerDown(lockedAddButton, { button: 0, ctrlKey: false, pointerType: 'mouse' }));
+    expect(lockedAddButton.getAttribute('aria-expanded')).toBe('false');
+    act(() => fireEvent.keyDown(lockedAddButton, { key: 'Enter' }));
+    expect(lockedAddButton.getAttribute('aria-expanded')).toBe('false');
+
+    const rootItemRow = getByRole(document.body, 'group', { name: 'Item row: Root synthetic item' });
+    act(() => fireEvent.pointerDown(getByRole(rootItemRow, 'button', { name: 'Add to folder' }), {
+      button: 0,
+      ctrlKey: false,
+      pointerType: 'mouse',
+    }));
+
+    expect(getByRole(document.body, 'menuitem', { name: 'Ordinary week' })).toBeTruthy();
+    expect(queryByRole(document.body, 'menuitem', { name: 'Ambiguous week' })).toBeNull();
+  });
+
   it('loads an EDS full record from a read-only list and closes without changing the search', async () => {
     vi.mocked(retrieveDiscoveryRecord).mockResolvedValue(fullRecord);
     renderList({ isReadOnly: true, initialSearchQuery: 'Target reader' });
@@ -234,15 +288,21 @@ describe('SubmissionEditor ContentList', () => {
     expect(locationText()).not.toContain('/add/record/');
   });
 
-  function renderList(options: { isReadOnly?: boolean; initialSearchQuery?: string } = {}) {
+  function renderList(options: { isReadOnly?: boolean; initialSearchQuery?: string; reserve?: CourseReserve } = {}) {
+    const activeReserve = options.reserve ?? reserve;
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
     act(() => root?.render(
       <MemoryRouter initialEntries={['/submission/reserve-1/edit']}>
-        <SubmissionEditorContext.Provider value={{ ...editorContext, isReadOnly: options.isReadOnly || false }}>
+        <SubmissionEditorContext.Provider value={{
+          ...editorContext,
+          reserve: activeReserve,
+          isReadOnly: options.isReadOnly || false,
+        }}>
           <Routes>
             <Route path="/submission/:id/edit" element={<SearchHarness
+              reserve={activeReserve}
               isReadOnly={options.isReadOnly || false}
               initialSearchQuery={options.initialSearchQuery}
             />} />
@@ -283,9 +343,13 @@ const fullRecord: DiscoverySearchResult = {
   hasFullText: false,
 };
 
-function SearchHarness({ isReadOnly, initialSearchQuery = '' }: { isReadOnly: boolean; initialSearchQuery?: string }) {
+function SearchHarness({
+  reserve: listReserve,
+  isReadOnly,
+  initialSearchQuery = '',
+}: { reserve: CourseReserve; isReadOnly: boolean; initialSearchQuery?: string }) {
   const [searchQuery, setSearchQuery] = useState(initialSearchQuery);
-  const organizedContent = useOrganizedContent(reserve);
+  const organizedContent = useOrganizedContent(listReserve);
   const filteredContent = useMemo(
     () => filterContentBySearch(organizedContent, searchQuery),
     [organizedContent, searchQuery]
