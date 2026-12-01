@@ -24,9 +24,9 @@ import { SortableItem } from '@/components/SortableItem';
 import { EmptyState } from '@/components/EmptyState';
 import { ListSearchToolbar } from '@/components/ListSearchToolbar';
 import { useSubmissionEditorContext } from './SubmissionEditorContext';
-import { canMove } from '@/utils/listLayout';
+import { canMove, type MoveTarget } from '@/utils/listLayout';
 import { getLayoutState } from '@/store/reserve/layoutState';
-import { folderChangeRefusal, itemControlState, type ItemControlState } from '@/utils/submittedLayoutChecks';
+import { dropAllowed, folderChangeRefusal, itemControlState, type ItemControlState } from '@/utils/submittedLayoutChecks';
 import { listCollisionDetection } from '@/utils/listCollisionDetection';
 import type { OrganizedContent } from '@/utils/contentSearch';
 
@@ -81,6 +81,7 @@ export default function ContentList({
   const newItemIds = addedMaterials.map((item) => item.id);
   const requestCanEdit = reserve.canEdit !== false && !isReadOnly;
   const layout = getLayoutState(reserve);
+  const canDrop = (activeId: string, target: MoveTarget) => dropAllowed(layout, activeId, target, requestCanEdit);
   const itemControlStates = new Map<string, ItemControlState>(layout.items.map((item) => {
     const state = itemControlState(layout, item.id, requestCanEdit);
     return [item.id, isSearching ? { ...state, canMoveUp: false, canMoveDown: false } : state] as const;
@@ -198,6 +199,7 @@ export default function ContentList({
                         canMoveFolderUp={!isSearching && requestCanEdit && canMove(layout, contentItem.folder.id, 'up')}
                         canMoveFolderDown={!isSearching && requestCanEdit && canMove(layout, contentItem.folder.id, 'down')}
                         itemPositionById={itemPositionsByFolderId.get(contentItem.folder.id)}
+                        canDrop={canDrop}
                         onMoveFolderUp={() => moveFolderPosition(id, contentItem.folder.id, 'up')}
                         onMoveFolderDown={() => moveFolderPosition(id, contentItem.folder.id, 'down')}
                         isDragDisabled={isSearching}
@@ -213,6 +215,7 @@ export default function ContentList({
                       isNew={addedMaterials.some((added) => added.id === contentItem.item.id)}
                       index={contentItem.position}
                       controlState={itemControlStates.get(contentItem.item.id)!}
+                      canDrop={canDrop}
                       onEdit={itemHandlers.handleEditItem}
                       onMoveUp={() => itemHandlers.handleMoveUp(contentItem.item.id)}
                       onMoveDown={() => itemHandlers.handleMoveDown(contentItem.item.id)}

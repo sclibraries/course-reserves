@@ -1,14 +1,16 @@
-import { DndContext } from '@dnd-kit/core';
-import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
+import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { fireEvent, getByRole, getByTestId, getByText, queryByRole } from '@testing-library/dom';
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
+import { userEvent } from '@vitest/browser/context';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { expectNoAxeViolations, expectNoHorizontalOverflow } from '@/test/browser';
 import type { CourseFolder, CourseItem, CourseReserve } from '@/store/courseReservesStore';
 import { getLayoutState } from '@/store/reserve/layoutState';
-import { folderChangeRefusal, itemControlState } from '@/utils/submittedLayoutChecks';
+import { dropAllowed, folderChangeRefusal, itemControlState } from '@/utils/submittedLayoutChecks';
+import type { MoveTarget } from '@/utils/listLayout';
 import { SortableFolder } from '@/components/SortableFolder';
 import { SortableItem } from '@/components/SortableItem';
 import SubmissionEditorContext, { type SubmissionEditorContextValue } from './SubmissionEditorContext';
@@ -73,19 +75,24 @@ describe('Submission editor item capabilities in Chromium', () => {
 
   it('keeps folder controls accessible around locked items and ambiguous folders', async () => {
     const lockedFolderItem: CourseItem = { ...lockedItem, folderId: 'folder-locked' };
-    const otherItem: CourseItem = {
+    const beforeItem: CourseItem = {
       id: 'material-browser-32',
-      title: 'Editable synthetic chapter',
+      title: 'Synthetic chapter before',
       materialType: 'chapter',
       status: 'draft',
       folderId: 'folder-locked',
+    };
+    const afterItem: CourseItem = {
+      ...beforeItem,
+      id: 'material-browser-33',
+      title: 'Synthetic chapter after',
     };
     const lockedFolder: CourseFolder & { items: CourseItem[] } = {
       id: 'folder-locked',
       title: 'Week One',
       isOpen: true,
-      itemIds: [lockedItem.id, otherItem.id],
-      items: [lockedFolderItem, otherItem],
+      itemIds: [beforeItem.id, lockedItem.id, afterItem.id],
+      items: [beforeItem, lockedFolderItem, afterItem],
     };
     const ambiguousFolder: CourseFolder & { items: CourseItem[] } = {
       id: 'folder-ambiguous',
@@ -103,7 +110,7 @@ describe('Submission editor item capabilities in Chromium', () => {
       instructors: 'Test Faculty',
       term: 'Fall 2026',
       status: 'submitted',
-      items: [lockedFolderItem, otherItem],
+      items: [beforeItem, lockedFolderItem, afterItem],
       folders: [lockedFolder, ambiguousFolder],
       layout: [
         { kind: 'folder', id: lockedFolder.id },
@@ -113,6 +120,7 @@ describe('Submission editor item capabilities in Chromium', () => {
       lastUpdated: 'Dec 1, 2026',
     };
     const layout = getLayoutState(reserve);
+    const canDrop = (activeId: string, target: MoveTarget) => dropAllowed(layout, activeId, target, true);
     const itemControlStates = new Map<string, ReturnType<typeof itemControlState>>(reserve.items.map((item) => [
       item.id,
       itemControlState(layout, item.id, true),
@@ -131,7 +139,7 @@ describe('Submission editor item capabilities in Chromium', () => {
       <SubmissionEditorContext.Provider value={context}>
         <main>
           <h1>Submission items</h1>
-          <DndContext>
+          <KeyboardDndContext>
             <SortableContext items={[lockedFolder.id, ambiguousFolder.id]} strategy={verticalListSortingStrategy}>
               <div data-testid="locked-folder">
                 <SortableFolder
@@ -152,7 +160,7 @@ describe('Submission editor item capabilities in Chromium', () => {
                   onMoveFolderDown={() => undefined}
                   canMoveFolderUp={false}
                   canMoveFolderDown
-                  isDragDisabled
+                  canDrop={canDrop}
                 />
               </div>
               <div data-testid="ambiguous-folder">
@@ -175,11 +183,11 @@ describe('Submission editor item capabilities in Chromium', () => {
                   onMoveFolderDown={() => undefined}
                   canMoveFolderUp
                   canMoveFolderDown={false}
-                  isDragDisabled
+                  canDrop={canDrop}
                 />
               </div>
             </SortableContext>
-          </DndContext>
+          </KeyboardDndContext>
         </main>
       </SubmissionEditorContext.Provider>,
     ));
@@ -190,9 +198,28 @@ describe('Submission editor item capabilities in Chromium', () => {
       .toBe('false');
     expect(getByRole(ambiguousFolderNode, 'button', { name: 'Add materials' }).getAttribute('aria-disabled'))
       .toBe('true');
+
+    const lockedItemRow = getByRole(lockedFolderNode, 'group', { name: 'Item row: Locked synthetic reserve item' });
+    const itemHandle = getByRole(lockedItemRow, 'button', { name: 'Reorder item' });
+    itemHandle.focus();
+    await userEvent.keyboard('{Space}');
+    await expect.poll(() => ambiguousFolderNode.querySelectorAll('[data-drop-allowed]')[1]?.getAttribute('data-drop-allowed'))
+      .toBe('false');
+    const beforeSiblingZone = lockedFolderNode.querySelector<HTMLElement>(
+      '[data-testid="drop-item-material-browser-32-before"]',
+    );
+    await expect.poll(() => beforeSiblingZone?.getAttribute('data-drop-allowed')).toBe('true');
+    expect(beforeSiblingZone?.offsetWidth).toBeGreaterThanOrEqual(24);
+    expect(beforeSiblingZone?.offsetHeight).toBeGreaterThanOrEqual(24);
+    await expect.poll(() => lockedFolderNode.querySelector('[data-testid="drop-item-material-browser-33-after"]')
+      ?.getAttribute('data-drop-allowed')).toBe('true');
+    await expectNoAxeViolations(getByRole(document.body, 'main'));
+    await expectNoHorizontalOverflow([320, 768, 1280]);
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(() => document.querySelectorAll('[data-drop-allowed]')).toHaveLength(0);
+
     await expectNoAxeViolations(lockedFolderNode);
     await expectNoAxeViolations(ambiguousFolderNode);
-    await expectNoHorizontalOverflow([320, 768, 1280]);
   });
 
   function renderEditor(isReadOnly: boolean, sendItemMessage: SubmissionEditorContextValue['sendItemMessage']) {
@@ -217,7 +244,7 @@ describe('Submission editor item capabilities in Chromium', () => {
                     item={lockedItem}
                     requestCanEdit={!isReadOnly}
                     index={0}
-                    controlState={{ canMoveUp: false, canMoveDown: false, addFolderIds: [] }}
+                    controlState={{ canDrag: !isReadOnly, canMoveUp: false, canMoveDown: false, addFolderIds: [] }}
                     onEdit={() => {}}
                   />
                 </SortableContext>
@@ -227,5 +254,13 @@ describe('Submission editor item capabilities in Chromium', () => {
         </SubmissionEditorContext.Provider>
       </MemoryRouter>,
     ));
+  }
+
+  function KeyboardDndContext({ children }: { children: ReactNode }) {
+    const sensors = useSensors(
+      useSensor(PointerSensor),
+      useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+    );
+    return <DndContext sensors={sensors}>{children}</DndContext>;
   }
 });

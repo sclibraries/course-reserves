@@ -3,7 +3,7 @@ import type { CourseFolder, CourseItem, CourseReserve } from '@/store/courseRese
 import { useReserveStore } from '@/store/useReserveStore';
 import { getLayoutState } from '@/store/reserve/layoutState';
 import { deleteFolder, move, moveOutOfFolder, moveTo, type ListLayoutState } from '@/utils/listLayout';
-import { folderChangeRefusal, itemControlState, layoutChangeRefusal } from './submittedLayoutChecks';
+import { dropAllowed, folderChangeRefusal, itemControlState, layoutChangeRefusal } from './submittedLayoutChecks';
 
 vi.hoisted(() => {
   const values: Record<string, string> = {};
@@ -185,6 +185,78 @@ describe('submitted layout checks', () => {
 
   it.each([
     {
+      name: 'allows a locked item to reorder before or after siblings in its folder',
+      create: () => {
+        const folder = makeFolder('own-folder', ['before', 'locked', 'after']);
+        const layout = makeLayout([
+          { ...makeItem('before'), folderId: folder.id },
+          { ...makeItem('locked', { server: true, move: false }), folderId: folder.id },
+          { ...makeItem('after'), folderId: folder.id },
+        ], [folder]);
+        return [
+          dropAllowed(layout, 'locked', { before: 'before' }, true),
+          dropAllowed(layout, 'locked', { after: 'after' }, true),
+        ];
+      },
+      expected: [true, true],
+    },
+    {
+      name: 'refuses a locked item moved into another folder or to the root',
+      create: () => {
+        const ownFolder = makeFolder('own-folder', ['locked']);
+        const layout = makeLayout([
+          { ...makeItem('locked', { server: true, move: false }), folderId: ownFolder.id },
+          makeItem('root-item'),
+        ], [ownFolder, makeFolder('other-folder')]);
+        return [
+          dropAllowed(layout, 'locked', { intoFolder: 'other-folder' }, true),
+          dropAllowed(layout, 'locked', { after: 'root-item' }, true),
+        ];
+      },
+      expected: [false, false],
+    },
+    {
+      name: 'refuses an unlocked item moved into an ambiguous folder',
+      create: () => {
+        const layout = makeLayout([makeItem('browser-item')], [makeFolder('ambiguous', [], true)]);
+        return [dropAllowed(layout, 'browser-item', { intoFolder: 'ambiguous' }, true)];
+      },
+      expected: [false],
+    },
+    {
+      name: 'allows a folder before another folder and refuses a folder inside one',
+      create: () => {
+        const folders = [makeFolder('folder-b'), makeFolder('folder-a')];
+        const layout = makeLayout([], folders);
+        return [
+          dropAllowed(layout, 'folder-a', { before: 'folder-b' }, true),
+          dropAllowed(layout, 'folder-a', { intoFolder: 'folder-b' }, true),
+        ];
+      },
+      expected: [true, false],
+    },
+    {
+      name: 'refuses changes when the request is not editable',
+      create: () => {
+        const layout = makeLayout([makeItem('first'), makeItem('second')]);
+        return [dropAllowed(layout, 'first', { after: 'second' }, false)];
+      },
+      expected: [false],
+    },
+  ])('computes allowed drop targets: $name', ({ create, expected }) => {
+    expect(create()).toEqual(expected);
+  });
+
+  it('does not allow dragging a server item without move or reorder capability', () => {
+    const layout = makeLayout([makeItem('locked', { server: true, move: false, reorder: false })]);
+    expect(itemControlState(layout, 'locked', true)).toMatchObject({
+      canDrag: false,
+      dragRefusal: 'locked is locked for editing.',
+    });
+  });
+
+  it.each([
+    {
       name: 'keeps reorder arrows for a locked item inside its ordinary folder',
       create: () => {
         const folder = makeFolder('week-1', ['before', 'locked', 'after']);
@@ -196,6 +268,7 @@ describe('submitted layout checks', () => {
         return { layout, itemId: 'locked' };
       },
       expected: {
+        canDrag: true,
         canMoveUp: true,
         canMoveDown: true,
         moveOutRefusal: 'locked is locked for editing.',
@@ -214,6 +287,7 @@ describe('submitted layout checks', () => {
         itemId: 'locked',
       }),
       expected: {
+        canDrag: true,
         canMoveUp: true,
         canMoveDown: true,
         moveOutRefusal: undefined,

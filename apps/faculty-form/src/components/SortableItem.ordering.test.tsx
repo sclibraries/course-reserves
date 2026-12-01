@@ -48,6 +48,43 @@ describe('SortableItem ordering controls', () => {
     rendered.cleanup();
   });
 
+  it('keeps a refused drag handle focusable, describes it, and ignores Space', () => {
+    const dragStart = vi.fn();
+    const reason = 'Library staff are processing this item.';
+    const rendered = renderItem({
+      id: 'locked-item',
+      backendItemId: 'server-locked-item',
+      title: 'Locked synthetic article',
+      materialType: 'article',
+      status: 'draft',
+      lock: { locked: true, reason },
+      capabilities: { edit: false, delete: false, move: false, reorder: false },
+    }, {
+      onMoveUp: vi.fn(),
+      onMoveDown: vi.fn(),
+      onDragStart: dragStart,
+      controlState: {
+        canDrag: false,
+        dragRefusal: reason,
+        canMoveUp: false,
+        canMoveDown: false,
+        addFolderIds: [],
+      },
+    });
+
+    const handle = getByRole(rendered.container, 'button', { name: 'Reorder item' }) as HTMLButtonElement;
+    handle.focus();
+    expect(document.activeElement).toBe(handle);
+    expect(handle.getAttribute('aria-disabled')).toBe('true');
+    expect(handle.getAttribute('aria-describedby')).toContain('locked-item-lock-reason');
+    expect(document.getElementById('locked-item-lock-reason')?.textContent).toBe(reason);
+    expect(handle.disabled).toBe(false);
+    act(() => fireEvent.keyDown(handle, { key: ' ', code: 'Space' }));
+    expect(dragStart).not.toHaveBeenCalled();
+
+    rendered.cleanup();
+  });
+
   it('shows a folder title and item position for nested items', () => {
     const rendered = renderFolderContent({
       id: 'week-1',
@@ -87,6 +124,7 @@ describe('SortableItem ordering controls', () => {
       ],
     };
     const controlState: ItemControlState = {
+      canDrag: true,
       canMoveUp: true,
       canMoveDown: true,
       moveOutRefusal: 'Library staff are processing this item.',
@@ -96,6 +134,7 @@ describe('SortableItem ordering controls', () => {
     const controlStates = new Map<string, ItemControlState>(folder.items.map((item, index) => [
       item.id,
       item.id === lockedItem.id ? controlState : {
+        canDrag: true,
         canMoveUp: index > 0,
         canMoveDown: index < folder.items.length - 1,
         addFolderIds: [],
@@ -136,6 +175,7 @@ function renderItem(
   props: {
     onMoveUp: () => void;
     onMoveDown: () => void;
+    onDragStart?: () => void;
     canMoveUp?: boolean;
     canMoveDown?: boolean;
     controlState?: ItemControlState;
@@ -146,7 +186,7 @@ function renderItem(
   document.body.appendChild(container);
   const root: Root = createRoot(container);
   act(() => root.render(
-    <DndContext>
+    <DndContext onDragStart={props.onDragStart}>
       <SortableContext items={[item.id]} strategy={verticalListSortingStrategy}>
         <SortableItem
           item={item}
@@ -158,6 +198,7 @@ function renderItem(
           onMoveDown={props.onMoveDown}
           onRemoveFromFolder={props.onRemoveFromFolder}
           controlState={props.controlState ?? {
+            canDrag: true,
             canMoveUp: props.canMoveUp ?? false,
             canMoveDown: props.canMoveDown ?? false,
             addFolderIds: [],
@@ -185,6 +226,7 @@ function renderFolderContent(
   folder: CourseFolder & { items: CourseItem[] },
   itemControlStates: ReadonlyMap<string, ItemControlState> = new Map<string, ItemControlState>(
     folder.items.map((item, index) => [item.id, {
+      canDrag: true,
       canMoveUp: index > 0,
       canMoveDown: index < folder.items.length - 1,
       addFolderIds: [],
