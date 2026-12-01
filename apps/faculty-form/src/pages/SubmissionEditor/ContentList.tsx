@@ -26,6 +26,7 @@ import { ListSearchToolbar } from '@/components/ListSearchToolbar';
 import { useSubmissionEditorContext } from './SubmissionEditorContext';
 import { canMove } from '@/utils/listLayout';
 import { getLayoutState } from '@/store/reserve/layoutState';
+import { folderChangeRefusal, itemControlState, type ItemControlState } from '@/utils/submittedLayoutChecks';
 import { listCollisionDetection } from '@/utils/listCollisionDetection';
 import type { OrganizedContent } from '@/utils/contentSearch';
 
@@ -78,7 +79,16 @@ export default function ContentList({
     if (!open) clearSelection();
   }, [clearSelection]);
   const newItemIds = addedMaterials.map((item) => item.id);
+  const requestCanEdit = reserve.canEdit !== false && !isReadOnly;
   const layout = getLayoutState(reserve);
+  const itemControlStates = new Map<string, ItemControlState>(layout.items.map((item) => {
+    const state = itemControlState(layout, item.id, requestCanEdit);
+    return [item.id, isSearching ? { ...state, canMoveUp: false, canMoveDown: false } : state] as const;
+  }));
+  const folderChangeRefusals = new Map(reserve.folders.map((folder) => [
+    folder.id,
+    folderChangeRefusal(reserve, folder.id, requestCanEdit),
+  ]));
   const itemPositionsByFolderId = new Map(organizedContent.folders.map((folder) => [
     folder.id,
     new Map(folder.items.map((item, index) => [item.id, index])),
@@ -93,11 +103,6 @@ export default function ContentList({
     useSensor(PointerSensor),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
-  const totalDisplayedItems =
-    filteredContent.folders.reduce((acc, folder) => acc + folder.items.length, 0) +
-    filteredContent.ungroupedItems.length;
-  const requestCanEdit = reserve.canEdit !== false && !isReadOnly;
-
   return (
     <>
       {(reserve.items.length > 0 || reserve.folders.length > 0) && (
@@ -172,6 +177,11 @@ export default function ContentList({
                         key={contentItem.folder.id}
                         folder={contentItem.folder}
                         requestCanEdit={requestCanEdit}
+                        changeRefusal={folderChangeRefusals.get(contentItem.folder.id)}
+                        addMaterialsRefusal={contentItem.folder.ambiguous
+                          ? folderChangeRefusals.get(contentItem.folder.id)
+                          : undefined}
+                        itemControlStates={itemControlStates}
                         onViewFullRecord={openDiscoveryRecord}
                         index={contentItem.position}
                         onEditItem={itemHandlers.handleEditItem}
@@ -185,10 +195,8 @@ export default function ContentList({
                         onMoveItemInFolder={(folderId, itemId, direction) =>
                           moveItemInFolder(id, folderId, itemId, direction)
                         }
-                        canMoveFolderUp={!isSearching && canMove(layout, contentItem.folder.id, 'up')}
-                        canMoveFolderDown={!isSearching && canMove(layout, contentItem.folder.id, 'down')}
-                        canMoveItemUp={(itemId) => !isSearching && canMove(layout, itemId, 'up')}
-                        canMoveItemDown={(itemId) => !isSearching && canMove(layout, itemId, 'down')}
+                        canMoveFolderUp={!isSearching && requestCanEdit && canMove(layout, contentItem.folder.id, 'up')}
+                        canMoveFolderDown={!isSearching && requestCanEdit && canMove(layout, contentItem.folder.id, 'down')}
                         itemPositionById={itemPositionsByFolderId.get(contentItem.folder.id)}
                         onMoveFolderUp={() => moveFolderPosition(id, contentItem.folder.id, 'up')}
                         onMoveFolderDown={() => moveFolderPosition(id, contentItem.folder.id, 'down')}
@@ -204,9 +212,7 @@ export default function ContentList({
                       onViewFullRecord={openDiscoveryRecord}
                       isNew={addedMaterials.some((added) => added.id === contentItem.item.id)}
                       index={contentItem.position}
-                      totalItems={totalDisplayedItems}
-                      canMoveUp={!isSearching && canMove(layout, contentItem.item.id, 'up')}
-                      canMoveDown={!isSearching && canMove(layout, contentItem.item.id, 'down')}
+                      controlState={itemControlStates.get(contentItem.item.id)!}
                       onEdit={itemHandlers.handleEditItem}
                       onMoveUp={() => itemHandlers.handleMoveUp(contentItem.item.id)}
                       onMoveDown={() => itemHandlers.handleMoveDown(contentItem.item.id)}

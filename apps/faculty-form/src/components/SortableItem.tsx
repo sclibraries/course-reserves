@@ -9,6 +9,7 @@ import { ItemDropZones } from './ListDropZones';
 import { SortableItemActions } from './SortableItemActions';
 import { ItemLockNotice } from './ItemLockNotice';
 import { canEditItem } from '@/utils/submittedEditCapabilities';
+import type { ItemControlState } from '@/utils/submittedLayoutChecks';
 import type { CourseItem, CourseFolder } from "../store/courseReservesStore";
 import type { DiscoveryRecordReference } from '@/hooks/useOpenDiscoveryRecord';
 
@@ -18,9 +19,8 @@ interface SortableItemProps {
   isNew?: boolean;
   index: number;
   positionLabel?: string;
-  totalItems: number;
-  canMoveUp?: boolean;
-  canMoveDown?: boolean;
+  totalItems?: number;
+  controlState: ItemControlState;
   onEdit: (item: CourseItem) => void;
   onMoveUp?: () => void;
   onMoveDown?: () => void;
@@ -38,9 +38,7 @@ export const SortableItem = ({
   isNew = false,
   index, 
   positionLabel,
-  totalItems, 
-  canMoveUp,
-  canMoveDown,
+  controlState,
   onEdit, 
   onMoveUp, 
   onMoveDown,
@@ -73,8 +71,8 @@ export const SortableItem = ({
     transition,
     opacity: isDragging ? 0.5 : 1,
   };
-  const isMoveUpDisabled = canMoveUp === undefined ? index <= 0 : !canMoveUp;
-  const isMoveDownDisabled = canMoveDown === undefined ? index >= totalItems - 1 : !canMoveDown;
+  const isMoveUpDisabled = !controlState.canMoveUp;
+  const isMoveDownDisabled = !controlState.canMoveDown;
   const canEdit = canEditItem(requestCanEdit, item, 'edit');
   const canDelete = canEditItem(requestCanEdit, item, 'delete');
 
@@ -91,7 +89,7 @@ export const SortableItem = ({
           {/* Position indicator and drag handle */}
           <div className="flex items-center gap-3 flex-shrink-0">
             {/* Position number */}
-            <div className="bg-primary/10 text-primary text-sm font-semibold rounded-full min-w-8 h-8 w-fit px-2 whitespace-nowrap flex items-center justify-center">
+            <div className="bg-primary text-primary-foreground text-sm font-semibold rounded-full min-w-8 h-8 w-fit px-2 whitespace-nowrap flex items-center justify-center">
               {positionLabel ?? index + 1}
             </div>
             
@@ -113,8 +111,8 @@ export const SortableItem = ({
 
           {/* Item content */}
           <div className="flex-1 min-w-0">
-            <div className="flex items-start justify-between gap-2 mb-2">
-              <div className="flex-1">
+            <div className="flex flex-wrap items-start justify-between gap-2 mb-2">
+              <div className="min-w-0 flex-1 break-words">
                 <h4 className="font-medium text-sm leading-tight">{item.title}</h4>
                 {isNew && <Badge variant="outline" className="mt-1 text-xs">New</Badge>}
                 {item.authors && (
@@ -129,7 +127,7 @@ export const SortableItem = ({
                   item.status === 'needs-review' ? 'in-review' : 
                   item.status === 'complete' ? 'complete' : 'draft'
                 } 
-                className="text-xs flex-shrink-0"
+                className="text-xs flex-shrink-0 text-foreground"
               />
             </div>
 
@@ -162,12 +160,18 @@ export const SortableItem = ({
                 Note: {item.notes}
               </p>
             )}
+            {controlState.reorderOnlyIn && (
+              <p id={`${item.id}-reorder-only-in`} className="break-words text-xs text-muted-foreground">
+                You can reorder this item within {controlState.reorderOnlyIn}.
+              </p>
+            )}
             {item.lock?.kind != null && <ItemLockNotice item={item} />}
           </div>
 
           <SortableItemActions
             item={item}
             requestCanEdit={requestCanEdit}
+            controlState={controlState}
             canEdit={canEdit}
             canDelete={canDelete}
             onEdit={onEdit}

@@ -39,14 +39,13 @@ describe('SortableFolder accessibility', () => {
               onUpdateFolder={onUpdateFolder}
               onDeleteFolder={() => undefined}
               onToggleFolder={() => undefined}
+              itemControlStates={new Map()}
               onRemoveItemFromFolder={() => undefined}
               onMoveItemInFolder={() => undefined}
               onMoveFolderUp={() => undefined}
               onMoveFolderDown={() => undefined}
               canMoveFolderUp={false}
               canMoveFolderDown={false}
-              canMoveItemUp={() => false}
-              canMoveItemDown={() => false}
               isDragDisabled
             />
           </SortableContext>
@@ -78,5 +77,69 @@ describe('SortableFolder accessibility', () => {
     act(() => fireEvent.click(getByRole(container, 'button', { name: 'Cancel folder name edit' })));
     expect(onUpdateFolder).toHaveBeenCalledTimes(1);
     expect(document.activeElement).toBe(editButton);
+  });
+
+  it('describes and refuses folder actions that are locked by ambiguity', async () => {
+    const onUpdateFolder = vi.fn();
+    const onDeleteFolder = vi.fn();
+    const onAddMaterials = vi.fn();
+    const reason = 'The library needs to tidy this folder. To change it, send a message.';
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    act(() => root?.render(
+      <main>
+        <DndContext>
+          <SortableContext items={['ambiguous-folder']} strategy={verticalListSortingStrategy}>
+            <SortableFolder
+              folder={{ id: 'ambiguous-folder', title: 'Week 1', isOpen: true, itemIds: [], ambiguous: true, items: [] }}
+              requestCanEdit
+              index={0}
+              onEditItem={() => undefined}
+              onDeleteItem={() => undefined}
+              onUpdateFolder={onUpdateFolder}
+              onDeleteFolder={onDeleteFolder}
+              onToggleFolder={() => undefined}
+              onAddMaterials={onAddMaterials}
+              changeRefusal={reason}
+              addMaterialsRefusal={reason}
+              itemControlStates={new Map()}
+              onRemoveItemFromFolder={() => undefined}
+              onMoveItemInFolder={() => undefined}
+              onMoveFolderUp={() => undefined}
+              onMoveFolderDown={() => undefined}
+              canMoveFolderUp={false}
+              canMoveFolderDown={false}
+              isDragDisabled
+            />
+          </SortableContext>
+        </DndContext>
+      </main>,
+    ));
+
+    const rename = getByRole(container, 'button', { name: 'Edit folder name' });
+    const remove = getByRole(container, 'button', { name: 'Delete folder' });
+    const add = getByRole(container, 'button', { name: 'Add materials' });
+    const reasonText = container.querySelector(`#ambiguous-folder-change-reason`);
+    expect(rename.getAttribute('aria-disabled')).toBe('true');
+    expect(remove.getAttribute('aria-disabled')).toBe('true');
+    expect(add.getAttribute('aria-disabled')).toBe('true');
+    expect(rename.getAttribute('aria-describedby')).toBe('ambiguous-folder-change-reason');
+    expect(remove.getAttribute('aria-describedby')).toBe('ambiguous-folder-change-reason');
+    expect(add.getAttribute('aria-describedby')).toBe('ambiguous-folder-change-reason');
+    expect(reasonText?.textContent).toBe(reason);
+    rename.focus();
+    expect(document.activeElement).toBe(rename);
+    await expectNoAxeViolations(container);
+
+    act(() => {
+      fireEvent.click(rename);
+      fireEvent.click(remove);
+      fireEvent.click(add);
+    });
+    expect(onUpdateFolder).not.toHaveBeenCalled();
+    expect(onDeleteFolder).not.toHaveBeenCalled();
+    expect(onAddMaterials).not.toHaveBeenCalled();
   });
 });

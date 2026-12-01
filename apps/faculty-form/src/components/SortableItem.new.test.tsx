@@ -17,7 +17,14 @@ describe('SortableItem visit marker', () => {
     act(() => root.render(
       <DndContext>
         <SortableContext items={[item.id]} strategy={verticalListSortingStrategy}>
-          <SortableItem item={item} requestCanEdit index={0} totalItems={1} onEdit={vi.fn()} />
+          <SortableItem
+            item={item}
+            requestCanEdit
+            index={0}
+            totalItems={1}
+            controlState={{ canMoveUp: false, canMoveDown: false, addFolderIds: [] }}
+            onEdit={vi.fn()}
+          />
         </SortableContext>
       </DndContext>
     ));

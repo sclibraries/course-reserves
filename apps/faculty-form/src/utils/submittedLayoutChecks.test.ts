@@ -3,7 +3,7 @@ import type { CourseFolder, CourseItem, CourseReserve } from '@/store/courseRese
 import { useReserveStore } from '@/store/useReserveStore';
 import { getLayoutState } from '@/store/reserve/layoutState';
 import { deleteFolder, move, moveOutOfFolder, moveTo, type ListLayoutState } from '@/utils/listLayout';
-import { folderChangeRefusal, layoutChangeRefusal } from './submittedLayoutChecks';
+import { folderChangeRefusal, itemControlState, layoutChangeRefusal } from './submittedLayoutChecks';
 
 vi.hoisted(() => {
   const values: Record<string, string> = {};
@@ -181,6 +181,96 @@ describe('submitted layout checks', () => {
   it.each(layoutScenarios)('$name', ({ create, movedId, requestCanEdit = true, refusal }) => {
     const { before, after } = create();
     expect(layoutChangeRefusal(before, after, movedId, requestCanEdit)).toBe(refusal);
+  });
+
+  it.each([
+    {
+      name: 'keeps reorder arrows for a locked item inside its ordinary folder',
+      create: () => {
+        const folder = makeFolder('week-1', ['before', 'locked', 'after']);
+        const layout = makeLayout([
+          { ...makeItem('before'), folderId: folder.id },
+          { ...makeItem('locked', { server: true, move: false, reorder: true }), folderId: folder.id },
+          { ...makeItem('after'), folderId: folder.id },
+        ], [folder, makeFolder('other-folder')]);
+        return { layout, itemId: 'locked' };
+      },
+      expected: {
+        canMoveUp: true,
+        canMoveDown: true,
+        moveOutRefusal: 'locked is locked for editing.',
+        addFolderIds: [],
+        reorderOnlyIn: 'Synthetic week-1',
+      },
+    },
+    {
+      name: 'keeps reorder arrows for a locked item in the root list',
+      create: () => ({
+        layout: makeLayout([
+          makeItem('before'),
+          makeItem('locked', { server: true, move: false, reorder: true }),
+          makeItem('after'),
+        ], [makeFolder('ordinary')]),
+        itemId: 'locked',
+      }),
+      expected: {
+        canMoveUp: true,
+        canMoveDown: true,
+        moveOutRefusal: undefined,
+        addFolderIds: [],
+        reorderOnlyIn: 'the list',
+      },
+    },
+    {
+      name: 'omits ambiguous folders while keeping ordinary destinations',
+      create: () => ({
+        layout: makeLayout([makeItem('browser-item')], [
+          makeFolder('ambiguous', [], true),
+          makeFolder('ordinary'),
+        ]),
+        itemId: 'browser-item',
+      }),
+      expected: { addFolderIds: ['ordinary'] },
+    },
+    {
+      name: 'refuses all movement for an item inside an ambiguous folder',
+      create: () => {
+        const folder = makeFolder('ambiguous', ['inside', 'after'], true);
+        return {
+          layout: makeLayout([
+            { ...makeItem('inside'), folderId: folder.id },
+            { ...makeItem('after'), folderId: folder.id },
+          ], [folder]),
+          itemId: 'inside',
+        };
+      },
+      expected: {
+        canMoveUp: false,
+        canMoveDown: false,
+        moveOutRefusal: 'The library needs to tidy this folder. To change it, send a message.',
+        addFolderIds: [],
+      },
+    },
+    {
+      name: 'allows a browser-only item based on request permission',
+      create: () => ({
+        layout: makeLayout([
+          makeItem('before'),
+          makeItem('browser-item'),
+          makeItem('after'),
+        ], [makeFolder('ordinary')]),
+        itemId: 'browser-item',
+      }),
+      expected: {
+        canMoveUp: true,
+        canMoveDown: true,
+        addFolderIds: ['ordinary'],
+        reorderOnlyIn: undefined,
+      },
+    },
+  ])('computes item controls: $name', ({ create, expected }) => {
+    const { layout, itemId } = create();
+    expect(itemControlState(layout, itemId, true)).toMatchObject(expected);
   });
 
   it.each([

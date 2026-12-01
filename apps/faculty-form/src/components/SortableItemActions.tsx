@@ -9,10 +9,12 @@ import {
 import { DeleteItemDialog } from './DeleteItemDialog';
 import type { CourseItem, CourseFolder } from '../store/courseReservesStore';
 import type { DiscoveryRecordReference } from '@/hooks/useOpenDiscoveryRecord';
+import { REQUEST_EDIT_ERROR, type ItemControlState } from '@/utils/submittedLayoutChecks';
 
 interface SortableItemActionsProps {
   item: CourseItem;
   requestCanEdit: boolean;
+  controlState: ItemControlState;
   canEdit: boolean;
   canDelete: boolean;
   onEdit: (item: CourseItem) => void;
@@ -30,6 +32,7 @@ interface SortableItemActionsProps {
 export function SortableItemActions({
   item,
   requestCanEdit,
+  controlState,
   canEdit,
   canDelete,
   onEdit,
@@ -44,13 +47,29 @@ export function SortableItemActions({
   onRemoveFromFolder,
 }: SortableItemActionsProps) {
   const reasonId = `${item.id}-lock-reason`;
+  const reorderReasonId = `${item.id}-reorder-only-in`;
   const edsRecord = item.eds?.dbId && item.eds.an ? item.eds : undefined;
+  const addableFolders = availableFolders.filter((folder) => controlState.addFolderIds.includes(folder.id));
+  const canAddToFolder = addableFolders.length > 0;
+  const itemPermissionReason = requestCanEdit
+    ? 'This item is restricted from editing or deletion.'
+    : REQUEST_EDIT_ERROR;
+  const moveReason = controlState.moveOutRefusal || item.lock?.reason || (
+    !canEdit || !canDelete ? itemPermissionReason : `"${item.title}" cannot be moved to any available folder.`
+  );
+  const needsScreenReaderReason = !canEdit || !canDelete || Boolean(controlState.moveOutRefusal) || (
+    availableFolders.length > 0 && !canAddToFolder
+  );
+  const moveReasonIds = [
+    reasonId,
+    ...(controlState.reorderOnlyIn ? [reorderReasonId] : []),
+  ].join(' ');
 
   return (
     <div role="group" aria-label={`Actions for ${item.title}`} className="flex flex-col gap-1">
-      {(!canEdit || !canDelete) && item.lock?.kind == null && (
+      {needsScreenReaderReason && item.lock?.kind == null && (
         <span id={reasonId} className="sr-only">
-          {requestCanEdit ? 'This item is restricted from editing or deletion.' : "This request can't be edited."}
+          {moveReason}
         </span>
       )}
       {edsRecord && onViewFullRecord && (
@@ -65,7 +84,12 @@ export function SortableItemActions({
               variant="ghost"
               size="sm"
               className="h-7 w-7 p-0 text-orange-600 hover:bg-orange-100 hover:text-orange-700"
-              onClick={() => onRemoveFromFolder(item.id)}
+              onClick={() => {
+                if (!controlState.moveOutRefusal) onRemoveFromFolder(item.id);
+              }}
+              aria-label={`Remove ${item.title} from folder`}
+              aria-disabled={Boolean(controlState.moveOutRefusal)}
+              aria-describedby={controlState.moveOutRefusal ? moveReasonIds : undefined}
               title="Remove from folder"
             >
               <FolderMinus className="h-3 w-3" />
@@ -79,13 +103,27 @@ export function SortableItemActions({
                   variant="ghost"
                   size="sm"
                   className="h-7 w-7 p-0 text-blue-600 hover:bg-blue-100 hover:text-blue-700"
+                  aria-label="Add to folder"
+                  aria-disabled={!canAddToFolder}
+                  aria-describedby={!canAddToFolder ? moveReasonIds : undefined}
+                  onPointerDown={(event) => {
+                    if (!canAddToFolder) event.preventDefault();
+                  }}
+                  onKeyDown={(event) => {
+                    if (!canAddToFolder && ['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(event.key)) {
+                      event.preventDefault();
+                    }
+                  }}
+                  onClick={(event) => {
+                    if (!canAddToFolder) event.preventDefault();
+                  }}
                   title="Add to folder"
                 >
                   <FolderPlus className="h-3 w-3" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-48">
-                {availableFolders.map((folder) => (
+                {addableFolders.map((folder) => (
                   <DropdownMenuItem
                     key={folder.id}
                     onClick={() => onAddToFolder(item.id, folder.id)}
@@ -107,6 +145,8 @@ export function SortableItemActions({
             className="h-7 w-7 p-0 disabled:cursor-not-allowed disabled:opacity-50"
             onClick={onMoveUp}
             disabled={isMoveUpDisabled}
+            aria-label="Move up"
+            aria-describedby={controlState.reorderOnlyIn ? reorderReasonId : undefined}
             title="Move up"
           >
             <ArrowUp className="h-3 w-3" />
@@ -119,6 +159,8 @@ export function SortableItemActions({
             className="h-7 w-7 p-0 disabled:cursor-not-allowed disabled:opacity-50"
             onClick={onMoveDown}
             disabled={isMoveDownDisabled}
+            aria-label="Move down"
+            aria-describedby={controlState.reorderOnlyIn ? reorderReasonId : undefined}
             title="Move down"
           >
             <ArrowDown className="h-3 w-3" />
@@ -143,7 +185,7 @@ export function SortableItemActions({
           canDelete={canDelete}
           reasonId={reasonId}
           onDelete={() => onDelete(item.id)}
-          onMoveOutOfFolder={item.folderId && onRemoveFromFolder
+          onMoveOutOfFolder={item.folderId && onRemoveFromFolder && !controlState.moveOutRefusal
             ? () => onRemoveFromFolder(item.id)
             : undefined}
         />
