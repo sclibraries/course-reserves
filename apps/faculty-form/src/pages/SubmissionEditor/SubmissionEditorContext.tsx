@@ -38,10 +38,10 @@ export interface SubmissionEditorContextValue {
   submitButtonRef: RefObject<HTMLButtonElement>;
   // Wrapped actions that trigger markChanged
   markChanged: () => void;
-  removeItemFromFolder: (reserveId: string, itemId: string) => void;
-  moveItemInFolder: (reserveId: string, folderId: string, itemId: string, direction: 'up' | 'down') => void;
-  addItemToFolder: (reserveId: string, folderId: string, itemId: string) => void;
-  moveFolderPosition: (reserveId: string, folderId: string, direction: 'up' | 'down') => void;
+  removeItemFromFolder: (reserveId: string, itemId: string) => boolean;
+  moveItemInFolder: (reserveId: string, folderId: string, itemId: string, direction: 'up' | 'down') => boolean;
+  addItemToFolder: (reserveId: string, folderId: string, itemId: string) => boolean;
+  moveFolderPosition: (reserveId: string, folderId: string, direction: 'up' | 'down') => boolean;
   user: { full_name?: string } | null;
   addItem: (reserveId: string, item: Partial<CourseItem>, options?: AddMaterialOptions) => CourseItem | false;
   createFolder: (reserveId: string, title: string) => string;

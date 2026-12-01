@@ -6,6 +6,7 @@ import { notify } from '@/services/notify';
 import { useAddedMaterialsVisitStore } from '@/store/addedMaterialsVisitStore';
 import { useReserveStore, type CourseItem, type CourseReserve } from '@/store/courseReservesStore';
 import { canEditItem, type ItemEditCapability } from '@/utils/submittedEditCapabilities';
+import { useEditorStructureActions } from './useEditorStructureActions';
 
 interface UseSubmissionEditorActionsOptions {
   reserveId: string;
@@ -40,7 +41,7 @@ export function useSubmissionEditorActions({
     return folder?.ambiguous ? `Items can't be added to "${folder.title}" because this folder is ambiguous.` : undefined;
   };
 
-  const getGuardedItem = (itemId: string, capability: ItemEditCapability, action: 'edited' | 'deleted' | 'reordered') => {
+  const getGuardedItem = (itemId: string, capability: ItemEditCapability, action: 'edited' | 'deleted') => {
     const currentReserve = getCurrentReserve();
     const canEditRequest = requestCanEdit(currentReserve);
     if (!canEditRequest) {
@@ -105,12 +106,6 @@ export function useSubmissionEditorActions({
     markChanged();
     return true;
   };
-  const moveItemInList = (_id: string, itemId: string, direction: 'up' | 'down'): boolean => {
-    if (!getGuardedItem(itemId, 'reorder', 'reordered')) return false;
-    const didMove = useReserveStore.getState().moveItemInList(reserveId, itemId, direction);
-    if (didMove) markChanged();
-    return didMove;
-  };
   const clearAll = (): boolean => {
     const currentReserve = getCurrentReserve();
     const canEditRequest = requestCanEdit(currentReserve);
@@ -134,14 +129,18 @@ export function useSubmissionEditorActions({
     return result;
   };
   const wrappedUpdateReserve = withChange(useReserveStore.getState().updateReserve);
-  const wrappedCreateFolder = withChange(useReserveStore.getState().createFolder);
-  const wrappedUpdateFolder = withChange(useReserveStore.getState().updateFolder);
-  const wrappedDeleteFolder = withChange(useReserveStore.getState().deleteFolder);
-  const wrappedMoveTo = withChange(useReserveStore.getState().moveTo);
-  const wrappedAddItemToFolder = withChange(useReserveStore.getState().addItemToFolder);
-  const wrappedRemoveItemFromFolder = withChange(useReserveStore.getState().removeItemFromFolder);
-  const wrappedMoveItemInFolder = withChange(useReserveStore.getState().moveItemInFolder);
-  const wrappedMoveFolderPosition = withChange(useReserveStore.getState().moveFolderPosition);
+  const structureActions = useEditorStructureActions({ reserveId, getCurrentReserve, requestCanEdit, requestEditError, markChanged });
+  const {
+    moveItemInList,
+    wrappedCreateFolder,
+    wrappedUpdateFolder,
+    wrappedDeleteFolder,
+    wrappedMoveTo,
+    wrappedAddItemToFolder,
+    wrappedRemoveItemFromFolder,
+    wrappedMoveItemInFolder,
+    wrappedMoveFolderPosition,
+  } = structureActions;
 
   const itemHandlers = createItemHandlers(
     reserveId,

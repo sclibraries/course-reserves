@@ -11,7 +11,7 @@ type DragData = {
 
 export const createDragHandlers = (
   reserveId: string,
-  moveTo: (reserveId: string, id: string, target: MoveTarget) => void,
+  moveTo: (reserveId: string, id: string, target: MoveTarget) => boolean,
   isSearching: boolean
 ) => {
   const handleDragEnd = (event: DragEndEvent) => {
@@ -30,8 +30,7 @@ export const createDragHandlers = (
     const target = overData?.dropTarget || keyboardFallbackTarget(activeData, overData);
     if (!target) return;
 
-    moveTo(reserveId, String(active.id), target);
-    notify.success('List order updated');
+    if (moveTo(reserveId, String(active.id), target)) notify.success('List order updated');
   };
 
   return { handleDragEnd };

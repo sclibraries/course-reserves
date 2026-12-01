@@ -9,9 +9,9 @@ import { findFolderByName } from '@/utils/folderNames';
 export const createFolderHandlers = (
   reserveId: string,
   folders: readonly Pick<CourseFolder, 'id' | 'title'>[],
-  createFolder: (id: string, title: string) => void,
-  updateFolder: (id: string, folderId: string, updates: Partial<Pick<CourseFolder, 'title' | 'description' | 'isOpen'>>) => void,
-  deleteFolder: (id: string, folderId: string) => void,
+  createFolder: (id: string, title: string) => string,
+  updateFolder: (id: string, folderId: string, updates: Partial<Pick<CourseFolder, 'title' | 'description' | 'isOpen'>>) => boolean,
+  deleteFolder: (id: string, folderId: string) => boolean,
   toggleFolder: (id: string, folderId: string) => void
 ) => {
   const handleCreateFolder = () => {
@@ -23,8 +23,7 @@ export const createFolderHandlers = (
         notify.error(`A folder named "${existing.title}" already exists.`);
         return;
       }
-      createFolder(reserveId, trimmedTitle);
-      notify.success('Folder created');
+      if (createFolder(reserveId, trimmedTitle)) notify.success('Folder created');
     }
   };
 
@@ -36,13 +35,13 @@ export const createFolderHandlers = (
         return;
       }
     }
-    updateFolder(reserveId, folderId, updates);
-    if (updates.title) notify.success(`Folder renamed to ${updates.title}`);
+    if (updateFolder(reserveId, folderId, updates) && updates.title) {
+      notify.success(`Folder renamed to ${updates.title}`);
+    }
   };
 
   const handleDeleteFolder = (folderId: string) => {
-    deleteFolder(reserveId, folderId);
-    notify.success('Folder deleted');
+    if (deleteFolder(reserveId, folderId)) notify.success('Folder deleted');
   };
 
   const handleToggleFolder = (folderId: string) => {

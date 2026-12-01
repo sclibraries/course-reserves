@@ -33,10 +33,14 @@ const itemData: ItemData = {
   requestType: '', publicNote: '',
 };
 
-function addReserve(items: CourseItem[]): string {
+function addReserve(items: CourseItem[], folders: CourseFolder[] = []): string {
   return useReserveStore.getState().addReserve({
     courseCode: 'BIO 220', courseTitle: 'Synthetic Ecology', section: '01', instructors: 'Test Faculty',
-    term: 'Fall 2026', status: 'submitted', items, folders: [], canEdit: true,
+    term: 'Fall 2026', status: 'submitted', items, folders, canEdit: true,
+    layout: [
+      ...folders.map((folder) => ({ kind: 'folder' as const, id: folder.id })),
+      ...items.filter((item) => !item.folderId).map((item) => ({ kind: 'item' as const, id: item.id })),
+    ],
   });
 }
 
@@ -140,6 +144,42 @@ describe('useSubmissionEditorActions', () => {
     expect(result).toBe(false);
     expect(useReserveStore.getState().getReserveById(reserveId)?.items).toEqual(items);
     expect(notify.error).toHaveBeenCalledWith('Library staff are updating this item.');
+    expect(notify.success).not.toHaveBeenCalled();
+  });
+
+  it('rechecks the current move capability when removing an item from a folder', () => {
+    const folder: CourseFolder = { id: 'folder-a', title: 'Reading list', isOpen: true, itemIds: ['server-item'] };
+    const reserveId = addReserve([{
+      id: 'server-item', backendItemId: 'folio-1', title: 'Synthetic server item', materialType: 'book', status: 'draft',
+      folderId: folder.id, lock: { locked: true, reason: 'Library staff are updating this item.' },
+      capabilities: { edit: true, delete: true, move: true, reorder: true },
+    }], [folder]);
+    mounted = mountActions(reserveId);
+    act(() => useReserveStore.getState().updateItem(reserveId, 'server-item', {
+      capabilities: { edit: true, delete: true, move: false, reorder: true },
+    }));
+    const beforeAction = useReserveStore.getState().getReserveById(reserveId);
+
+    let result: boolean | undefined;
+    act(() => { result = mounted?.actions.wrappedRemoveItemFromFolder(reserveId, 'server-item'); });
+
+    expect(result).toBe(false);
+    expect(useReserveStore.getState().getReserveById(reserveId)).toEqual(beforeAction);
+    expect(notify.error).toHaveBeenCalledWith('Library staff are updating this item.');
+    expect(notify.success).not.toHaveBeenCalled();
+  });
+
+  it('returns false without feedback when a move does not change the layout', () => {
+    const reserveId = addReserve([{
+      id: 'browser-item', title: 'Synthetic browser item', materialType: 'book', status: 'draft',
+    }]);
+    mounted = mountActions(reserveId);
+
+    let result: boolean | undefined;
+    act(() => { result = mounted?.actions.wrappedMoveTo(reserveId, 'browser-item', { end: true }); });
+
+    expect(result).toBe(false);
+    expect(notify.error).not.toHaveBeenCalled();
     expect(notify.success).not.toHaveBeenCalled();
   });
 });

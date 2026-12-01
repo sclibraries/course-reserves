@@ -32,8 +32,8 @@ describe('folder and course actions', () => {
   });
 
   it('names folder creation and deletion after those actions succeed', () => {
-    const createFolder = vi.fn();
-    const deleteFolder = vi.fn();
+    const createFolder = vi.fn(() => 'folder-1');
+    const deleteFolder = vi.fn(() => true);
     vi.stubGlobal('prompt', vi.fn(() => '  Reading list  '));
     const handlers = createFolderHandlers('reserve-1', [], createFolder, vi.fn(), deleteFolder, vi.fn());
 
@@ -48,7 +48,7 @@ describe('folder and course actions', () => {
   });
 
   it('names a folder after a successful rename', () => {
-    const updateFolder = vi.fn();
+    const updateFolder = vi.fn(() => true);
     const handlers = createFolderHandlers('reserve-1', [], vi.fn(), updateFolder, vi.fn(), vi.fn());
 
     handlers.handleUpdateFolder('folder-1', { title: 'Reading list' });
@@ -58,8 +58,8 @@ describe('folder and course actions', () => {
   });
 
   it('refuses duplicate names, permits a self-rename, and repairs an existing duplicate', () => {
-    const createFolder = vi.fn();
-    const updateFolder = vi.fn();
+    const createFolder = vi.fn(() => 'folder-1');
+    const updateFolder = vi.fn(() => true);
     vi.stubGlobal('prompt', vi.fn(() => ' week 1 '));
     const handlers = createFolderHandlers('reserve-1', [
       { id: 'folder-1', title: 'Week 1' },
@@ -79,6 +79,21 @@ describe('folder and course actions', () => {
     expect(notify.error).toHaveBeenNthCalledWith(1, 'A folder named "Week 1" already exists.');
     expect(notify.error).toHaveBeenNthCalledWith(2, 'A folder named "Week 1" already exists.');
     expect(notify.success).toHaveBeenCalledWith('Folder renamed to rEaDiNg LiSt');
+    vi.unstubAllGlobals();
+  });
+
+  it.each(['create', 'rename', 'delete'] as const)('does not announce a refused folder %s', (action) => {
+    const createFolder = vi.fn(() => '');
+    const updateFolder = vi.fn(() => false);
+    const deleteFolder = vi.fn(() => false);
+    vi.stubGlobal('prompt', vi.fn(() => 'New folder'));
+    const handlers = createFolderHandlers('reserve-1', [], createFolder, updateFolder, deleteFolder, vi.fn());
+
+    if (action === 'create') handlers.handleCreateFolder();
+    if (action === 'rename') handlers.handleUpdateFolder('folder-1', { title: 'Renamed folder' });
+    if (action === 'delete') handlers.handleDeleteFolder('folder-1');
+
+    expect(notify.success).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
 
