@@ -15,6 +15,13 @@ class FacultySavePlacement
         return $this->place($item, $folderId, $target, $grouped, $context);
     }
 
+    public function forFolderCreate(array $context)
+    {
+        $grouped = $this->group($context);
+        list($displayOrder, $changes) = $this->rootOrder($grouped['root'], $grouped, $context);
+        return ['display_order' => $displayOrder, 'changes' => $changes];
+    }
+
     public function forMove(SubmissionNewResource $item, $folderId, array $context)
     {
         $grouped = $this->group($context);
