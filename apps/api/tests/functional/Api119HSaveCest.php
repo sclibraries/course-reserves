@@ -21,13 +21,13 @@ class Api119HSaveCest extends Api109FunctionalCest
 
     public function _before(FunctionalTester $I)
     {
+        $this->restoreConnection = Api116B1CommittedConnection::swap();
         parent::_before($I);
         $this->originalLogger = \Yii::getLogger();
         $this->logger = new \yii\log\Logger();
         $this->logger->flushInterval = 0;
         \Yii::setLogger($this->logger);
         \Yii::$app->get('workflowNotificationQueue')->discard();
-        $this->restoreConnection = Api116B1CommittedConnection::swap();
     }
 
     public function _after(FunctionalTester $I)
