@@ -13,16 +13,18 @@ class FacultySaveService
     private $applier;
     private $folderOperations;
     private $conflicts;
+    private $membership;
     private $publication;
     private $events;
 
     public function __construct($contexts = null, $applier = null, $conflicts = null,
-        $publication = null, $events = null, $folderOperations = null)
+        $publication = null, $events = null, $folderOperations = null, $membership = null)
     {
         $this->contexts = $contexts ?: new FacultySaveContext();
         $this->applier = $applier ?: new FacultySaveApplier();
         $this->folderOperations = $folderOperations ?: new FacultyFolderOperations(null, $this->contexts);
         $this->conflicts = $conflicts ?: new FacultyItemLockConflict();
+        $this->membership = $membership ?: new FacultyMembershipCheck($this->contexts, $this->conflicts);
         $this->publication = $publication ?: new SubmissionPublicationStateService();
         $this->events = $events ?: new WorkflowEventLog();
     }
@@ -76,11 +78,7 @@ class FacultySaveService
                 }
                 $itemsChanged = $context['item_attributes'] !== $lockResult['context']['item_attributes'];
                 $context = $lockResult['context'];
-
-                $existing = [];
-                foreach ($context['items'] as $kind => $items) {
-                    $existing[$kind] = array_fill_keys(array_map('intval', array_keys($items)), true);
-                }
+                $snapshot = $this->membership->snapshot($context, $now);
                 $created = [];
                 $publicationFields = [];
                 $audits = [];
@@ -151,13 +149,18 @@ class FacultySaveService
                     }
                 }
 
+                $body = $this->membership->check($snapshot, $submissionId, $now);
+                if ($body !== null) {
+                    $this->reject(409, $body);
+                }
+
                 if (!$headerChanged && $itemsChanged) {
                     $context['submission']->touch('updated_at');
                 }
 
                 foreach ($publicationFields as $key => $fields) {
                     list($kind, $id) = explode(':', $key, 2);
-                    if (!isset($existing[$kind][$id], $context['items'][$kind][$id])) {
+                    if (!array_key_exists($id, $snapshot[$kind]) || !isset($context['items'][$kind][$id])) {
                         continue;
                     }
                     $class = ItemChangeClass::classify(array_values(array_unique($fields)));

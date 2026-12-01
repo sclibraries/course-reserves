@@ -126,13 +126,7 @@ class FacultyItemLockConflict
             }
             $reason = self::CAPABILITIES[$named['operation']['op']];
             if (!$lock['capabilities'][$reason]) {
-                $conflicts[] = [
-                    'kind' => $kind,
-                    'id' => $id,
-                    'title' => $this->title($item),
-                    'reason' => $reason,
-                    'lock' => $lock['lock'],
-                ];
+                $conflicts[] = $this->itemConflict($kind, $id, $item, $reason, $lock['lock']);
             }
         }
 
@@ -141,17 +135,33 @@ class FacultyItemLockConflict
         }));
         return [
             'context' => $context,
-            'body' => $conflicts || $folderConflicts ? [
-                'error_code' => 'item_locked',
-                'message' => self::MESSAGE,
-                'reference' => FailureReference::generate(),
-                'conflicts' => $conflicts,
-                'folder_conflicts' => $folderConflicts,
-            ] : null,
+            'body' => $conflicts || $folderConflicts ? $this->body($conflicts, $folderConflicts) : null,
         ];
     }
 
-    private function requireEvidence(array $context, $kind, $id)
+    public function body(array $conflicts, array $folderConflicts)
+    {
+        return [
+            'error_code' => 'item_locked',
+            'message' => self::MESSAGE,
+            'reference' => FailureReference::generate(),
+            'conflicts' => $conflicts,
+            'folder_conflicts' => $folderConflicts,
+        ];
+    }
+
+    public function itemConflict($kind, $id, array $item, $reason, $lock)
+    {
+        return [
+            'kind' => $kind,
+            'id' => (int)$id,
+            'title' => $this->title($item),
+            'reason' => $reason,
+            'lock' => $lock,
+        ];
+    }
+
+    public function requireEvidence(array $context, $kind, $id)
     {
         if (!isset($context['evidence'][$kind][$id]) || array_diff(
             ['open_run', 'publication_history', 'published', 'open_review'],
@@ -181,7 +191,7 @@ class FacultyItemLockConflict
         $context['item_attributes'][$kind][$id] = $item;
     }
 
-    private function title(array $item)
+    public function title(array $item)
     {
         $data = json_decode($item['resource_data'] ?? '', true);
         $data = is_array($data) ? $data : [];
