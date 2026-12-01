@@ -483,7 +483,7 @@ class Api119IFolderOperationsCest extends Api109FunctionalCest
         FunctionalTester $I,
         \Codeception\Example $example
     ) {
-        $operationName = $example[0];
+        $operationName = $example[0][0];
         $submissionId = $this->createSubmission('empty-folder-' . $operationName);
         $name = $this->prefix . 'empty folder';
         $folderId = $this->insertFolder($submissionId, $name, 1);
