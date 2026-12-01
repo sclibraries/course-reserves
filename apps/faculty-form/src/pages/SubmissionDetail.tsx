@@ -17,10 +17,11 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import CommunicationsContainer from "@/components/Communications/CommunicationsContainer";
-import { CommunicationsAPI, CreateMessageRequest, Message } from "@/services/api/communications";
+import { CommunicationsAPI, type Message } from "@/services/api/communications";
 import { getSafeErrorFeedback, notify } from "@/services/notify";
 import { SubmissionDetailHeader } from "@/components/pageHeaders/SubmissionDetailHeader";
 import { SubmissionDetailItemsTable } from "@/components/SubmissionDetailItemsTable";
+import { useItemMessage } from "@/hooks/useItemMessage";
 
 const SubmissionDetail = () => {
   const navigate = useNavigate();
@@ -66,20 +67,7 @@ const SubmissionDetail = () => {
   };
 
   // Handler for sending messages about specific items
-  const handleItemMessage = async (data: CreateMessageRequest) => {
-    if (!id) return;
-    
-    try {
-      await api.createMessage(id, data);
-      notify.success('Message sent to library staff');
-      // Refresh messages to update badge counts
-      loadMessages();
-    } catch (err) {
-      const feedback = getSafeErrorFeedback(err, "Couldn't send the message");
-      notify.error(feedback.message, { reference: feedback.reference });
-      throw err; // Re-throw so dialog knows it failed
-    }
-  };
+  const handleItemMessage = useItemMessage(id, () => { void loadMessages(); });
 
   // Handler for deleting submission
   const handleDeleteSubmission = async () => {

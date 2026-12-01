@@ -1,9 +1,9 @@
 import React from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { getSafeErrorFeedback, notify } from '@/services/notify';
-import { CommunicationsAPI, type CreateMessageRequest } from '@/services/api/communications';
 import { Button } from '@/components/ui/button';
 import { useSubmissionEditor } from '@/hooks/useSubmissionEditor';
+import { useSubmissionEditorActions } from '@/hooks/useSubmissionEditorActions';
+import { useItemMessage } from '@/hooks/useItemMessage';
 import { usePreviousCourseDetection } from '@/hooks/usePreviousCourseDetection';
 import { useOrganizedContent, useFilteredContent } from '@/hooks/useContentOrganization';
 import { useSubmissionEditorDrafts } from '@/hooks/useSubmissionEditorDrafts';
@@ -14,13 +14,10 @@ import { SubmissionLockBanner } from '@/components/SubmissionLockBanner';
 import { useReserveStore } from '@/store/useReserveStore';
 import { EMPTY_ADDED_MATERIALS, useAddedMaterialsVisitStore } from '@/store/addedMaterialsVisitStore';
 import { useUnsavedChangesWarning } from '@/hooks/useUnsavedChangesWarning';
-import type { CourseItem, CourseReserve } from '@/store/courseReservesStore';
-import { createItemHandlers } from '@/handlers/itemHandlers';
-import { createAddMaterialHandler } from '@/handlers/addMaterialHandler';
+import type { CourseReserve } from '@/store/courseReservesStore';
 import { createFolderHandlers, createCourseHandlers } from '@/handlers/folderHandlers';
 import { createDragHandlers } from '@/handlers/dragHandlers';
 import { createSubmissionHandlers } from '@/handlers/submissionHandlers';
-import { canEditItem } from '@/utils/submittedEditCapabilities';
 import { ItemModal } from '@/components/ItemModal';
 import { CourseModal } from '@/components/CourseModal';
 import CorrectionRequiredDialog from '@/components/Communications/CorrectionRequiredDialog';
@@ -44,9 +41,7 @@ const SubmissionEditor = () => {
     emailConfirmation, setEmailConfirmation,
     courseModalOpen, setCourseModalOpen,
     searchQuery, setSearchQuery, isSearching,
-    addItem, updateItem, deleteItem, moveTo, moveItemInList, updateReserve,
-    createFolder, updateFolder, deleteFolder, toggleFolder,
-    addItemToFolder, removeItemFromFolder, moveItemInFolder, moveFolderPosition,
+    toggleFolder,
   } = useSubmissionEditor();
   const submittedEdit = useSubmittedEditSession(id, reserve);
 
@@ -77,18 +72,7 @@ const SubmissionEditor = () => {
   const isReadOnly = isLockedReadOnly || submittedEdit.isReadOnly;
   const submitted = reserve?.status === 'submitted';
   const requestCanEdit = !isReadOnly;
-  const handleItemMessage = async (data: CreateMessageRequest) => {
-    const submissionUuid = reserve.submissionUuid ?? id;
-    if (!submissionUuid) return;
-    try {
-      await new CommunicationsAPI().createMessage(submissionUuid, data);
-      notify.success('Message sent to library staff');
-    } catch (error) {
-      const feedback = getSafeErrorFeedback(error, "Couldn't send the message");
-      notify.error(feedback.message, { reference: feedback.reference });
-      throw error;
-    }
-  };
+  const handleItemMessage = useItemMessage(reserve?.submissionUuid ?? id);
 
   const draftSync = useSubmissionEditorDrafts(id, reserve, !!user, isReadOnly, navigate);
   const {
@@ -100,31 +84,22 @@ const SubmissionEditor = () => {
     ? submittedEdit.isDirty
     : hasDraftUnsavedChanges;
   const addedMaterials = useAddedMaterialsVisitStore((state) => state.itemsByReserve[id || ''] || EMPTY_ADDED_MATERIALS);
-  const undoAddedMaterial = (itemId: string) => {
-    if (reserve?.items.some((item) => item.id === itemId)) {
-      deleteItem(id!, itemId);
-      markChanged();
-    }
-    if (id) useAddedMaterialsVisitStore.getState().remove(id, itemId);
-  };
-  const onAddedMaterial = (item: CourseItem) => {
-    if (!isAddMaterialsPage || !id) return;
-    useAddedMaterialsVisitStore.getState().add(id, { id: item.id, title: item.title });
-    notify.success(`Added: ${item.title}`, {
-      action: { label: 'Undo', onClick: () => undoAddedMaterial(item.id) },
-    });
-  };
   const requestedFolderId = new URLSearchParams(location.search).get('folder');
   const defaultFolderId = isAddMaterialsPage && reserve?.folders.some((folder) => folder.id === requestedFolderId)
     ? requestedFolderId || undefined
     : undefined;
-  const wrappedAddItem = createAddMaterialHandler({
+  const editorActions = useSubmissionEditorActions({
     reserveId: id || '',
-    addItem,
-    markChanged,
+    isReadOnly,
+    isSearching,
+    isAddMaterialsPage,
     defaultFolderId,
-    onAdded: onAddedMaterial,
+    editingItem,
+    setEditingItem,
+    setModalOpen,
+    markChanged,
   });
+  const { itemHandlers, handleSaveItem, undoAddedMaterial } = editorActions;
   const hasLocalEdits = submittedEdit.isServerSubmission
     ? submittedEdit.isDirty
     : hasLocalMaterialEdits(reserve, serverReserveSnapshotRef.current);
@@ -148,35 +123,9 @@ const SubmissionEditor = () => {
     return <Navigate to={`/submission/${id}`} replace />;
   }
 
-  const wrappedUpdateItem = (...a: Parameters<typeof updateItem>) => { updateItem(...a); markChanged(); };
-  const wrappedDeleteItem = (...a: Parameters<typeof deleteItem>) => { deleteItem(...a); markChanged(); };
-  const wrappedUpdateReserve = (...a: Parameters<typeof updateReserve>) => { updateReserve(...a); markChanged(); };
-  const wrappedCreateFolder = (...a: Parameters<typeof createFolder>) => { const r = createFolder(...a); markChanged(); return r; };
-  const wrappedUpdateFolder = (...a: Parameters<typeof updateFolder>) => { updateFolder(...a); markChanged(); };
-  const wrappedDeleteFolder = (...a: Parameters<typeof deleteFolder>) => { deleteFolder(...a); markChanged(); };
-  const wrappedAddItemToFolder = (...a: Parameters<typeof addItemToFolder>) => { addItemToFolder(...a); markChanged(); };
-  const wrappedMoveItemInList = (...a: Parameters<typeof moveItemInList>) => {
-    const didMove = moveItemInList(...a);
-    if (didMove) markChanged();
-    return didMove;
-  };
-  const wrappedMoveTo = (...a: Parameters<typeof moveTo>) => { moveTo(...a); markChanged(); };
-
-  const itemHandlers = createItemHandlers(id!, wrappedAddItem, wrappedUpdateItem, wrappedDeleteItem, wrappedMoveItemInList, wrappedUpdateReserve, isSearching, setEditingItem, setModalOpen);
-  const folderHandlers = createFolderHandlers(id!, reserve.folders, wrappedCreateFolder, wrappedUpdateFolder, wrappedDeleteFolder, toggleFolder);
-  const courseHandlers = createCourseHandlers(id!, wrappedUpdateReserve, setCourseModalOpen, submitted, requestCanEdit);
-  const handleSaveItem = (data: Parameters<typeof itemHandlers.handleSaveItem>[0]) => {
-    const currentItem = editingItem && reserve.items.find((item) => item.id === editingItem.id);
-    const canSave = !submitted || (editingItem
-      ? !!currentItem && canEditItem(requestCanEdit, currentItem, 'edit')
-      : requestCanEdit);
-    if (!canSave) {
-      notify.error('This item can no longer be edited.');
-      return false;
-    }
-    return itemHandlers.handleSaveItem(data, editingItem);
-  };
-  const dragHandlers = createDragHandlers(id!, wrappedMoveTo, isSearching);
+  const folderHandlers = createFolderHandlers(id!, reserve.folders, editorActions.wrappedCreateFolder, editorActions.wrappedUpdateFolder, editorActions.wrappedDeleteFolder, toggleFolder);
+  const courseHandlers = createCourseHandlers(id!, editorActions.wrappedUpdateReserve, setCourseModalOpen, submitted, requestCanEdit);
+  const dragHandlers = createDragHandlers(id!, editorActions.wrappedMoveTo, isSearching);
   const submissionHandlers = createSubmissionHandlers(navigate, reserve, organizedContent, setShowSubmitDialog, draftSync);
   const ctxValue = {
     id: id!, reserve, isEditingSubmission: submittedEdit.isServerSubmission,
@@ -189,11 +138,11 @@ const SubmissionEditor = () => {
     saveStatus, sendItemMessage: handleItemMessage,
     itemHandlers, folderHandlers, courseHandlers, dragHandlers, submissionHandlers, submitButtonRef,
     markChanged,
-    removeItemFromFolder: (...a: Parameters<typeof removeItemFromFolder>) => { removeItemFromFolder(...a); markChanged(); },
-    moveItemInFolder: (...a: Parameters<typeof moveItemInFolder>) => { moveItemInFolder(...a); markChanged(); },
-    addItemToFolder: (...a: Parameters<typeof addItemToFolder>) => { addItemToFolder(...a); markChanged(); },
-    moveFolderPosition: (...a: Parameters<typeof moveFolderPosition>) => { moveFolderPosition(...a); markChanged(); },
-    user, addItem: wrappedAddItem, createFolder: wrappedCreateFolder,
+    removeItemFromFolder: editorActions.wrappedRemoveItemFromFolder,
+    moveItemInFolder: editorActions.wrappedMoveItemInFolder,
+    addItemToFolder: editorActions.wrappedAddItemToFolder,
+    moveFolderPosition: editorActions.wrappedMoveFolderPosition,
+    user, addItem: editorActions.addItem, createFolder: editorActions.wrappedCreateFolder,
     addedMaterials, undoAddedMaterial,
   };
 

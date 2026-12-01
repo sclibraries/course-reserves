@@ -1,4 +1,5 @@
 import type { CourseItem } from '@/store/courseReservesStore';
+import { notify } from '@/services/notify';
 
 interface AddMaterialHandlerOptions {
   reserveId: string;
@@ -6,6 +7,7 @@ interface AddMaterialHandlerOptions {
   markChanged: () => void;
   onAdded?: (item: CourseItem) => void;
   defaultFolderId?: string;
+  canAdd?: (reserveId: string, item: Partial<CourseItem>) => string | undefined;
 }
 
 export interface AddMaterialOptions {
@@ -18,6 +20,7 @@ export function createAddMaterialHandler({
   markChanged,
   onAdded,
   defaultFolderId,
+  canAdd,
 }: AddMaterialHandlerOptions) {
   return (targetReserveId: string, item: Partial<CourseItem>, options?: AddMaterialOptions): CourseItem | false => {
     if (targetReserveId !== reserveId) return false;
@@ -28,6 +31,11 @@ export function createAddMaterialHandler({
       status: item.status || 'draft',
       ...(!options?.preserveFolder && defaultFolderId ? { folderId: defaultFolderId } : {}),
     };
+    const refusalReason = canAdd?.(reserveId, normalizedItem);
+    if (refusalReason) {
+      notify.error(refusalReason);
+      return false;
+    }
     const addedItem = addItem(reserveId, normalizedItem);
     if (!addedItem) return false;
 

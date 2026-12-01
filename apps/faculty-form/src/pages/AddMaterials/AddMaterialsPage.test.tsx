@@ -3,16 +3,35 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CourseItem, CourseReserve } from '@/store/courseReservesStore';
+import { useReserveStore } from '@/store/useReserveStore';
+import { useSubmissionEditorActions } from '@/hooks/useSubmissionEditorActions';
 import { createAddMaterialHandler } from '@/handlers/addMaterialHandler';
 import { findDuplicateCourseItem } from '@/utils/courseItemDuplicates';
 import SubmissionEditorContext, { type SubmissionEditorContextValue } from '@/pages/SubmissionEditor/SubmissionEditorContext';
 import { retrieveDiscoveryRecord, searchDiscovery } from '@/services/discoverySearchService';
 import AddMaterialsPage from './AddMaterialsPage';
+import { notify } from '@/services/notify';
 
 vi.mock('@/services/discoverySearchService', () => ({
   searchDiscovery: vi.fn(),
   retrieveDiscoveryRecord: vi.fn(),
 }));
+vi.mock('@/services/notify', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/services/notify')>(),
+  notify: { error: vi.fn(), success: vi.fn(), info: vi.fn() },
+}));
+
+vi.hoisted(() => {
+  const values: Record<string, string> = {};
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => values[key] ?? null,
+    setItem: (key: string, value: string) => { values[key] = String(value); },
+    removeItem: (key: string) => { delete values[key]; },
+    clear: () => { Object.keys(values).forEach((key) => delete values[key]); },
+    key: (index: number) => Object.keys(values)[index] ?? null,
+    get length() { return Object.keys(values).length; },
+  });
+});
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -74,6 +93,7 @@ function LiveEditorProvider({
     context.undoAddedMaterial(itemId);
     setReserveState((current) => ({ ...current, items: current.items.filter((item) => item.id !== itemId) }));
     setAddedMaterials((current) => current.filter((item) => item.id !== itemId));
+    return true;
   };
 
   return (
@@ -81,6 +101,22 @@ function LiveEditorProvider({
       {children}
     </SubmissionEditorContext.Provider>
   );
+}
+
+function StoreBackedEditorProvider({ reserveId, folderId, children }: { reserveId: string; folderId?: string; children: ReactNode }) {
+  const state = useReserveStore();
+  const reserveState = state.reserves.find((entry) => entry.id === reserveId);
+  const actions = useSubmissionEditorActions({
+    reserveId, isReadOnly: false, isSearching: false, isAddMaterialsPage: true, defaultFolderId: folderId,
+    setEditingItem: vi.fn(), setModalOpen: vi.fn(), markChanged: vi.fn(),
+  });
+  if (!reserveState) return null;
+  const context = createContext({
+    id: reserveId, reserve: reserveState, addItem: actions.addItem,
+    itemHandlers: actions.itemHandlers, createFolder: actions.wrappedCreateFolder,
+    moveFolderPosition: actions.wrappedMoveFolderPosition, undoAddedMaterial: actions.undoAddedMaterial,
+  });
+  return <SubmissionEditorContext.Provider value={context}>{children}</SubmissionEditorContext.Provider>;
 }
 
 function createContext(overrides: Partial<SubmissionEditorContextValue> = {}) {
@@ -92,7 +128,7 @@ function createContext(overrides: Partial<SubmissionEditorContextValue> = {}) {
     dragHandlers: {}, submissionHandlers: {}, markChanged: vi.fn(), removeItemFromFolder: vi.fn(),
     moveItemInFolder: vi.fn(), addItemToFolder: vi.fn(), moveFolderPosition: vi.fn(), user: null,
     addItem: vi.fn(() => ({ id: 'added-from-context', title: 'Synthetic', materialType: 'article', status: 'draft' } as CourseItem)), createFolder: vi.fn(() => 'target-folder'),
-    addedMaterials: [], undoAddedMaterial: vi.fn(),
+    addedMaterials: [], undoAddedMaterial: vi.fn(() => true),
     ...overrides,
   } as unknown as SubmissionEditorContextValue;
 }
@@ -120,6 +156,8 @@ describe('AddMaterialsPage', () => {
   let originalWidth = 1024;
 
   beforeEach(() => {
+    vi.clearAllMocks();
+    useReserveStore.setState({ reserves: [] });
     HTMLElement.prototype.scrollIntoView = () => undefined;
     originalWidth = window.innerWidth;
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 });
@@ -136,6 +174,7 @@ describe('AddMaterialsPage', () => {
     container?.remove();
     container = null;
     root = null;
+    useReserveStore.setState({ reserves: [] });
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
   });
 
@@ -155,6 +194,26 @@ describe('AddMaterialsPage', () => {
             </Routes>
           </MemoryRouter>
         </LiveEditorProvider>
+      );
+      await Promise.resolve();
+    });
+    return container;
+  };
+
+  const renderAtWithStore = async (entry: string, reserveId: string) => {
+    const requestedFolderId = new URL(entry, window.location.origin).searchParams.get('folder') || undefined;
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        <StoreBackedEditorProvider reserveId={reserveId} folderId={requestedFolderId}>
+          <MemoryRouter initialEntries={[entry]}>
+            <Routes>
+              <Route path="/submission/:id/edit/add" element={<><AddMaterialsPage /><LocationProbe /></>} />
+            </Routes>
+          </MemoryRouter>
+        </StoreBackedEditorProvider>
       );
       await Promise.resolve();
     });
@@ -244,6 +303,23 @@ describe('AddMaterialsPage', () => {
     expect(context.addItem).toHaveBeenCalledWith('reserve-test', expect.objectContaining({
       doi: '10.1000/synthetic', issn: '1234-5678', eds: expect.objectContaining({ an: 'synthetic-an' }),
     }));
+  });
+
+  it('refuses an add to an ambiguous URL folder without adding it at the top level', async () => {
+    const reserveId = useReserveStore.getState().addReserve({
+      courseCode: 'BIO 220', courseTitle: 'Ecology', section: '01', instructors: 'Test Faculty',
+      term: 'Fall 2026', status: 'draft', canEdit: true, items: [],
+      folders: [{ id: 'ambiguous-folder', title: 'Ambiguous week', ambiguous: true, isOpen: true, itemIds: [] }],
+    });
+    const view = await renderAtWithStore(`/submission/${reserveId}/edit/add?tab=search&q=climate%20change&folder=ambiguous-folder`, reserveId);
+    const openRecord = Array.from(view.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'View full record') as HTMLButtonElement;
+    await act(async () => { openRecord.click(); await Promise.resolve(); });
+    const add = Array.from(view.querySelectorAll('button')).find((button) => button.textContent?.includes('Add to my list')) as HTMLButtonElement;
+    await act(async () => { add.click(); await Promise.resolve(); });
+
+    expect(useReserveStore.getState().getReserveById(reserveId)?.items).toEqual([]);
+    expect(notify.error).toHaveBeenCalledWith('Items can\'t be added to "Ambiguous week" because this folder is ambiguous.');
+    expect(notify.success).not.toHaveBeenCalled();
   });
 
   it('renders a keyboard-focusable full record region beside search results on desktop', async () => {

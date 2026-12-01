@@ -9,6 +9,8 @@ describe('canEditItem', () => {
     ['server item uses the requested capability', true, { backendItemId: '1', capabilities: { edit: true, delete: false } }, 'edit', true],
     ['server item denies a missing capability', true, { backendItemId: '1', capabilities: { edit: true, delete: false } }, 'delete', false],
     ['server item without capabilities fails closed', true, { backendItemId: '1' }, 'edit', false],
+    ['server item uses the reorder capability', true, { backendItemId: '1', capabilities: { edit: true, delete: true, reorder: false } }, 'reorder', false],
+    ['server item uses the move capability', true, { backendItemId: '1', capabilities: { edit: true, delete: true, move: false } }, 'move', false],
   ] as const)('%s', (_label, requestCanEdit, item, capability, expected) => {
     expect(canEditItem(requestCanEdit, item, capability)).toBe(expected);
   });

@@ -1,6 +1,6 @@
 import type { CourseItem } from '@/store/courseReservesStore';
 
-export type ItemEditCapability = 'edit' | 'delete';
+export type ItemEditCapability = 'edit' | 'delete' | 'reorder' | 'move';
 
 type ItemEditPermission = {
   id?: string;

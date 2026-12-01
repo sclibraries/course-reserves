@@ -1,7 +1,7 @@
 import { notify } from "@/services/notify";
 import type { ItemData } from "@/components/ItemModal";
 import { transformItemForEditing, transformItemForSaving } from "@/utils/itemTransformers";
-import type { CourseItem, CourseReserve } from "../store/courseReservesStore";
+import type { CourseItem } from "../store/courseReservesStore";
 
 /**
  * Handlers for item-related operations
@@ -9,10 +9,10 @@ import type { CourseItem, CourseReserve } from "../store/courseReservesStore";
 export const createItemHandlers = (
   reserveId: string,
   addItem: (id: string, item: Partial<CourseItem>) => CourseItem | false,
-  updateItem: (id: string, itemId: string, updates: Partial<CourseItem>) => void,
-  deleteItem: (id: string, itemId: string) => void,
+  updateItem: (id: string, itemId: string, updates: Partial<CourseItem>) => boolean,
+  deleteItem: (id: string, itemId: string) => boolean,
   moveItemInList: (id: string, itemId: string, direction: 'up' | 'down') => boolean,
-  updateReserve: (id: string, updates: Partial<CourseReserve>) => void,
+  clearAll: () => boolean,
   isSearching: boolean,
   setEditingItem: (item: (ItemData & { id: string }) | undefined) => void,
   setModalOpen: (open: boolean) => void
@@ -32,7 +32,7 @@ export const createItemHandlers = (
     const courseItemData = transformItemForSaving(itemData);
 
     if (editingItem) {
-      updateItem(reserveId, editingItem.id, courseItemData);
+      if (!updateItem(reserveId, editingItem.id, courseItemData)) return false;
     } else if (!addItem(reserveId, courseItemData)) {
       notify.error('This item is already in your reserve list.');
       return false;
@@ -42,49 +42,54 @@ export const createItemHandlers = (
     return true;
   };
 
-  const handleMoveUp = (itemId: string) => {
+  const handleMoveUp = (itemId: string): boolean => {
     if (isSearching) {
       notify.error('Clear the search to reorder.');
-      return;
+      return false;
     }
 
     if (moveItemInList(reserveId, itemId, 'up')) {
       notify.success('Item moved up');
+      return true;
     }
+    return false;
   };
 
-  const handleMoveDown = (itemId: string) => {
+  const handleMoveDown = (itemId: string): boolean => {
     if (isSearching) {
       notify.error('Clear the search to reorder.');
-      return;
+      return false;
     }
 
     if (moveItemInList(reserveId, itemId, 'down')) {
       notify.success('Item moved down');
+      return true;
     }
+    return false;
   };
 
-  const handleDeleteItem = (itemId: string) => {
-    deleteItem(reserveId, itemId);
+  const handleDeleteItem = (itemId: string): boolean => {
+    if (!deleteItem(reserveId, itemId)) return false;
     notify.success('Item removed');
+    return true;
   };
 
-  const handleClearAll = (itemsCount: number, foldersCount: number) => {
-    if (itemsCount === 0 && foldersCount === 0) return;
+  const handleClearAll = (itemsCount: number, foldersCount: number): boolean => {
+    if (itemsCount === 0 && foldersCount === 0) return false;
     
     const confirmed = window.confirm(
       `Are you sure you want to remove all ${itemsCount} item${itemsCount !== 1 ? 's' : ''}${foldersCount > 0 ? ` and ${foldersCount} folder${foldersCount !== 1 ? 's' : ''}` : ''}? This action cannot be undone.`
     );
     
-    if (confirmed) {
-      // One atomic update: clear both items and folders
-      updateReserve(reserveId, { items: [], folders: [], layout: [] });
+    if (confirmed && clearAll()) {
       notify.success(
         foldersCount > 0 
           ? `Cleared ${itemsCount} item${itemsCount !== 1 ? 's' : ''} and ${foldersCount} folder${foldersCount !== 1 ? 's' : ''}`
           : `Removed all ${itemsCount} item${itemsCount !== 1 ? 's' : ''}`
       );
+      return true;
     }
+    return false;
   };
 
   return {

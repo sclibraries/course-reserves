@@ -46,7 +46,7 @@ export interface SubmissionEditorContextValue {
   addItem: (reserveId: string, item: Partial<CourseItem>, options?: AddMaterialOptions) => CourseItem | false;
   createFolder: (reserveId: string, title: string) => string;
   addedMaterials: AddedMaterialVisitItem[];
-  undoAddedMaterial: (itemId: string) => void;
+  undoAddedMaterial: (itemId: string) => boolean;
 }
 
 const SubmissionEditorContext = createContext<SubmissionEditorContextValue | null>(null);
