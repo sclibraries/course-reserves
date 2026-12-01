@@ -37,7 +37,10 @@ export function createAddMaterialHandler({
       return false;
     }
     const addedItem = addItem(reserveId, normalizedItem);
-    if (!addedItem) return false;
+    if (!addedItem) {
+      notify.error('This item is already in your reserve list.');
+      return false;
+    }
 
     markChanged();
     onAdded?.(addedItem);

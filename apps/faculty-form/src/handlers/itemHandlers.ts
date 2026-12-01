@@ -33,10 +33,7 @@ export const createItemHandlers = (
 
     if (editingItem) {
       if (!updateItem(reserveId, editingItem.id, courseItemData)) return false;
-    } else if (!addItem(reserveId, courseItemData)) {
-      notify.error('This item is already in your reserve list.');
-      return false;
-    }
+    } else if (!addItem(reserveId, courseItemData)) return false;
     setModalOpen(false);
     setEditingItem(undefined);
     return true;

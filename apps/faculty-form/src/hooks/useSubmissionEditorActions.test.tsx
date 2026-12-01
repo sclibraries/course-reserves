@@ -2,7 +2,7 @@ import React, { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ItemData } from '@/components/ItemModal';
-import type { CourseItem } from '@/store/courseReservesStore';
+import type { CourseFolder, CourseItem } from '@/store/courseReservesStore';
 import { useReserveStore } from '@/store/useReserveStore';
 import { notify } from '@/services/notify';
 import { useSubmissionEditorActions } from './useSubmissionEditorActions';
@@ -40,7 +40,11 @@ function addReserve(items: CourseItem[]): string {
   });
 }
 
-function mountActions(reserveId: string, initialItem?: ItemData & { id: string }) {
+function mountActions(
+  reserveId: string,
+  initialItem?: ItemData & { id: string },
+  options: { isAddMaterialsPage?: boolean; defaultFolderId?: string } = {},
+) {
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root: Root = createRoot(container);
@@ -49,7 +53,9 @@ function mountActions(reserveId: string, initialItem?: ItemData & { id: string }
     const [selectedItem, setSelectedItem] = useState(initialItem);
     const [, setModalOpen] = useState(true);
     actions = useSubmissionEditorActions({
-      reserveId, isReadOnly: false, isSearching: false, isAddMaterialsPage: false,
+      reserveId, isReadOnly: false, isSearching: false,
+      isAddMaterialsPage: options.isAddMaterialsPage ?? false,
+      defaultFolderId: options.defaultFolderId,
       editingItem: selectedItem, setEditingItem: setSelectedItem, setModalOpen, markChanged: vi.fn(),
     });
     return null;
@@ -90,6 +96,27 @@ describe('useSubmissionEditorActions', () => {
     expect(useReserveStore.getState().getReserveById(reserveId)?.items[0].title).toBe('Original title');
     expect(notify.error).toHaveBeenCalledWith('This item can no longer be edited.');
     expect(notify.success).not.toHaveBeenCalled();
+  });
+
+  it('shows only the ambiguity error when a modal add targets an ambiguous default folder', () => {
+    const reserveId = addReserve([]);
+    const ambiguousFolder: CourseFolder = {
+      id: 'ambiguous-folder', title: 'Shared folder', ambiguous: true, isOpen: true, itemIds: [],
+    };
+    act(() => useReserveStore.getState().updateReserve(reserveId, {
+      folders: [ambiguousFolder], layout: [{ kind: 'folder', id: ambiguousFolder.id }],
+    }));
+    mounted = mountActions(reserveId, undefined, {
+      isAddMaterialsPage: true, defaultFolderId: ambiguousFolder.id,
+    });
+
+    let result: boolean | undefined;
+    act(() => { result = mounted?.actions.handleSaveItem(itemData); });
+
+    expect(result).toBe(false);
+    expect(notify.error).toHaveBeenCalledTimes(1);
+    expect(notify.error).toHaveBeenCalledWith('Items can\'t be added to "Shared folder" because this folder is ambiguous.');
+    expect(notify.error).not.toHaveBeenCalledWith('This item is already in your reserve list.');
   });
 
   it('leaves every item and folder untouched when clear-all includes a locked item', () => {

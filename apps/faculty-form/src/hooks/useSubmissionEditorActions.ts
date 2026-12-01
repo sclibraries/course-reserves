@@ -1,4 +1,5 @@
 import type { ItemData } from '@/components/ItemModal';
+import { isSubmissionReadOnly } from '@/hooks/useSubmissionLock';
 import { createAddMaterialHandler } from '@/handlers/addMaterialHandler';
 import { createItemHandlers } from '@/handlers/itemHandlers';
 import { notify } from '@/services/notify';
@@ -31,7 +32,7 @@ export function useSubmissionEditorActions({
 }: UseSubmissionEditorActionsOptions) {
   const getCurrentReserve = () => useReserveStore.getState().reserves.find((reserve) => reserve.id === reserveId);
   const requestCanEdit = (reserve: CourseReserve | undefined) => Boolean(
-    reserve && !isReadOnly && reserve.isLocked !== true && reserve.canEdit !== false
+    reserve && !isReadOnly && !isSubmissionReadOnly(reserve)
   );
   const requestEditError = (reserve: CourseReserve | undefined) => reserve?.lockReason || 'This request can no longer be edited.';
   const ambiguousFolderError = (reserve: CourseReserve | undefined, folderId?: string) => {
@@ -92,21 +93,21 @@ export function useSubmissionEditorActions({
     },
   });
 
-  const updateItem = (id: string, itemId: string, updates: Partial<CourseItem>): boolean => {
-    if (id !== reserveId || !getGuardedItem(itemId, 'edit', 'edited')) return false;
-    useReserveStore.getState().updateItem(id, itemId, updates);
+  const updateItem = (_id: string, itemId: string, updates: Partial<CourseItem>): boolean => {
+    if (!getGuardedItem(itemId, 'edit', 'edited')) return false;
+    useReserveStore.getState().updateItem(reserveId, itemId, updates);
     markChanged();
     return true;
   };
-  const deleteItem = (id: string, itemId: string): boolean => {
-    if (id !== reserveId || !getGuardedItem(itemId, 'delete', 'deleted')) return false;
-    useReserveStore.getState().deleteItem(id, itemId);
+  const deleteItem = (_id: string, itemId: string): boolean => {
+    if (!getGuardedItem(itemId, 'delete', 'deleted')) return false;
+    useReserveStore.getState().deleteItem(reserveId, itemId);
     markChanged();
     return true;
   };
-  const moveItemInList = (id: string, itemId: string, direction: 'up' | 'down'): boolean => {
-    if (id !== reserveId || !getGuardedItem(itemId, 'reorder', 'reordered')) return false;
-    const didMove = useReserveStore.getState().moveItemInList(id, itemId, direction);
+  const moveItemInList = (_id: string, itemId: string, direction: 'up' | 'down'): boolean => {
+    if (!getGuardedItem(itemId, 'reorder', 'reordered')) return false;
+    const didMove = useReserveStore.getState().moveItemInList(reserveId, itemId, direction);
     if (didMove) markChanged();
     return didMove;
   };
@@ -127,43 +128,20 @@ export function useSubmissionEditorActions({
     return true;
   };
 
-  const wrappedUpdateReserve = (id: string, updates: Partial<CourseReserve>) => {
-    useReserveStore.getState().updateReserve(id, updates);
-    markChanged();
-  };
-  const wrappedCreateFolder = (id: string, title: string, description?: string) => {
-    const result = useReserveStore.getState().createFolder(id, title, description);
+  const withChange = <Args extends unknown[], Result>(action: (...args: Args) => Result) => (...args: Args): Result => {
+    const result = action(...args);
     markChanged();
     return result;
   };
-  const wrappedUpdateFolder = (id: string, folderId: string, updates: Partial<Pick<CourseReserve['folders'][number], 'title' | 'description' | 'isOpen'>>) => {
-    useReserveStore.getState().updateFolder(id, folderId, updates);
-    markChanged();
-  };
-  const wrappedDeleteFolder = (id: string, folderId: string) => {
-    useReserveStore.getState().deleteFolder(id, folderId);
-    markChanged();
-  };
-  const wrappedMoveTo = (id: string, itemId: string, target: Parameters<ReturnType<typeof useReserveStore.getState>['moveTo']>[2]) => {
-    useReserveStore.getState().moveTo(id, itemId, target);
-    markChanged();
-  };
-  const wrappedAddItemToFolder = (id: string, folderId: string, itemId: string) => {
-    useReserveStore.getState().addItemToFolder(id, folderId, itemId);
-    markChanged();
-  };
-  const wrappedRemoveItemFromFolder = (id: string, itemId: string) => {
-    useReserveStore.getState().removeItemFromFolder(id, itemId);
-    markChanged();
-  };
-  const wrappedMoveItemInFolder = (id: string, folderId: string, itemId: string, direction: 'up' | 'down') => {
-    useReserveStore.getState().moveItemInFolder(id, folderId, itemId, direction);
-    markChanged();
-  };
-  const wrappedMoveFolderPosition = (id: string, folderId: string, direction: 'up' | 'down') => {
-    useReserveStore.getState().moveFolderPosition(id, folderId, direction);
-    markChanged();
-  };
+  const wrappedUpdateReserve = withChange(useReserveStore.getState().updateReserve);
+  const wrappedCreateFolder = withChange(useReserveStore.getState().createFolder);
+  const wrappedUpdateFolder = withChange(useReserveStore.getState().updateFolder);
+  const wrappedDeleteFolder = withChange(useReserveStore.getState().deleteFolder);
+  const wrappedMoveTo = withChange(useReserveStore.getState().moveTo);
+  const wrappedAddItemToFolder = withChange(useReserveStore.getState().addItemToFolder);
+  const wrappedRemoveItemFromFolder = withChange(useReserveStore.getState().removeItemFromFolder);
+  const wrappedMoveItemInFolder = withChange(useReserveStore.getState().moveItemInFolder);
+  const wrappedMoveFolderPosition = withChange(useReserveStore.getState().moveFolderPosition);
 
   const itemHandlers = createItemHandlers(
     reserveId,
@@ -177,20 +155,7 @@ export function useSubmissionEditorActions({
     setModalOpen,
   );
   const handleSaveItem = (data: ItemData): boolean => {
-    const currentReserve = getCurrentReserve();
-    const canEditRequest = requestCanEdit(currentReserve);
-    if (!canEditRequest) {
-      notify.error(requestEditError(currentReserve));
-      return false;
-    }
     if (editingItem && !getGuardedItem(editingItem.id, 'edit', 'edited')) return false;
-    if (!editingItem) {
-      const refusalReason = ambiguousFolderError(currentReserve, defaultFolderId);
-      if (refusalReason) {
-        notify.error(refusalReason);
-        return false;
-      }
-    }
     return itemHandlers.handleSaveItem(data, editingItem);
   };
 
