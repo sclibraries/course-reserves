@@ -7,6 +7,7 @@ import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { expectNoAxeViolations } from '@/test/expectNoAxeViolations';
 import type { CreateMessageRequest } from '@/services/api/communications';
 import type { CourseItem } from '@/store/courseReservesStore';
+import { REQUEST_EDIT_ERROR } from '@/utils/submittedLayoutChecks';
 import SubmissionEditorContext, { type SubmissionEditorContextValue } from '@/pages/SubmissionEditor/SubmissionEditorContext';
 import { SortableItem } from './SortableItem';
 
@@ -142,7 +143,7 @@ describe('SortableItem delete confirmation', () => {
                   requestCanEdit
                   index={0}
                   totalItems={2}
-                  controlState={{ canMoveUp: false, canMoveDown: false, addFolderIds: [] }}
+                  controlState={{ canDrag: true, canMoveUp: false, canMoveDown: false, addFolderIds: [] }}
                   onEdit={onEdit}
                   onDelete={onDelete}
                 />
@@ -216,7 +217,13 @@ function renderItem(
           requestCanEdit={requestCanEdit}
           index={0}
           totalItems={1}
-          controlState={{ canMoveUp: false, canMoveDown: false, addFolderIds: [] }}
+          controlState={{
+            canDrag: requestCanEdit,
+            dragRefusal: requestCanEdit ? undefined : REQUEST_EDIT_ERROR,
+            canMoveUp: false,
+            canMoveDown: false,
+            addFolderIds: [],
+          }}
           onEdit={vi.fn()}
           onDelete={onDelete}
           onRemoveFromFolder={onRemoveFromFolder}

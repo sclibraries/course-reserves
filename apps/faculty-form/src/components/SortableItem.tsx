@@ -9,12 +9,10 @@ import { ItemDropZones } from './ListDropZones';
 import { SortableItemActions } from './SortableItemActions';
 import { ItemLockNotice } from './ItemLockNotice';
 import { canEditItem } from '@/utils/submittedEditCapabilities';
-import { REQUEST_EDIT_ERROR, type ItemControlState } from '@/utils/submittedLayoutChecks';
+import type { ItemControlState } from '@/utils/submittedLayoutChecks';
 import type { CourseItem, CourseFolder } from "../store/courseReservesStore";
 import type { MoveTarget } from '@/utils/listLayout';
 import type { DiscoveryRecordReference } from '@/hooks/useOpenDiscoveryRecord';
-
-type ItemControlInput = Omit<ItemControlState, 'canDrag'> & { canDrag?: boolean };
 
 interface SortableItemProps {
   item: CourseItem;
@@ -23,7 +21,7 @@ interface SortableItemProps {
   index: number;
   positionLabel?: string;
   totalItems?: number;
-  controlState: ItemControlInput;
+  controlState: ItemControlState;
   onEdit: (item: CourseItem) => void;
   onMoveUp?: () => void;
   onMoveDown?: () => void;
@@ -42,7 +40,7 @@ export const SortableItem = ({
   isNew = false,
   index, 
   positionLabel,
-  controlState: controlInput,
+  controlState,
   onEdit, 
   onMoveUp, 
   onMoveDown,
@@ -54,11 +52,6 @@ export const SortableItem = ({
   onRemoveFromFolder,
   canDrop,
 }: SortableItemProps) => {
-  const controlState: ItemControlState = {
-    ...controlInput,
-    canDrag: controlInput.canDrag === true,
-    dragRefusal: controlInput.dragRefusal ?? (!requestCanEdit ? REQUEST_EDIT_ERROR : undefined),
-  };
   const dragDisabled = isDragDisabled || controlState.canDrag !== true;
   const {
     attributes,
@@ -180,9 +173,9 @@ export const SortableItem = ({
                 You can reorder this item within {controlState.reorderOnlyIn}.
               </p>
             )}
-            {item.lock?.kind != null ? <ItemLockNotice item={item} /> : !isDragDisabled && !controlState.canDrag && (
+            {item.lock?.kind != null ? <ItemLockNotice item={item} /> : !isDragDisabled && !controlState.canDrag && controlState.dragRefusal && (
               <p id={`${item.id}-lock-reason`} className="break-words text-xs text-muted-foreground">
-                {controlState.dragRefusal ?? item.lock?.reason ?? 'This item cannot be moved or reordered.'}
+                {controlState.dragRefusal}
               </p>
             )}
           </div>

@@ -22,7 +22,7 @@ describe('SortableItem visit marker', () => {
             requestCanEdit
             index={0}
             totalItems={1}
-            controlState={{ canMoveUp: false, canMoveDown: false, addFolderIds: [] }}
+            controlState={{ canDrag: true, canMoveUp: false, canMoveDown: false, addFolderIds: [] }}
             onEdit={vi.fn()}
           />
         </SortableContext>
