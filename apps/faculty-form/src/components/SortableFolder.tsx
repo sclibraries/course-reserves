@@ -10,6 +10,7 @@ import { SortableFolderActions } from './SortableFolderActions';
 import type { CourseFolder, CourseItem } from "../store/courseReservesStore";
 import type { DiscoveryRecordReference } from '@/hooks/useOpenDiscoveryRecord';
 import type { ItemControlState } from '@/utils/submittedLayoutChecks';
+import type { MoveTarget } from '@/utils/listLayout';
 
 interface SortableFolderProps {
   folder: CourseFolder & { items: CourseItem[] };
@@ -34,6 +35,7 @@ interface SortableFolderProps {
   canMoveFolderDown: boolean;
   itemPositionById?: Map<string, number>;
   isDragDisabled?: boolean;
+  canDrop?: (activeId: string, target: MoveTarget) => boolean;
 }
 
 export const SortableFolder = ({ 
@@ -58,8 +60,10 @@ export const SortableFolder = ({
   canMoveFolderUp,
   canMoveFolderDown,
   itemPositionById,
-  isDragDisabled = false
+  isDragDisabled = false,
+  canDrop,
 }: SortableFolderProps) => {
+  const dragDisabled = isDragDisabled || !requestCanEdit;
   const {
     attributes,
     listeners,
@@ -69,7 +73,7 @@ export const SortableFolder = ({
     isDragging,
   } = useSortable({ 
     id: folder.id,
-    disabled: isDragDisabled,
+    disabled: dragDisabled,
     data: {
       type: 'Folder',
       folder,
@@ -105,14 +109,14 @@ export const SortableFolder = ({
             
             <button
               {...attributes}
-              {...(!isDragDisabled ? listeners : {})}
+              {...(!dragDisabled ? listeners : {})}
               aria-label="Reorder folder"
               className={`p-1 transition-colors ${
-                isDragDisabled 
+                dragDisabled
                   ? 'cursor-not-allowed text-muted-foreground/50' 
                   : 'cursor-grab active:cursor-grabbing text-muted-foreground hover:text-foreground'
               }`}
-              disabled={isDragDisabled}
+              disabled={dragDisabled}
             >
               <GripVertical className="h-4 w-4" />
             </button>
@@ -133,7 +137,7 @@ export const SortableFolder = ({
             onDeleteFolder={onDeleteFolder}
           />
         </div>
-        {active && <FolderDropZones folder={folder} />}
+        {active && <FolderDropZones folder={folder} canDrop={canDrop} />}
       </CardHeader>
 
       <SortableFolderContent
@@ -148,6 +152,7 @@ export const SortableFolder = ({
         itemControlStates={itemControlStates}
         itemPositionById={itemPositionById}
         isDragDisabled={isDragDisabled}
+        canDrop={canDrop}
       />
     </Card>
   );

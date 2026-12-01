@@ -9,9 +9,12 @@ import { ItemDropZones } from './ListDropZones';
 import { SortableItemActions } from './SortableItemActions';
 import { ItemLockNotice } from './ItemLockNotice';
 import { canEditItem } from '@/utils/submittedEditCapabilities';
-import type { ItemControlState } from '@/utils/submittedLayoutChecks';
+import { REQUEST_EDIT_ERROR, type ItemControlState } from '@/utils/submittedLayoutChecks';
 import type { CourseItem, CourseFolder } from "../store/courseReservesStore";
+import type { MoveTarget } from '@/utils/listLayout';
 import type { DiscoveryRecordReference } from '@/hooks/useOpenDiscoveryRecord';
+
+type ItemControlInput = Omit<ItemControlState, 'canDrag'> & { canDrag?: boolean };
 
 interface SortableItemProps {
   item: CourseItem;
@@ -20,13 +23,14 @@ interface SortableItemProps {
   index: number;
   positionLabel?: string;
   totalItems?: number;
-  controlState: ItemControlState;
+  controlState: ItemControlInput;
   onEdit: (item: CourseItem) => void;
   onMoveUp?: () => void;
   onMoveDown?: () => void;
   onDelete?: (itemId: string) => void;
   onViewFullRecord?: (record: DiscoveryRecordReference) => void;
   isDragDisabled?: boolean;
+  canDrop?: (activeId: string, target: MoveTarget) => boolean;
   availableFolders?: CourseFolder[];
   onAddToFolder?: (itemId: string, folderId: string) => void;
   onRemoveFromFolder?: (itemId: string) => void;
@@ -38,7 +42,7 @@ export const SortableItem = ({
   isNew = false,
   index, 
   positionLabel,
-  controlState,
+  controlState: controlInput,
   onEdit, 
   onMoveUp, 
   onMoveDown,
@@ -47,8 +51,15 @@ export const SortableItem = ({
   isDragDisabled = false,
   availableFolders = [],
   onAddToFolder,
-  onRemoveFromFolder
+  onRemoveFromFolder,
+  canDrop,
 }: SortableItemProps) => {
+  const controlState: ItemControlState = {
+    ...controlInput,
+    canDrag: controlInput.canDrag === true,
+    dragRefusal: controlInput.dragRefusal ?? (!requestCanEdit ? REQUEST_EDIT_ERROR : undefined),
+  };
+  const dragDisabled = isDragDisabled || controlState.canDrag !== true;
   const {
     attributes,
     listeners,
@@ -58,7 +69,7 @@ export const SortableItem = ({
     isDragging,
   } = useSortable({ 
     id: item.id,
-    disabled: isDragDisabled,
+    disabled: dragDisabled,
     data: {
       type: 'Item',
       item,
@@ -96,10 +107,14 @@ export const SortableItem = ({
             {/* Drag handle */}
             <button
               {...attributes}
-              {...(!isDragDisabled ? listeners : {})}
+              {...(!dragDisabled ? listeners : {})}
               aria-label="Reorder item"
+              aria-disabled={isDragDisabled ? undefined : !controlState.canDrag}
+              aria-describedby={!isDragDisabled && !controlState.canDrag
+                ? `${attributes['aria-describedby'] ?? ''} ${item.id}-lock-reason`.trim()
+                : attributes['aria-describedby']}
               className={`p-1 transition-colors ${
-                isDragDisabled 
+                dragDisabled
                   ? 'cursor-not-allowed text-muted-foreground/50' 
                   : 'cursor-grab active:cursor-grabbing text-muted-foreground hover:text-foreground'
               }`}
@@ -165,7 +180,11 @@ export const SortableItem = ({
                 You can reorder this item within {controlState.reorderOnlyIn}.
               </p>
             )}
-            {item.lock?.kind != null && <ItemLockNotice item={item} />}
+            {item.lock?.kind != null ? <ItemLockNotice item={item} /> : !isDragDisabled && !controlState.canDrag && (
+              <p id={`${item.id}-lock-reason`} className="break-words text-xs text-muted-foreground">
+                {controlState.dragRefusal ?? item.lock?.reason ?? 'This item cannot be moved or reordered.'}
+              </p>
+            )}
           </div>
 
           <SortableItemActions
@@ -187,7 +206,7 @@ export const SortableItem = ({
           />
         </div>
       </CardHeader>
-      {active && <ItemDropZones item={item} />}
+      {active && <ItemDropZones item={item} canDrop={canDrop} />}
     </Card>
   );
 };

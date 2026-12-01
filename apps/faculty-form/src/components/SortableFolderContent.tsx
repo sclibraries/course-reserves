@@ -7,6 +7,7 @@ import { X } from 'lucide-react';
 import type { CourseFolder, CourseItem } from '../store/courseReservesStore';
 import type { DiscoveryRecordReference } from '@/hooks/useOpenDiscoveryRecord';
 import type { ItemControlState } from '@/utils/submittedLayoutChecks';
+import type { MoveTarget } from '@/utils/listLayout';
 
 interface SortableFolderContentProps {
   folder: CourseFolder & { items: CourseItem[] };
@@ -20,6 +21,7 @@ interface SortableFolderContentProps {
   itemControlStates: ReadonlyMap<string, ItemControlState>;
   itemPositionById?: Map<string, number>;
   isDragDisabled?: boolean;
+  canDrop?: (activeId: string, target: MoveTarget) => boolean;
 }
 
 const noSortingStrategy: SortingStrategy = () => null;
@@ -36,6 +38,7 @@ export function SortableFolderContent({
   itemControlStates,
   itemPositionById,
   isDragDisabled = false,
+  canDrop,
 }: SortableFolderContentProps) {
   if (!folder.isOpen) return null;
   return (
@@ -57,6 +60,7 @@ export function SortableFolderContent({
                     requestCanEdit={requestCanEdit}
                     isNew={newItemIds.includes(item.id)}
                     isDragDisabled={isDragDisabled}
+                    canDrop={canDrop}
                     index={itemPosition}
                     positionLabel={`${folder.title} · ${itemPosition + 1}`}
                     totalItems={folder.items.length}

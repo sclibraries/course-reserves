@@ -1,4 +1,4 @@
-import { useDroppable } from '@dnd-kit/core';
+import { useDndContext, useDroppable } from '@dnd-kit/core';
 import type { CourseFolder, CourseItem } from '@/store/courseReservesStore';
 import type { MoveTarget } from '@/utils/listLayout';
 import { FOLDER_DROP_EDGE_RATIO, ITEM_DROP_BEFORE_RATIO } from '@/utils/listDropZone';
@@ -15,6 +15,8 @@ function DropZone({
   targetKind,
   targetFolderId,
   style,
+  canDrop,
+  allowedClassName,
 }: {
   id: string;
   target: MoveTarget;
@@ -23,24 +25,37 @@ function DropZone({
   targetKind: 'folder' | 'item';
   targetFolderId?: string;
   style?: { height?: string };
+  canDrop?: (activeId: string, target: MoveTarget) => boolean;
+  allowedClassName?: string;
 }) {
+  const { active } = useDndContext();
+  const allowed = typeof active?.id === 'string' && canDrop?.(active.id, target) === true;
+  const allowedClass = allowed ? allowedClassName ?? '' : '';
   const { setNodeRef, isOver } = useDroppable({
     id,
+    disabled: !allowed,
     data: { type: 'drop-zone', dropTarget: target, targetKind, targetFolderId },
   });
   return (
     <div
       ref={setNodeRef}
-      className={`${className} ${isOver ? 'border-blue-600 bg-blue-500/20 text-blue-900' : ''}`}
-      aria-label={label}
+      className={`${className} min-h-6 min-w-6 ${allowedClass} ${isOver && allowed ? 'border-blue-600 bg-blue-500/20 text-blue-900' : ''}`}
+      data-drop-allowed={String(allowed)}
+      data-testid={id}
       style={style}
     >
-      {isOver && label}
+      {isOver && allowed && label && <span role="status">{label}</span>}
     </div>
   );
 }
 
-export function ItemDropZones({ item }: { item: CourseItem }) {
+export function ItemDropZones({
+  item,
+  canDrop,
+}: {
+  item: CourseItem;
+  canDrop?: (activeId: string, target: MoveTarget) => boolean;
+}) {
   return (
     <div className="absolute inset-0 z-20 flex flex-col pointer-events-none">
       <DropZone
@@ -48,6 +63,7 @@ export function ItemDropZones({ item }: { item: CourseItem }) {
         target={{ before: item.id }}
         targetKind="item"
         targetFolderId={item.folderId}
+        canDrop={canDrop}
         className="border-t-2 border-transparent pointer-events-auto"
         style={{ height: itemZoneHeight }}
       />
@@ -56,6 +72,7 @@ export function ItemDropZones({ item }: { item: CourseItem }) {
         target={{ after: item.id }}
         targetKind="item"
         targetFolderId={item.folderId}
+        canDrop={canDrop}
         className="border-b-2 border-transparent pointer-events-auto"
         style={{ height: itemZoneHeight }}
       />
@@ -63,7 +80,13 @@ export function ItemDropZones({ item }: { item: CourseItem }) {
   );
 }
 
-export function FolderDropZones({ folder }: { folder: CourseFolder }) {
+export function FolderDropZones({
+  folder,
+  canDrop,
+}: {
+  folder: CourseFolder;
+  canDrop?: (activeId: string, target: MoveTarget) => boolean;
+}) {
   return (
     <div
       className="absolute inset-0 z-20 grid pointer-events-none"
@@ -73,6 +96,7 @@ export function FolderDropZones({ folder }: { folder: CourseFolder }) {
         id={`drop-folder-${folder.id}-before`}
         target={{ before: folder.id }}
         targetKind="folder"
+        canDrop={canDrop}
         className="border-t-2 border-transparent pointer-events-auto"
       />
       <DropZone
@@ -80,12 +104,15 @@ export function FolderDropZones({ folder }: { folder: CourseFolder }) {
         target={{ intoFolder: folder.id }}
         targetKind="folder"
         label={`Drop into ${folder.title}`}
-        className="flex items-center justify-center rounded bg-blue-50/80 text-sm font-medium text-blue-700 pointer-events-auto"
+        className="flex items-center justify-center rounded text-sm font-medium pointer-events-auto"
+        allowedClassName="bg-blue-50/80 text-blue-700"
+        canDrop={canDrop}
       />
       <DropZone
         id={`drop-folder-${folder.id}-after`}
         target={{ after: folder.id }}
         targetKind="folder"
+        canDrop={canDrop}
         className="border-b-2 border-transparent pointer-events-auto"
       />
     </div>

@@ -1,5 +1,5 @@
 import type { CourseItem, CourseReserve } from '@/store/courseReservesStore';
-import { canMove, move, moveOutOfFolder, moveTo, type ListLayoutState } from '@/utils/listLayout';
+import { canMove, moveOutOfFolder, moveTo, type ListLayoutState, type MoveTarget } from '@/utils/listLayout';
 import { canEditItem } from './submittedEditCapabilities';
 import { findFolderByName } from './folderNames';
 
@@ -7,11 +7,23 @@ export const REQUEST_EDIT_ERROR = 'This request can no longer be edited.';
 const AMBIGUOUS_FOLDER_ERROR = 'The library needs to tidy this folder. To change it, send a message.';
 
 export interface ItemControlState {
+  canDrag: boolean;
+  dragRefusal?: string;
   canMoveUp: boolean;
   canMoveDown: boolean;
   moveOutRefusal?: string;
   addFolderIds: string[];
   reorderOnlyIn?: string;
+}
+
+export function dropAllowed(
+  layout: ListLayoutState,
+  activeId: string,
+  target: MoveTarget,
+  requestCanEdit: boolean,
+): boolean {
+  const after = moveTo(layout, activeId, target);
+  return after !== layout && !layoutChangeRefusal(layout, after, activeId, requestCanEdit);
 }
 
 export function itemControlState(
@@ -20,14 +32,16 @@ export function itemControlState(
   requestCanEdit: boolean,
 ): ItemControlState {
   const item = layout.items.find((candidate) => candidate.id === itemId);
-  if (!item) return { canMoveUp: false, canMoveDown: false, addFolderIds: [] };
+  if (!item) return { canDrag: false, canMoveUp: false, canMoveDown: false, addFolderIds: [] };
 
-  const changeIsAllowed = (after: ListLayoutState) => (
-    after !== layout && !layoutChangeRefusal(layout, after, itemId, requestCanEdit)
-  );
-  const canMoveInDirection = (direction: 'up' | 'down') => (
-    canMove(layout, itemId, direction) && changeIsAllowed(move(layout, itemId, direction))
-  );
+  const canDrag = canEditItem(requestCanEdit, item, 'move') || canEditItem(requestCanEdit, item, 'reorder');
+  let dragRefusal: string | undefined;
+  if (!canDrag) dragRefusal = requestCanEdit ? itemMoveError(item) : REQUEST_EDIT_ERROR;
+  const changeIsAllowed = (target: MoveTarget) => dropAllowed(layout, itemId, target, requestCanEdit);
+  const canMoveInDirection = (direction: 'up' | 'down') => {
+    const target = targetForDirection(layout, itemId, direction);
+    return Boolean(target && canMove(layout, itemId, direction) && changeIsAllowed(target));
+  };
   const canMoveUp = canMoveInDirection('up');
   const canMoveDown = canMoveInDirection('down');
   const afterMoveOut = moveOutOfFolder(layout, itemId);
@@ -36,14 +50,27 @@ export function itemControlState(
     : layoutChangeRefusal(layout, afterMoveOut, itemId, requestCanEdit);
   const addFolderIds = layout.folders
     .filter((folder) => folder.id !== item.folderId && (
-      changeIsAllowed(moveTo(layout, itemId, { intoFolder: folder.id }))
+      changeIsAllowed({ intoFolder: folder.id })
     ))
     .map((folder) => folder.id);
   const reorderOnlyIn = !canEditItem(requestCanEdit, item, 'move') && (canMoveUp || canMoveDown)
     ? layout.folders.find((folder) => folder.id === item.folderId)?.title ?? 'the list'
     : undefined;
 
-  return { canMoveUp, canMoveDown, moveOutRefusal, addFolderIds, reorderOnlyIn };
+  return { canDrag, dragRefusal, canMoveUp, canMoveDown, moveOutRefusal, addFolderIds, reorderOnlyIn };
+}
+
+function targetForDirection(
+  layout: ListLayoutState,
+  itemId: string,
+  direction: 'up' | 'down',
+): MoveTarget | undefined {
+  const folder = layout.folders.find((candidate) => candidate.itemIds.includes(itemId));
+  const entries = folder ? folder.itemIds : layout.layout.map((entry) => entry.id);
+  const index = entries.indexOf(itemId);
+  const adjacentId = entries[index + (direction === 'up' ? -1 : 1)];
+  if (!adjacentId) return undefined;
+  return direction === 'up' ? { before: adjacentId } : { after: adjacentId };
 }
 
 export function layoutChangeRefusal(
