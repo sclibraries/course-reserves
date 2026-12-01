@@ -22,32 +22,26 @@ class FacultyFolderOperations
     public function validate(array $context, array $operations)
     {
         $foldersById = array_column($context['grouping']['folders'], null, 'folder_id');
-        foreach ($operations as $operation) {
-            if (in_array($operation['op'], self::EXISTING_FOLDER_OPERATIONS, true)
-                && !isset($context['folders'][(int)$operation['id']])) {
+        $ids = array_map(function ($operation) {
+            return (int)$operation['id'];
+        }, array_filter($operations, function ($operation) {
+            return in_array($operation['op'], self::EXISTING_FOLDER_OPERATIONS, true);
+        }));
+        foreach ($ids as $id) {
+            if (!isset($context['folders'][$id])) {
                 throw new \DomainException('unknown_folder');
             }
         }
-
-        foreach ($operations as $operation) {
-            if (!in_array($operation['op'], self::EXISTING_FOLDER_OPERATIONS, true)) {
-                continue;
-            }
-            $id = (int)$operation['id'];
+        foreach ($ids as $id) {
             if ($foldersById[$id]['ambiguous']) {
                 throw new \DomainException('folder_ambiguous');
             }
         }
-
-        foreach ($operations as $operation) {
-            if (!in_array($operation['op'], self::EXISTING_FOLDER_OPERATIONS, true)) {
-                continue;
-            }
-            $id = (int)$operation['id'];
-            $folder = $context['folders'][$id];
+        foreach ($ids as $id) {
+            $name = $context['folders'][$id]['folder_name'];
             foreach ($context['folders'] as $otherId => $other) {
-                if ((int)$otherId !== $id && $other['folder_name'] !== $folder['folder_name']
-                    && FolderNames::clash([$other['folder_name'], $folder['folder_name']]) !== null) {
+                if ((int)$otherId !== $id && $other['folder_name'] !== $name
+                    && FolderNames::clash([$other['folder_name'], $name]) !== null) {
                     throw new \DomainException('folder_name_shared');
                 }
             }
