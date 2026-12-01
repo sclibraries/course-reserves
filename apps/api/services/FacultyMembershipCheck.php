@@ -53,9 +53,6 @@ class FacultyMembershipCheck
 
         foreach ($snapshot as $kind => $items) {
             foreach ($items as $id => $item) {
-                if (!array_key_exists('evidence', $item) || !array_key_exists('move', $item)) {
-                    throw new \LogicException('Faculty membership snapshot is missing item safety data.');
-                }
                 if (!array_key_exists($id, $context['items'][$kind])) {
                     continue;
                 }
