@@ -68,6 +68,14 @@ abstract class Api109FunctionalCest extends BaseFunctionalCest
         return (int)\Yii::$app->db->getLastInsertID();
     }
 
+    protected function firstItemId($submissionId)
+    {
+        return (int)\Yii::$app->db->createCommand(
+            'SELECT id FROM submission_new_resources WHERE submission_id = :id ORDER BY id LIMIT 1',
+            [':id' => $submissionId]
+        )->queryScalar();
+    }
+
     protected function saveStateSnapshot($submissionId)
     {
         $db = \Yii::$app->db;

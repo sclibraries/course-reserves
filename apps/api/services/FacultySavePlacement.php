@@ -109,7 +109,7 @@ class FacultySavePlacement
         return [(empty($orders) ? 0 : max(array_map('intval', $orders))) + 1, [], []];
     }
 
-    private function rootMembers(array $references, array $grouped, array $context)
+    public function rootMembers(array $references, array $grouped, array $context)
     {
         $members = [];
         foreach ($grouped['folders'] as $folder) {
@@ -131,8 +131,11 @@ class FacultySavePlacement
             } elseif ((int)$leftOrder !== (int)$rightOrder) {
                 return (int)$leftOrder <=> (int)$rightOrder;
             }
-            if ($left['kind'] !== $right['kind']) {
-                return $left['kind'] === 'folder' ? -1 : 1;
+            if ($left['kind'] === 'folder' && $right['kind'] !== 'folder') {
+                return -1;
+            }
+            if ($left['kind'] !== 'folder' && $right['kind'] === 'folder') {
+                return 1;
             }
             return $left['stable_order'] <=> $right['stable_order'];
         });
@@ -159,7 +162,7 @@ class FacultySavePlacement
         return [$changed, $updates];
     }
 
-    public function writePlacement(array $reference, $column, $value, array $context)
+    public function writePlacement(array $reference, $column, $value, array &$context)
     {
         $id = (int)$reference['id'];
         $row = $this->row($reference, $context);
@@ -181,9 +184,13 @@ class FacultySavePlacement
             $target = $reference['kind'] === 'folder' ? 'folder' : 'item';
             throw new \RuntimeException('Failed to save faculty ' . $target . ' placement.');
         }
-        if ($reference['kind'] === 'new') {
+        if ($reference['kind'] === 'folder') {
+            $context['folders'][$id][$column] = $value;
+        } elseif ($reference['kind'] === 'new') {
             $context['items']['new'][$id]->$column = $value;
             $context['items']['new'][$id]->updated_at = $values['updated_at'];
+        } else {
+            $context['items']['reuse'][$id][$column] = $value;
         }
         return ['kind' => $reference['kind'], 'id' => $id, 'column' => $column, 'value' => $value];
     }

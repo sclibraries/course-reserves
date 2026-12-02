@@ -17,7 +17,7 @@ class FacultySaveService
         'item_not_found' => [404, 'The requested item was not found.'],
         'item_read_only' => [422, 'This item cannot be changed here.'],
         'folder_name_taken' => [422, 'A folder with this name cannot be created.'],
-        'order_stale' => [409, 'The folder order no longer matches its items.'],
+        'order_stale' => [409, 'The submission order no longer matches its items.'],
     ];
 
     private $contexts;
@@ -72,11 +72,6 @@ class FacultySaveService
                 $parsed = FacultySaveOperations::parse($payload);
                 if (isset($parsed['error_code'])) {
                     $this->reject($this->errorFor($parsed['error_code']));
-                }
-                foreach ($parsed['operations'] as $operation) {
-                    if ($operation['op'] === 'reorder_root') {
-                        $this->reject($this->errorFor('payload_format'));
-                    }
                 }
                 $this->folderOperations->validate($context, $parsed['operations']);
 
