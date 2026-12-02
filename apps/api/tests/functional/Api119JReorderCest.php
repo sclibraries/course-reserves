@@ -7,6 +7,7 @@ require_once __DIR__ . '/../_support/Api116AFixture.php';
 use app\models\FacultySubmission;
 use app\services\FacultyFolderGrouping;
 use app\services\FacultySubmissionResponseBuilder;
+use app\services\FlowRepository;
 use app\services\ItemClaimListRepository;
 use app\services\ItemClaimRepository;
 use app\services\PublicationPolicy;
@@ -606,7 +607,8 @@ class Api119JReorderCest extends Api109FunctionalCest
             'id' => $itemId,
         ])->execute();
         $item = (new ItemClaimRepository())->find('new', $itemId);
-        $context = (new PublicationPolicy())->context($item);
+        $mapping = (new FlowRepository())->mappedFlow($item['material_type_id']);
+        $context = (new PublicationPolicy())->context($item, null, $mapping);
         $db->createCommand()->insert('submission_publication_state', [
             'item_kind' => 'new', 'item_id' => $itemId, 'submission_id' => $item['submission_id'],
             'state' => 'ready', 'draft_revision' => 1, 'workflow_revision' => 1,
