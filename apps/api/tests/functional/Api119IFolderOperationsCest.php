@@ -21,13 +21,13 @@ class Api119IFolderOperationsCest extends Api109FunctionalCest
         $sourceId = $this->createSource($this->materialTypeId('book'));
         $duplicateName = $this->prefix . 'historical duplicate';
         $sourceName = $this->prefix . 'source folder';
-        $folderA = $this->insertFolder($submissionId, $duplicateName, 40);
-        $folderB = $this->insertFolder($submissionId, $duplicateName, 10);
-        $sourceFolder = $this->insertFolder($submissionId, $sourceName, 30);
-        $movingId = $this->insertNewItem($submissionId, $sourceName, 1, 30);
-        $rootReuseId = $this->insertReuseItem($submissionId, $sourceId, null, null, 60);
-        $orphanNewId = $this->insertNewItem($submissionId, $this->prefix . 'orphan new', null, 50);
-        $orphanReuseId = $this->insertReuseItem(
+        $folderA = $this->insertSaveFolder($submissionId, $duplicateName, 40);
+        $folderB = $this->insertSaveFolder($submissionId, $duplicateName, 10);
+        $sourceFolder = $this->insertSaveFolder($submissionId, $sourceName, 30);
+        $movingId = $this->insertSaveNewItem($submissionId, $sourceName, 1, 30);
+        $rootReuseId = $this->insertSaveReuseItem($submissionId, $sourceId, null, null, 60);
+        $orphanNewId = $this->insertSaveNewItem($submissionId, $this->prefix . 'orphan new', null, 50);
+        $orphanReuseId = $this->insertSaveReuseItem(
             $submissionId, $sourceId, $this->prefix . 'orphan reuse', null, null
         );
         $db->createCommand()->update('submission_new_resources', [
@@ -123,19 +123,19 @@ class Api119IFolderOperationsCest extends Api109FunctionalCest
         $db = \Yii::$app->db;
         $name = $this->prefix . 'reserved folder';
         $sourceFolderId = $op === 'rename_folder'
-            ? $this->insertFolder($submissionId, $this->prefix . 'rename source', 2)
+            ? $this->insertSaveFolder($submissionId, $this->prefix . 'rename source', 2)
             : null;
         if ($kind === 'folder') {
-            $this->insertFolder($submissionId, $name, 1);
+            $this->insertSaveFolder($submissionId, $name, 1);
         } elseif ($kind === 'new') {
-            $itemId = $this->insertNewItem($submissionId, $name, null, null);
+            $itemId = $this->insertSaveNewItem($submissionId, $name, null, null);
             if ($locked) {
                 $db->createCommand()->update('submission_new_resources', [
                     'locked_for_faculty_at' => '2026-11-30 12:00:00',
                 ], ['id' => $itemId])->execute();
             }
         } else {
-            $this->insertReuseItem($submissionId, $this->createSource($this->materialTypeId('book')), $name, null, null);
+            $this->insertSaveReuseItem($submissionId, $this->createSource($this->materialTypeId('book')), $name, null, null);
         }
 
         $db->createCommand()->update('faculty_submissions', ['updated_at' => '2026-11-01 00:00:00'], [
@@ -203,26 +203,26 @@ class Api119IFolderOperationsCest extends Api109FunctionalCest
             )->queryScalar();
         } elseif ($fixture === 'foreign') {
             $foreignSubmission = $this->createSubmission('foreign-folder-' . $operationName);
-            $folderId = $this->insertFolder($foreignSubmission, $name, 1);
+            $folderId = $this->insertSaveFolder($foreignSubmission, $name, 1);
             $foreignFolderBefore = $this->folderRow($folderId);
         } elseif ($fixture === 'ambiguous') {
-            $folderId = $this->insertFolder($submissionId, $name, 1);
-            $emptyId = $this->insertFolder($submissionId, $name, 2);
+            $folderId = $this->insertSaveFolder($submissionId, $name, 1);
+            $emptyId = $this->insertSaveFolder($submissionId, $name, 2);
             if ($operationName === 'delete_folder') {
                 $folderId = $emptyId;
             } else {
-                $this->insertNewItem($submissionId, $name, 1, 1);
+                $this->insertSaveNewItem($submissionId, $name, 1, 1);
             }
         } else {
-            $folderId = $this->insertFolder($submissionId, $name, 1);
-            $this->insertFolder($submissionId, strtolower($name), 2);
+            $folderId = $this->insertSaveFolder($submissionId, $name, 1);
+            $this->insertSaveFolder($submissionId, strtolower($name), 2);
         }
 
         $operation = ['op' => $operationName, 'id' => $folderId];
         if ($operationName === 'rename_folder') {
             $operation['name'] = $this->prefix . 'renamed folder';
         }
-        $before = $this->folderState($submissionId);
+        $before = $this->saveStateSnapshot($submissionId);
         $queue = \Yii::$app->get('workflowNotificationQueue');
         $checkpoint = $queue->checkpoint();
         $result = (new FacultySaveService())->update($submissionId, [
@@ -238,7 +238,7 @@ class Api119IFolderOperationsCest extends Api109FunctionalCest
         ][$errorCode], $result['body']['message']);
         Assert::assertSame(['error_code', 'message', 'reference'], array_keys($result['body']));
         Assert::assertSame(1, preg_match('/^[A-HJ-NP-Z2-9]{6}$/', $result['body']['reference']));
-        Assert::assertSame($before, $this->folderState($submissionId));
+        Assert::assertSame($before, $this->saveStateSnapshot($submissionId));
         Assert::assertSame($checkpoint, $queue->checkpoint());
         if ($foreignFolderBefore !== null) {
             Assert::assertSame($foreignFolderBefore, $this->folderRow($folderId));
@@ -267,20 +267,20 @@ class Api119IFolderOperationsCest extends Api109FunctionalCest
         list($operationName, $fixture) = $example[0];
         $submissionId = $this->createSubmission('folder-lock-' . $operationName . '-' . $fixture);
         $name = $this->prefix . 'locked folder';
-        $folderId = $this->insertFolder($submissionId, $name, 1);
+        $folderId = $this->insertSaveFolder($submissionId, $name, 1);
         $now = date('Y-m-d H:i:s');
         $items = [];
         if ($fixture === 'legacy') {
             $items[] = [
                 'kind' => 'reuse',
-                'id' => $this->insertReuseItem(
+                'id' => $this->insertSaveReuseItem(
                     $submissionId, $this->createSource($this->materialTypeId('book')), $name, 1, 1
                 ),
                 'lock' => 'legacy',
             ];
         } elseif ($fixture === 'due-and-finished') {
-            $dueId = $this->insertNewItem($submissionId, $name, 1, 1);
-            $finishedId = $this->insertNewItem($submissionId, $name, 2, 1);
+            $dueId = $this->insertSaveNewItem($submissionId, $name, 1, 1);
+            $finishedId = $this->insertSaveNewItem($submissionId, $name, 2, 1);
             $dueAt = date('Y-m-d H:i:s', strtotime($now) - ItemClaimExpiryService::hours() * 3600 - 60);
             $this->claimItem('new', $dueId, $dueAt);
             \Yii::$app->db->createCommand()->update('submission_new_resources', [
@@ -288,7 +288,7 @@ class Api119IFolderOperationsCest extends Api109FunctionalCest
             ], ['id' => $finishedId])->execute();
             $items[] = ['kind' => 'new', 'id' => $finishedId, 'lock' => 'finished'];
         } else {
-            $itemId = $this->insertNewItem($submissionId, $name, 1, 1);
+            $itemId = $this->insertSaveNewItem($submissionId, $name, 1, 1);
             $this->claimItem('new', $itemId, date(
                 'Y-m-d H:i:s', strtotime($now) - ItemClaimExpiryService::hours() * 3600 + 60
             ));
@@ -299,7 +299,7 @@ class Api119IFolderOperationsCest extends Api109FunctionalCest
         if ($operationName === 'rename_folder') {
             $operation['name'] = $this->prefix . 'renamed folder';
         }
-        $before = $this->folderState($submissionId);
+        $before = $this->saveStateSnapshot($submissionId);
         $queue = \Yii::$app->get('workflowNotificationQueue');
         $checkpoint = $queue->checkpoint();
         $result = (new FacultySaveService())->update($submissionId, [
@@ -328,7 +328,7 @@ class Api119IFolderOperationsCest extends Api109FunctionalCest
         ]], $result['body']['folder_conflicts']);
         Assert::assertSame(1, preg_match('/^[A-HJ-NP-Z2-9]{6}$/', $result['body']['reference']));
         Assert::assertStringNotContainsString($this->prefix . 'staff', json_encode($result['body']));
-        Assert::assertSame($before, $this->folderState($submissionId));
+        Assert::assertSame($before, $this->saveStateSnapshot($submissionId));
         Assert::assertSame($checkpoint, $queue->checkpoint());
     }
 
@@ -348,45 +348,45 @@ class Api119IFolderOperationsCest extends Api109FunctionalCest
         $submissionId = $this->createSubmission('mixed-rename-delete');
         $db = \Yii::$app->db;
         $renameName = $this->prefix . 'Rename source';
-        $renameId = $this->insertFolder($submissionId, $renameName, 10);
+        $renameId = $this->insertSaveFolder($submissionId, $renameName, 10);
         $renameFolderBefore = $this->folderRow($renameId);
         $renameFirst = $this->firstItemId($submissionId);
-        $renameReuse = $this->insertNewItem($submissionId, $renameName, 2, 10);
+        $renameReuse = $this->insertSaveNewItem($submissionId, $renameName, 2, 10);
         $orphanName = strtolower($renameName);
-        $orphanId = $this->insertNewItem($submissionId, $orphanName, null, 5);
+        $orphanId = $this->insertSaveNewItem($submissionId, $orphanName, null, 5);
         $db->createCommand()->update('submission_new_resources', [
             'folder_name' => $renameName, 'position_in_folder' => 1, 'display_order' => 10,
         ], ['id' => $renameFirst])->execute();
         $db->createCommand()->update('submission_new_resources', ['is_reuse' => 1], ['id' => $renameReuse])->execute();
 
         $deletedName = $this->prefix . 'Delete source';
-        $deletedFolderId = $this->insertFolder($submissionId, $deletedName, 20);
-        $deletedFirst = $this->insertNewItem($submissionId, $deletedName, 1, 20);
-        $deletedItem = $this->insertNewItem($submissionId, $deletedName, 2, 20);
-        $deletedLast = $this->insertNewItem($submissionId, $deletedName, 3, 20);
+        $deletedFolderId = $this->insertSaveFolder($submissionId, $deletedName, 20);
+        $deletedFirst = $this->insertSaveNewItem($submissionId, $deletedName, 1, 20);
+        $deletedItem = $this->insertSaveNewItem($submissionId, $deletedName, 2, 20);
+        $deletedLast = $this->insertSaveNewItem($submissionId, $deletedName, 3, 20);
         $reusedName = $this->prefix . 'reused name';
-        $reusedFolderId = $this->insertFolder($submissionId, $reusedName, 30);
-        $emptyRenameId = $this->insertFolder($submissionId, $this->prefix . 'empty old', 40);
+        $reusedFolderId = $this->insertSaveFolder($submissionId, $reusedName, 30);
+        $emptyRenameId = $this->insertSaveFolder($submissionId, $this->prefix . 'empty old', 40);
         $noOpName = $this->prefix . 'no op';
-        $noOpId = $this->insertFolder($submissionId, $noOpName, 50);
+        $noOpId = $this->insertSaveFolder($submissionId, $noOpName, 50);
 
         $dueName = $this->prefix . 'due folder';
-        $dueFolderId = $this->insertFolder($submissionId, $dueName, 60);
-        $dueItem = $this->insertNewItem($submissionId, $dueName, 1, 60);
+        $dueFolderId = $this->insertSaveFolder($submissionId, $dueName, 60);
+        $dueItem = $this->insertSaveNewItem($submissionId, $dueName, 1, 60);
         $now = date('Y-m-d H:i:s');
         $dueAt = date('Y-m-d H:i:s', strtotime($now) - ItemClaimExpiryService::hours() * 3600 - 60);
         $this->claimItem('new', $dueItem, $dueAt);
 
         $ambiguousName = $this->prefix . 'ambiguous';
-        $this->insertFolder($submissionId, $ambiguousName, 70);
-        $this->insertFolder($submissionId, $ambiguousName, 80);
-        $ambiguousItem = $this->insertNewItem($submissionId, $ambiguousName, 1, 70);
+        $this->insertSaveFolder($submissionId, $ambiguousName, 70);
+        $this->insertSaveFolder($submissionId, $ambiguousName, 80);
+        $ambiguousItem = $this->insertSaveNewItem($submissionId, $ambiguousName, 1, 70);
 
         $caseName = $this->prefix . 'Case variant';
-        $caseTargetId = $this->insertFolder($submissionId, $caseName, 90);
-        $this->insertFolder($submissionId, strtolower($caseName), 100);
-        $caseMoveItem = $this->insertNewItem($submissionId, null, null, 110);
-        $unrelatedDueItem = $this->insertNewItem($submissionId, null, null, 120);
+        $caseTargetId = $this->insertSaveFolder($submissionId, $caseName, 90);
+        $this->insertSaveFolder($submissionId, strtolower($caseName), 100);
+        $caseMoveItem = $this->insertSaveNewItem($submissionId, null, null, 110);
+        $unrelatedDueItem = $this->insertSaveNewItem($submissionId, null, null, 120);
         $this->claimItem('new', $unrelatedDueItem, $dueAt);
         $staleTimestamp = '2001-01-01 00:00:00';
         $db->createCommand()->update('faculty_submissions', ['updated_at' => $staleTimestamp], [
@@ -465,17 +465,17 @@ class Api119IFolderOperationsCest extends Api109FunctionalCest
     {
         $submissionId = $this->createSubmission('implicit-locked-move');
         $folderName = $this->prefix . 'target folder';
-        $this->insertFolder($submissionId, $folderName, 1);
+        $this->insertSaveFolder($submissionId, $folderName, 1);
         $editableId = $this->firstItemId($submissionId);
-        $lockedNewId = $this->insertNewItem($submissionId, $this->prefix . 'new orphan', null, null);
+        $lockedNewId = $this->insertSaveNewItem($submissionId, $this->prefix . 'new orphan', null, null);
         $sourceId = $this->createSource($this->materialTypeId('book'));
-        $lockedReuseId = $this->insertReuseItem(
+        $lockedReuseId = $this->insertSaveReuseItem(
             $submissionId, $sourceId, $this->prefix . 'reuse orphan', null, null
         );
         \Yii::$app->db->createCommand()->update('submission_new_resources', [
             'locked_for_faculty_at' => date('Y-m-d H:i:s'),
         ], ['id' => $lockedNewId])->execute();
-        $before = $this->folderState($submissionId);
+        $before = $this->saveStateSnapshot($submissionId);
 
         $contexts = new class extends FacultySaveContext {
             public $loaded;
@@ -533,26 +533,26 @@ class Api119IFolderOperationsCest extends Api109FunctionalCest
         ]], $result['body']['conflicts']);
         Assert::assertSame([], $result['body']['folder_conflicts']);
         Assert::assertSame(1, preg_match('/^[A-HJ-NP-Z2-9]{6}$/', $result['body']['reference']));
-        Assert::assertSame($before, $this->folderState($submissionId));
+        Assert::assertSame($before, $this->saveStateSnapshot($submissionId));
     }
 
     public function exactNoOpRenameDoesNotWriteOrTouchSubmission(FunctionalTester $I)
     {
         $submissionId = $this->createSubmission('folder-no-op');
         $name = $this->prefix . 'unchanged';
-        $folderId = $this->insertFolder($submissionId, $name, 1);
+        $folderId = $this->insertSaveFolder($submissionId, $name, 1);
         $staleTimestamp = '2001-01-01 00:00:00';
         \Yii::$app->db->createCommand()->update('faculty_submissions', ['updated_at' => $staleTimestamp], [
             'submission_id' => $submissionId,
         ])->execute();
-        $before = $this->folderState($submissionId);
+        $before = $this->saveStateSnapshot($submissionId);
 
         $result = (new FacultySaveService())->update($submissionId, [
             'username' => $this->prefix . 'faculty', 'role' => 'faculty',
         ], $this->payload([['op' => 'rename_folder', 'id' => $folderId, 'name' => $name]]));
 
         Assert::assertArrayNotHasKey('status_code', $result);
-        Assert::assertSame($before, $this->folderState($submissionId));
+        Assert::assertSame($before, $this->saveStateSnapshot($submissionId));
     }
 
     /** @dataProvider _emptyFolderTimestampCases */
@@ -563,7 +563,7 @@ class Api119IFolderOperationsCest extends Api109FunctionalCest
         $operationName = $example[0][0];
         $submissionId = $this->createSubmission('empty-folder-' . $operationName);
         $name = $this->prefix . 'empty folder';
-        $folderId = $this->insertFolder($submissionId, $name, 1);
+        $folderId = $this->insertSaveFolder($submissionId, $name, 1);
         $beforeStateCount = (int)\Yii::$app->db->createCommand(
             'SELECT COUNT(*) FROM submission_publication_state WHERE submission_id = :id',
             [':id' => $submissionId]
@@ -621,35 +621,6 @@ class Api119IFolderOperationsCest extends Api109FunctionalCest
         )->queryScalar();
     }
 
-    private function insertFolder($submissionId, $name, $order)
-    {
-        \Yii::$app->db->createCommand()->insert('submission_folders', [
-            'submission_id' => $submissionId, 'folder_name' => $name, 'display_order' => $order,
-        ])->execute();
-        return (int)\Yii::$app->db->getLastInsertID();
-    }
-
-    private function insertNewItem($submissionId, $folderName, $position, $order)
-    {
-        \Yii::$app->db->createCommand()->insert('submission_new_resources', [
-            'submission_id' => $submissionId,
-            'resource_data' => json_encode(['title' => $this->prefix . 'synthetic item', 'materialType' => 'book']),
-            'folder_name' => $folderName, 'position_in_folder' => $position, 'display_order' => $order,
-            'item_status' => 'pending',
-        ])->execute();
-        return (int)\Yii::$app->db->getLastInsertID();
-    }
-
-    private function insertReuseItem($submissionId, $sourceId, $folderName, $position, $order)
-    {
-        \Yii::$app->db->createCommand()->insert('submission_reuse_resources', [
-            'submission_id' => $submissionId, 'source_resource_id' => $sourceId,
-            'folder_name' => $folderName, 'position_in_folder' => $position, 'display_order' => $order,
-            'item_status' => 'pending',
-        ])->execute();
-        return (int)\Yii::$app->db->getLastInsertID();
-    }
-
     private function itemRow($kind, $id)
     {
         $table = $kind === 'new' ? 'submission_new_resources' : 'submission_reuse_resources';
@@ -698,37 +669,6 @@ class Api119IFolderOperationsCest extends Api109FunctionalCest
             'SELECT * FROM submission_publication_state WHERE item_kind = :kind AND item_id = :id',
             [':kind' => $kind, ':id' => $id]
         )->queryOne();
-    }
-
-    private function folderState($submissionId)
-    {
-        $db = \Yii::$app->db;
-        return [
-            'submission' => $db->createCommand(
-                'SELECT course_title, updated_at FROM faculty_submissions WHERE submission_id = :id',
-                [':id' => $submissionId]
-            )->queryOne(),
-            'folders' => $db->createCommand(
-                'SELECT * FROM submission_folders WHERE submission_id = :id ORDER BY folder_id',
-                [':id' => $submissionId]
-            )->queryAll(),
-            'new' => $db->createCommand(
-                'SELECT * FROM submission_new_resources WHERE submission_id = :id ORDER BY id',
-                [':id' => $submissionId]
-            )->queryAll(),
-            'reuse' => $db->createCommand(
-                'SELECT * FROM submission_reuse_resources WHERE submission_id = :id ORDER BY id',
-                [':id' => $submissionId]
-            )->queryAll(),
-            'states' => $db->createCommand(
-                'SELECT * FROM submission_publication_state WHERE submission_id = :id ORDER BY item_kind, item_id',
-                [':id' => $submissionId]
-            )->queryAll(),
-            'events' => $db->createCommand(
-                'SELECT * FROM workflow_events WHERE submission_id = :id ORDER BY id',
-                [':id' => $submissionId]
-            )->queryAll(),
-        ];
     }
 
     private function claimItem($kind, $id, $lastActivity)

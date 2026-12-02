@@ -21,12 +21,26 @@ class FacultyFolderOperations
 
     public function validate(array $context, array $operations)
     {
-        $foldersById = array_column($context['grouping']['folders'], null, 'folder_id');
         $ids = array_map(function ($operation) {
             return (int)$operation['id'];
         }, array_filter($operations, function ($operation) {
             return in_array($operation['op'], self::EXISTING_FOLDER_OPERATIONS, true);
         }));
+        $this->validateTargets($context, $ids);
+        foreach ($ids as $id) {
+            $name = $context['folders'][$id]['folder_name'];
+            foreach ($context['folders'] as $otherId => $other) {
+                if ((int)$otherId !== $id && $other['folder_name'] !== $name
+                    && FolderNames::clash([$other['folder_name'], $name]) !== null) {
+                    throw new \DomainException('folder_name_shared');
+                }
+            }
+        }
+    }
+
+    public function validateTargets(array $context, array $ids)
+    {
+        $foldersById = array_column($context['grouping']['folders'], null, 'folder_id');
         foreach ($ids as $id) {
             if (!isset($context['folders'][$id])) {
                 throw new \DomainException('unknown_folder');
@@ -35,15 +49,6 @@ class FacultyFolderOperations
         foreach ($ids as $id) {
             if ($foldersById[$id]['ambiguous']) {
                 throw new \DomainException('folder_ambiguous');
-            }
-        }
-        foreach ($ids as $id) {
-            $name = $context['folders'][$id]['folder_name'];
-            foreach ($context['folders'] as $otherId => $other) {
-                if ((int)$otherId !== $id && $other['folder_name'] !== $name
-                    && FolderNames::clash([$other['folder_name'], $name]) !== null) {
-                    throw new \DomainException('folder_name_shared');
-                }
             }
         }
     }

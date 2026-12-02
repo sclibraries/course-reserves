@@ -8,6 +8,17 @@ use app\models\FacultySubmission;
 class FacultySaveService
 {
     private const PLACEMENT_FIELDS = ['folder_name', 'display_order', 'position_in_folder'];
+    private const ERRORS = [
+        'payload_format' => [422, 'The save request is invalid.'],
+        'duplicate_reference' => [422, 'The save request repeats an operation reference.'],
+        'unknown_folder' => [422, 'The requested folder was not found.'],
+        'folder_ambiguous' => [409, 'The requested folder name is ambiguous.'],
+        'folder_name_shared' => [409, 'The requested folder shares a name with another folder.'],
+        'item_not_found' => [404, 'The requested item was not found.'],
+        'item_read_only' => [422, 'This item cannot be changed here.'],
+        'folder_name_taken' => [422, 'A folder with this name cannot be created.'],
+        'order_stale' => [409, 'The folder order no longer matches its items.'],
+    ];
 
     private $contexts;
     private $applier;
@@ -16,9 +27,10 @@ class FacultySaveService
     private $membership;
     private $publication;
     private $events;
+    private $reorders;
 
     public function __construct($contexts = null, $applier = null, $conflicts = null,
-        $publication = null, $events = null, $folderOperations = null, $membership = null)
+        $publication = null, $events = null, $folderOperations = null, $membership = null, $reorders = null)
     {
         $this->contexts = $contexts ?: new FacultySaveContext();
         $this->applier = $applier ?: new FacultySaveApplier();
@@ -27,6 +39,7 @@ class FacultySaveService
         $this->membership = $membership ?: new FacultyMembershipCheck($this->contexts, $this->conflicts);
         $this->publication = $publication ?: new SubmissionPublicationStateService();
         $this->events = $events ?: new WorkflowEventLog();
+        $this->reorders = $reorders ?: new FacultyReorderOperations($this->folderOperations, null, $this->events);
     }
 
     public function update($submissionId, array $actor, array $payload)
@@ -58,11 +71,11 @@ class FacultySaveService
 
                 $parsed = FacultySaveOperations::parse($payload);
                 if (isset($parsed['error_code'])) {
-                    $this->reject($this->error(422, $parsed['error_code'], $this->message($parsed['error_code'])));
+                    $this->reject($this->errorFor($parsed['error_code']));
                 }
                 foreach ($parsed['operations'] as $operation) {
-                    if (in_array($operation['op'], ['reorder_folder', 'reorder_root'], true)) {
-                        $this->reject($this->error(422, 'payload_format', $this->message('payload_format')));
+                    if ($operation['op'] === 'reorder_root') {
+                        $this->reject($this->errorFor('payload_format'));
                     }
                 }
                 $this->folderOperations->validate($context, $parsed['operations']);
@@ -89,14 +102,14 @@ class FacultySaveService
                     }
                     $this->applier->delete($operation['kind'], $operation['id'], $context);
                     $itemsChanged = true;
-                    $context = $this->reload($submissionId, $now);
+                    $context = $this->contexts->load($submissionId, $now);
                 }
 
                 $folderResult = $this->folderOperations->apply(
                     $submissionId, $parsed['operations'], $context, $now
                 );
                 if (isset($folderResult['clash'])) {
-                    $refusal = $this->error(422, 'folder_name_taken', $this->message('folder_name_taken'));
+                    $refusal = $this->errorFor('folder_name_taken');
                     $refusal['body'] += $folderResult['clash'];
                     $this->reject($refusal);
                 }
@@ -120,7 +133,7 @@ class FacultySaveService
                         $created[$operation['client_key']] = $result['id'];
                         $itemsChanged = true;
                         $this->addPlacementChanges($publicationFields, $result['placement_changes']);
-                        $context = $this->reload($submissionId, $now);
+                        $context = $this->contexts->load($submissionId, $now);
                     } elseif ($op === 'change_item') {
                         $kind = $operation['kind'];
                         $id = (int)$operation['id'];
@@ -132,7 +145,7 @@ class FacultySaveService
                             );
                             $audits[$key] = ['kind' => $kind, 'id' => $id] + $result;
                             $itemsChanged = true;
-                            $context = $this->reload($submissionId, $now);
+                            $context = $this->contexts->load($submissionId, $now);
                         }
                     } elseif ($op === 'move_item') {
                         $result = $this->applier->move(
@@ -144,10 +157,14 @@ class FacultySaveService
                         if ($result['placement_changes']) {
                             $itemsChanged = true;
                             $this->addPlacementChanges($publicationFields, $result['placement_changes']);
-                            $context = $this->reload($submissionId, $now);
+                            $context = $this->contexts->load($submissionId, $now);
                         }
                     }
                 }
+
+                $reorder = $this->reorders->apply($submissionId, $parsed['operations'], $created, $context, $actor);
+                $itemsChanged = $itemsChanged || $reorder['changed'];
+                $this->addPlacementChanges($publicationFields, $reorder['placement_changes']);
 
                 $body = $this->membership->check($snapshot, $submissionId, $now);
                 if ($body !== null) {
@@ -190,14 +207,7 @@ class FacultySaveService
                 $exception->reference);
         } catch (\DomainException $exception) {
             $code = $exception->getMessage();
-            $status = [
-                'item_not_found' => 404,
-                'unknown_folder' => 422,
-                'item_read_only' => 422,
-                'folder_ambiguous' => 409,
-                'folder_name_shared' => 409,
-            ][$code] ?? 422;
-            return $this->error($status, $code, $this->message($code));
+            return $this->errorFor($code);
         }
     }
 
@@ -228,11 +238,6 @@ class FacultySaveService
         }
     }
 
-    private function reload($submissionId, $now)
-    {
-        return $this->contexts->load($submissionId, $now);
-    }
-
     private function folderId($folder, array $created)
     {
         if ($folder === null) {
@@ -258,18 +263,10 @@ class FacultySaveService
         ];
     }
 
-    private function message($code)
+    private function errorFor($code)
     {
-        return [
-            'payload_format' => 'The save request is invalid.',
-            'duplicate_reference' => 'The save request repeats an operation reference.',
-            'unknown_folder' => 'The requested folder was not found.',
-            'folder_ambiguous' => 'The requested folder name is ambiguous.',
-            'folder_name_shared' => 'The requested folder shares a name with another folder.',
-            'item_not_found' => 'The requested item was not found.',
-            'item_read_only' => 'This item cannot be changed here.',
-            'folder_name_taken' => 'A folder with this name cannot be created.',
-        ][$code] ?? 'The save request could not be applied.';
+        list($status, $message) = self::ERRORS[$code] ?? [422, 'The save request could not be applied.'];
+        return $this->error($status, $code, $message);
     }
 
     private function reject($statusOrResult, ?array $body = null)

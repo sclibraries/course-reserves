@@ -39,6 +39,66 @@ abstract class Api109FunctionalCest extends BaseFunctionalCest
         ]);
     }
 
+    protected function insertSaveFolder($submissionId, $name, $order)
+    {
+        \Yii::$app->db->createCommand()->insert('submission_folders', [
+            'submission_id' => $submissionId, 'folder_name' => $name, 'display_order' => $order,
+        ])->execute();
+        return (int)\Yii::$app->db->getLastInsertID();
+    }
+
+    protected function insertSaveNewItem($submissionId, $folderName, $position, $order)
+    {
+        \Yii::$app->db->createCommand()->insert('submission_new_resources', [
+            'submission_id' => $submissionId,
+            'resource_data' => json_encode(['title' => $this->prefix . 'synthetic item', 'materialType' => 'book']),
+            'folder_name' => $folderName, 'position_in_folder' => $position, 'display_order' => $order,
+            'item_status' => 'pending',
+        ])->execute();
+        return (int)\Yii::$app->db->getLastInsertID();
+    }
+
+    protected function insertSaveReuseItem($submissionId, $sourceId, $folderName, $position, $order)
+    {
+        \Yii::$app->db->createCommand()->insert('submission_reuse_resources', [
+            'submission_id' => $submissionId, 'source_resource_id' => $sourceId,
+            'folder_name' => $folderName, 'position_in_folder' => $position, 'display_order' => $order,
+            'item_status' => 'pending',
+        ])->execute();
+        return (int)\Yii::$app->db->getLastInsertID();
+    }
+
+    protected function saveStateSnapshot($submissionId)
+    {
+        $db = \Yii::$app->db;
+        return [
+            'submission' => $db->createCommand(
+                'SELECT course_title, updated_at FROM faculty_submissions WHERE submission_id = :id',
+                [':id' => $submissionId]
+            )->queryOne(),
+            'folders' => $db->createCommand(
+                'SELECT * FROM submission_folders WHERE submission_id = :id ORDER BY folder_id',
+                [':id' => $submissionId]
+            )->queryAll(),
+            'new' => $db->createCommand(
+                'SELECT * FROM submission_new_resources WHERE submission_id = :id ORDER BY id',
+                [':id' => $submissionId]
+            )->queryAll(),
+            'reuse' => $db->createCommand(
+                'SELECT * FROM submission_reuse_resources WHERE submission_id = :id ORDER BY id',
+                [':id' => $submissionId]
+            )->queryAll(),
+            'states' => $db->createCommand(
+                'SELECT * FROM submission_publication_state WHERE submission_id = :id ORDER BY item_kind, item_id',
+                [':id' => $submissionId]
+            )->queryAll(),
+            'events' => $db->createCommand(
+                'SELECT * FROM workflow_events WHERE submission_id = :id ORDER BY id',
+                [':id' => $submissionId]
+            )->queryAll(),
+        ];
+    }
+
     protected function createSource($materialTypeId)
     {
         $db = \Yii::$app->db;
