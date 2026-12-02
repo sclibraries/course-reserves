@@ -5,7 +5,7 @@ namespace app\services;
 use app\models\SubmissionNewResource;
 use Yii;
 
-/** Appends new or moved items using the membership and order shown by FacultyFolderGrouping. */
+/** Computes append placement and writes changed placement columns. */
 class FacultySavePlacement
 {
     public function forCreate(SubmissionNewResource $item, $folderId, array $context)
@@ -47,7 +47,6 @@ class FacultySavePlacement
 
     private function place(SubmissionNewResource $item, $folderId, $target, array $grouped, array $context)
     {
-        $old = [$item->folder_name, $item->position_in_folder, $item->display_order];
         $references = $target === null
             ? $grouped['root']
             : $this->folderGroup($grouped, (int)$folderId)['items'];
@@ -57,22 +56,27 @@ class FacultySavePlacement
 
         if ($target === null) {
             list($displayOrder, $changed, $updates) = $this->rootOrder($references, $grouped, $context);
-            $item->folder_name = null;
-            $item->position_in_folder = null;
-            $item->display_order = $displayOrder;
+            $placement = ['folder_name' => null, 'position_in_folder' => null, 'display_order' => $displayOrder];
         } else {
             list($position, $changed, $updates) = $this->folderPosition($references, $context);
-            $item->folder_name = $target['folder_name'];
-            $item->position_in_folder = $position;
-            $item->display_order = $target['display_order'];
+            $placement = [
+                'folder_name' => $target['folder_name'], 'position_in_folder' => $position,
+                'display_order' => $target['display_order'],
+            ];
         }
 
-        if ($old !== [$item->folder_name, $item->position_in_folder, $item->display_order]) {
-            if (!$item->getIsNewRecord()) {
-                // Context rows are locked; validation defaults must not rewrite NULL placement or old content.
-                if (!$item->save(false)) {
-                    throw new \RuntimeException('Failed to save faculty item placement: ' . json_encode($item->errors));
-                }
+        if ($item->getIsNewRecord()) {
+            foreach ($placement as $column => $value) {
+                $item->$column = $value;
+            }
+        } else {
+            $moved = false;
+            foreach ($placement as $column => $value) {
+                $moved = $this->writePlacement(
+                    ['kind' => 'new', 'id' => (int)$item->id], $column, $value, $context
+                ) !== null || $moved;
+            }
+            if ($moved) {
                 $changed[] = ['kind' => 'new', 'id' => (int)$item->id];
             }
         }
@@ -144,9 +148,9 @@ class FacultySavePlacement
         $updates = [];
         foreach ($references as $index => $reference) {
             $value = $index + 1;
-            $row = $this->row($reference, $context);
-            if ($row[$column] === null || (int)$row[$column] !== $value) {
-                $updates[] = $this->update($reference, $column, $value, $context);
+            $update = $this->writePlacement($reference, $column, $value, $context);
+            if ($update !== null) {
+                $updates[] = $update;
                 if ($reference['kind'] !== 'folder') {
                     $changed[] = $reference;
                 }
@@ -155,33 +159,33 @@ class FacultySavePlacement
         return [$changed, $updates];
     }
 
-    private function update(array $reference, $column, $value, array $context)
+    public function writePlacement(array $reference, $column, $value, array $context)
     {
-        if ($reference['kind'] === 'folder') {
-            $updated = Yii::$app->db->createCommand()->update(
-                'submission_folders', [$column => $value], ['folder_id' => (int)$reference['id']]
-            )->execute();
-            if ($updated !== 1) {
-                throw new \RuntimeException('Failed to save faculty folder placement.');
-            }
-            return ['kind' => 'folder', 'id' => (int)$reference['id'], 'column' => $column, 'value' => $value];
+        $id = (int)$reference['id'];
+        $row = $this->row($reference, $context);
+        $same = $column === 'folder_name' ? $row[$column] === $value
+            : ($row[$column] !== null && (int)$row[$column] === (int)$value);
+        if ($same) {
+            return null;
+        }
+
+        $table = $reference['kind'] === 'folder' ? 'submission_folders'
+            : ($reference['kind'] === 'new' ? 'submission_new_resources' : 'submission_reuse_resources');
+        $key = $reference['kind'] === 'folder' ? 'folder_id' : 'id';
+        $values = [$column => $value];
+        if ($reference['kind'] === 'new') {
+            $values['updated_at'] = date('Y-m-d H:i:s');
+        }
+        $updated = Yii::$app->db->createCommand()->update($table, $values, [$key => $id])->execute();
+        if ($updated !== 1) {
+            $target = $reference['kind'] === 'folder' ? 'folder' : 'item';
+            throw new \RuntimeException('Failed to save faculty ' . $target . ' placement.');
         }
         if ($reference['kind'] === 'new') {
-            $item = $context['items']['new'][$reference['id']];
-            $item->$column = $value;
-            // This is a placement-only update on a locked row; leave its old content untouched.
-            if (!$item->save(false)) {
-                throw new \RuntimeException('Failed to save faculty item placement: ' . json_encode($item->errors));
-            }
-            return ['kind' => 'new', 'id' => (int)$reference['id'], 'column' => $column, 'value' => $value];
+            $context['items']['new'][$id]->$column = $value;
+            $context['items']['new'][$id]->updated_at = $values['updated_at'];
         }
-        $updated = Yii::$app->db->createCommand()->update(
-            'submission_reuse_resources', [$column => $value], ['id' => (int)$reference['id']]
-        )->execute();
-        if ($updated !== 1) {
-            throw new \RuntimeException('Failed to save faculty item placement.');
-        }
-        return ['kind' => 'reuse', 'id' => (int)$reference['id'], 'column' => $column, 'value' => $value];
+        return ['kind' => $reference['kind'], 'id' => $id, 'column' => $column, 'value' => $value];
     }
 
     private function row(array $reference, array $context)

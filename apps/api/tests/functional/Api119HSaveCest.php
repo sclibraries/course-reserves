@@ -124,7 +124,6 @@ class Api119HSaveCest extends Api109FunctionalCest
         $primaryId = $this->firstItemId($submissionId);
         $notesId = $this->insertNewItem($submissionId, 'Synthetic notes item');
         $deletedId = $this->insertNewItem($submissionId, 'Synthetic deleted item');
-        $folderId = $this->insertFolder($submissionId, 'Synthetic folder', 1);
         $db = \Yii::$app->db;
         $db->createCommand()->update('submission_new_resources', [
             'staff_corrections_json' => json_encode(['title' => 'Synthetic staff correction']),
@@ -136,11 +135,16 @@ class Api119HSaveCest extends Api109FunctionalCest
             ['op' => 'change_item', 'kind' => 'new', 'id' => $primaryId, 'changes' => ['title' => 'Updated synthetic title']],
             ['op' => 'change_item', 'kind' => 'new', 'id' => $notesId, 'changes' => ['faculty_notes' => 'Synthetic private note']],
             [
-                'op' => 'create_item', 'client_key' => 'created-item', 'folder' => ['id' => $folderId],
-                'data' => ['title' => 'Synthetic created item', 'material_type' => 'book'],
+                'op' => 'create_item', 'client_key' => 'created-item', 'folder' => ['client_key' => 'new-folder'],
+                'data' => ['title' => 'Synthetic created item', 'material_type' => 'book', 'is_reuse' => true],
             ],
-            ['op' => 'move_item', 'kind' => 'new', 'id' => $primaryId, 'to_folder' => ['id' => $folderId]],
+            ['op' => 'move_item', 'kind' => 'new', 'id' => $primaryId, 'to_folder' => ['client_key' => 'new-folder']],
             ['op' => 'delete_item', 'kind' => 'new', 'id' => $deletedId],
+            ['op' => 'create_folder', 'client_key' => 'new-folder', 'name' => 'Synthetic folder'],
+            ['op' => 'reorder_folder', 'folder' => ['client_key' => 'new-folder'], 'order' => [
+                ['item' => ['kind' => 'new', 'id' => $primaryId]],
+                ['item' => ['client_key' => 'created-item']],
+            ]],
         ], [
             'submission_notes' => null,
             'needed_by_date' => '2027-02-03',
@@ -149,7 +153,8 @@ class Api119HSaveCest extends Api109FunctionalCest
 
         Assert::assertArrayNotHasKey('status_code', $result);
         Assert::assertInstanceOf(FacultySubmission::class, $result['submission']);
-        Assert::assertSame(['created-item'], array_keys($result['created']));
+        Assert::assertSame(['new-folder', 'created-item'], array_keys($result['created']));
+        $folderId = $result['created']['new-folder'];
         $createdId = $result['created']['created-item'];
         $savedSubmission = FacultySubmission::findOne($submissionId);
         Assert::assertNull($savedSubmission->submission_notes);
@@ -167,8 +172,11 @@ class Api119HSaveCest extends Api109FunctionalCest
         $grouping = $this->readGrouping($submissionId);
         $folder = $this->folderGroup($grouping, $folderId);
         Assert::assertSame([
-            ['kind' => 'new', 'id' => $createdId], ['kind' => 'new', 'id' => $primaryId],
+            ['kind' => 'new', 'id' => $primaryId], ['kind' => 'new', 'id' => $createdId],
         ], $folder['items']);
+        Assert::assertSame(0, (int)$this->itemRow($primaryId)['position_in_folder']);
+        Assert::assertSame(1, (int)$this->itemRow($createdId)['position_in_folder']);
+        Assert::assertSame(1, (int)$this->itemRow($createdId)['is_reuse']);
         Assert::assertSame([['kind' => 'new', 'id' => $notesId]], $grouping['root']);
 
         $primaryState = $this->state('new', $primaryId);
@@ -196,6 +204,25 @@ class Api119HSaveCest extends Api109FunctionalCest
             $byId[$primaryId]['after_json'], true
         )['values']['title']['original']);
         Assert::assertSame(['faculty_notes'], json_decode($byId[$notesId]['after_json'], true)['changed_fields']);
+
+        $reordered = $db->createCommand(
+            'SELECT item_id, item_kind, actor_username, actor_role, before_json, after_json FROM workflow_events '
+            . 'WHERE submission_id = :id AND event_type = "faculty_reordered"',
+            [':id' => $submissionId]
+        )->queryAll();
+        Assert::assertCount(1, $reordered);
+        Assert::assertNull($reordered[0]['item_id']);
+        Assert::assertNull($reordered[0]['item_kind']);
+        Assert::assertSame($this->prefix . 'faculty', $reordered[0]['actor_username']);
+        Assert::assertSame('faculty', $reordered[0]['actor_role']);
+        Assert::assertSame([[
+            'folder_id' => $folderId,
+            'items' => [['kind' => 'new', 'id' => $createdId], ['kind' => 'new', 'id' => $primaryId]],
+        ]], json_decode($reordered[0]['before_json'], true)['folders']);
+        Assert::assertSame([[
+            'folder_id' => $folderId,
+            'items' => [['kind' => 'new', 'id' => $primaryId], ['kind' => 'new', 'id' => $createdId]],
+        ]], json_decode($reordered[0]['after_json'], true)['folders']);
 
         $staleTimestamp = '2001-01-01 00:00:00';
         $db->createCommand()->update('faculty_submissions', ['updated_at' => $staleTimestamp], [
