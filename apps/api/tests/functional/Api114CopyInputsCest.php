@@ -244,6 +244,7 @@ class Api114CopyInputsCest extends Api109FunctionalCest
         ]];
         Assert::assertSame($expected, (new SubmissionInputProjection())->project('new', $stored, 'ebook', null, true)
             ['copy_inputs']['additional_links']);
+        ksort($expected[0]);
         Assert::assertSame($expected, PublicationDraftSnapshot::fromNewItem($stored)['copy_inputs']['additional_links']);
 
         $db->createCommand()->update('submission_new_resources', [
