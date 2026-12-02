@@ -64,7 +64,7 @@ class Api119HSaveCest extends Api109FunctionalCest
         }
 
         $payload = ['invalid' => true];
-        if ($case === 'unsupported_reorder') {
+        if ($case === 'stale_root_reorder') {
             $payload = $this->payload([['op' => 'reorder_root', 'order' => []]]);
         } elseif ($case === 'missing_item') {
             $foreignSubmissionId = $this->createSubmission('foreign-item');
@@ -382,7 +382,7 @@ class Api119HSaveCest extends Api109FunctionalCest
             'course lock precedes parse' => [['course_locked', 423, null]],
             'noneditable status precedes parse' => [['not_editable', 400, null]],
             'parser error envelope' => [['invalid_payload', 422, 'payload_format']],
-            'root reorder stays unsupported' => [['unsupported_reorder', 422, 'payload_format']],
+            'root reorder with stale membership is refused' => [['stale_root_reorder', 409, 'order_stale']],
             'foreign item id maps to not found' => [['missing_item', 404, 'item_not_found']],
             'unknown folder maps to unprocessable' => [['unknown_folder', 422, 'unknown_folder']],
             'ambiguous target maps to conflict' => [['ambiguous_folder', 409, 'folder_ambiguous']],
@@ -413,14 +413,6 @@ class Api119HSaveCest extends Api109FunctionalCest
         return $this->payload([[
             'op' => 'change_item', 'kind' => 'new', 'id' => $itemId, 'changes' => ['title' => 'Retried synthetic title'],
         ]]);
-    }
-
-    private function firstItemId($submissionId)
-    {
-        return (int)\Yii::$app->db->createCommand(
-            'SELECT id FROM submission_new_resources WHERE submission_id = :id ORDER BY id LIMIT 1',
-            [':id' => $submissionId]
-        )->queryScalar();
     }
 
     private function insertNewItem($submissionId, $title)
