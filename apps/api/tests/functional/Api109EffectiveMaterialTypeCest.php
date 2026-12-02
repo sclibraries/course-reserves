@@ -3,6 +3,7 @@
 require_once __DIR__ . '/../_support/Api109FunctionalCest.php';
 
 use PHPUnit\Framework\Assert;
+use app\models\SubmissionNewResource;
 use app\services\FacultySaveService;
 
 class Api109EffectiveMaterialTypeCest extends Api109FunctionalCest
@@ -61,9 +62,27 @@ class Api109EffectiveMaterialTypeCest extends Api109FunctionalCest
         $I->seeResponseCodeIs(200);
         $before = $this->revisionRow($itemId);
         $oldRun = $this->latestRun('new', $itemId);
-        $result = (new FacultySaveService())->update($submissionId, [
-            'username' => $this->prefix . 'faculty', 'role' => 'faculty',
-        ], [
+        $actor = ['username' => $this->prefix . 'faculty', 'role' => 'faculty'];
+        $displayUpdate = (new FacultySaveService())->update($submissionId, $actor, [
+            'format' => 'faculty-save-operations-v1',
+            'operations' => [[
+                'op' => 'change_item', 'kind' => 'new', 'id' => $itemId,
+                'changes' => ['assignedPages' => '2-4'],
+            ]],
+        ]);
+        Assert::assertArrayHasKey('submission', $displayUpdate);
+        $afterDisplay = $this->revisionRow($itemId);
+        $displayRun = $this->latestRunById($oldRun['id']);
+        Assert::assertSame((int)$before['draft_revision'] + 1, (int)$afterDisplay['draft_revision']);
+        Assert::assertSame((int)$before['workflow_revision'], (int)$afterDisplay['workflow_revision']);
+        Assert::assertSame('2-4', \Yii::$app->db->createCommand(
+            'SELECT assigned_pages FROM submission_new_resources WHERE id = :id', [':id' => $itemId]
+        )->queryScalar());
+        Assert::assertNull($displayRun['closed_at']);
+        Assert::assertSame((int)$afterDisplay['draft_revision'], (int)$displayRun['draft_revision']);
+
+        $before = $afterDisplay;
+        $result = (new FacultySaveService())->update($submissionId, $actor, [
             'format' => 'faculty-save-operations-v1',
             'operations' => [
                 ['op' => 'rename_folder', 'id' => $folderId, 'name' => 'Renamed folder'],
@@ -85,6 +104,7 @@ class Api109EffectiveMaterialTypeCest extends Api109FunctionalCest
         )->queryScalar());
         Assert::assertSame((int)$before['draft_revision'] + 1, (int)$after['draft_revision']);
         Assert::assertSame((int)$before['workflow_revision'] + 1, (int)$after['workflow_revision']);
+        Assert::assertNull($this->latestRunById($oldRun['id'])['closed_at']);
 
         $this->request($I, 'GET', 'workflow-flow/item-flow', [], ['kind' => 'new', 'id' => $itemId]);
         $I->seeResponseCodeIs(200);
@@ -182,6 +202,11 @@ class Api109EffectiveMaterialTypeCest extends Api109FunctionalCest
         ]], $result['body']['conflicts']);
         Assert::assertSame([], $result['body']['folder_conflicts']);
         Assert::assertSame($before, $this->saveStateSnapshot($submissionId));
+        $itemJson = SubmissionNewResource::findOne($itemId)->toArray([], ['materialType']);
+        Assert::assertSame($bookId, (int)$itemJson['material_type_id']);
+        Assert::assertSame('book', $itemJson['resource_data']['materialType']);
+        Assert::assertArrayNotHasKey('staff_material_type_id', $itemJson);
+        Assert::assertArrayNotHasKey('staff_corrections_json', $itemJson);
         $this->assertNoDestination('new', $itemId);
     }
 

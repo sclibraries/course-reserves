@@ -61,12 +61,8 @@ class Api119A2ChecklistWorker
                 return self::holdTasksThenItem($request, $db);
             }
             if ($operation === 'faculty_delete') {
-                $username = $db->createCommand(
-                    'SELECT shibboleth_user_id FROM faculty_submissions WHERE submission_id = :id',
-                    [':id' => $request['submission_id']]
-                )->queryScalar();
                 $result = (new \app\services\FacultySaveService())->update($request['submission_id'], [
-                    'username' => $username, 'role' => 'faculty',
+                    'username' => 'test-api119a2-faculty', 'role' => 'faculty',
                 ], [
                     'format' => 'faculty-save-operations-v1',
                     'operations' => [[

@@ -217,6 +217,14 @@ class Api114CopyInputsCest extends Api109FunctionalCest
         $item->source_resource_id = (string)$resourceId;
         $item->resource_data = json_encode(['title' => 'Synthetic pending link item']);
         Assert::assertTrue($item->save());
+        $stored = $db->createCommand(
+            'SELECT * FROM submission_new_resources WHERE id = :id', [':id' => $itemId]
+        )->queryOne();
+        $sourceSnapshot = json_decode($stored['source_snapshot_json'], true);
+        Assert::assertSame(
+            'https://links.example.test/frozen',
+            $sourceSnapshot['copy_inputs']['additional_links'][0]['url']
+        );
 
         $pendingLinks = [[
             'url' => 'https://links.example.test/pending',
@@ -227,12 +235,6 @@ class Api114CopyInputsCest extends Api109FunctionalCest
             'start_visibility' => '2027-02-01',
             'end_visibility' => null,
         ]];
-        $db->createCommand()->update('submission_new_resources', [
-            'resource_data' => json_encode(['title' => 'Synthetic pending link item', 'links' => $pendingLinks]),
-        ], ['id' => $itemId])->execute();
-        $stored = $db->createCommand(
-            'SELECT * FROM submission_new_resources WHERE id = :id', [':id' => $itemId]
-        )->queryOne();
         $expected = [[
             'url' => 'https://links.example.test/pending',
             'label' => 'Synthetic pending link',
@@ -242,20 +244,24 @@ class Api114CopyInputsCest extends Api109FunctionalCest
             'start_visibility' => '2027-02-01',
             'end_visibility' => null,
         ]];
-        Assert::assertSame($expected, (new SubmissionInputProjection())->project('new', $stored, 'ebook', null, true)
-            ['copy_inputs']['additional_links']);
-        ksort($expected[0]);
-        Assert::assertSame($expected, PublicationDraftSnapshot::fromNewItem($stored)['copy_inputs']['additional_links']);
-
-        $db->createCommand()->update('submission_new_resources', [
-            'resource_data' => json_encode(['title' => 'Synthetic pending link item', 'links' => []]),
-        ], ['id' => $itemId])->execute();
-        $stored = $db->createCommand(
-            'SELECT * FROM submission_new_resources WHERE id = :id', [':id' => $itemId]
-        )->queryOne();
-        Assert::assertSame([], (new SubmissionInputProjection())->project('new', $stored, 'ebook', null, true)
-            ['copy_inputs']['additional_links']);
-        Assert::assertSame([], PublicationDraftSnapshot::fromNewItem($stored)['copy_inputs']['additional_links']);
+        foreach ([[$pendingLinks, $expected], [[], []]] as $case) {
+            list($links, $expectedLinks) = $case;
+            $db->createCommand()->update('submission_new_resources', [
+                'resource_data' => json_encode(['title' => 'Synthetic pending link item', 'links' => $links]),
+            ], ['id' => $itemId])->execute();
+            $stored = $db->createCommand(
+                'SELECT * FROM submission_new_resources WHERE id = :id', [':id' => $itemId]
+            )->queryOne();
+            Assert::assertSame($expectedLinks, (new SubmissionInputProjection())->project(
+                'new', $stored, 'ebook', null, true
+            )['copy_inputs']['additional_links']);
+            foreach ($expectedLinks as &$link) {
+                ksort($link);
+            }
+            unset($link);
+            Assert::assertSame($expectedLinks, PublicationDraftSnapshot::fromNewItem($stored)
+                ['copy_inputs']['additional_links']);
+        }
     }
 
     public function testOmittedPrimaryVisibilityIsItemOwnedForNewAndLegacyReuseItems(FunctionalTester $I)
