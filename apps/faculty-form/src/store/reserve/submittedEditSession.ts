@@ -3,6 +3,7 @@ import {
   getSubmittedItemChanges,
   SUBMITTED_EDITABLE_ITEM_FIELDS,
 } from '@/handlers/submittedSaveFields';
+import type { SubmittedSaveState } from '@/handlers/submittedSaveOrder';
 import type { CourseItem, CourseReserve, SubmittedBaseline, SubmittedBaselineFolder, SubmittedBaselineItem } from './types';
 
 export type SubmittedEditStatus =
@@ -124,6 +125,33 @@ function sameLayout(left: SubmittedBaseline['layout'], right: SubmittedBaseline[
 
 export function adoptSubmittedServerReserve(serverReserve: CourseReserve): CourseReserve {
   return { ...serverReserve, submittedBaseline: makeSubmittedBaseline(serverReserve) };
+}
+
+export function getSubmittedSaveStates(reserve: CourseReserve): {
+  baseline: SubmittedSaveState;
+  current: SubmittedSaveState;
+} {
+  const baseline = reserve.submittedBaseline;
+  if (!baseline) throw new Error('Submitted save state requires a tracked reserve');
+
+  return {
+    baseline: {
+      courseTitle: baseline.courseTitle,
+      submissionNotes: baseline.submissionNotes ?? null,
+      neededByDate: baseline.neededByDate ?? null,
+      items: baseline.items.map((item) => ({ ...item, id: item.identity, status: 'draft' })),
+      folders: baseline.folders.map((folder) => ({ ...folder, id: folder.identity, itemIds: [...folder.itemIds] })),
+      layout: baseline.layout.map(({ kind, id }) => ({ kind, id })),
+    },
+    current: {
+      courseTitle: reserve.courseTitle,
+      submissionNotes: reserve.submissionNotes ?? null,
+      neededByDate: reserve.neededByDate ?? null,
+      items: reserve.items,
+      folders: reserve.folders,
+      layout: reserve.layout,
+    },
+  };
 }
 
 export function getSubmittedEditStatus(reserve: CourseReserve): SubmittedEditStatus {

@@ -97,3 +97,37 @@ export type SubmittedSavePayload = {
   submission?: SubmittedSaveSubmission;
   operations: SubmittedSaveOperation[];
 };
+
+export type SubmittedSaveItemConflict = {
+  kind: SubmittedSaveItemKind;
+  id: number;
+  title: string;
+  lock: string | null;
+};
+
+export type SubmittedSaveLockedItemConflict = SubmittedSaveItemConflict & {
+  reason: 'edit' | 'delete' | 'move';
+};
+
+export type SubmittedSaveFolderConflict = {
+  folder_id: number;
+  name: string;
+  reason: 'folder_rename' | 'folder_delete';
+  items: SubmittedSaveItemConflict[];
+};
+
+export type SubmittedSaveItemLocked = {
+  error_code: 'item_locked';
+  message: string;
+  reference: string;
+  conflicts: SubmittedSaveLockedItemConflict[];
+  folder_conflicts: SubmittedSaveFolderConflict[];
+};
+
+export type SubmittedSaveOrderStale = {
+  error_code: 'order_stale';
+  message: string;
+  reference: string;
+};
+
+export type SubmittedSaveConflict = SubmittedSaveItemLocked | SubmittedSaveOrderStale;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getSubmittedHeaderChanges } from '@/handlers/submittedSaveFields';
+import { buildSubmittedSave } from '@/handlers/submittedSavePayload';
 import type { BackendSubmission } from './submissionMapping';
 import type { FacultyItemWire } from './facultyItemMapping';
 import { mapSubmissionDetailItem } from './submissionMapping';
@@ -7,10 +8,34 @@ import type { CourseReserve } from './types';
 import {
   adoptSubmittedServerReserve,
   getSubmittedEditStatus,
+  getSubmittedSaveStates,
   refreshSubmittedReserve,
 } from './submittedEditSession';
 
 describe('submitted edit sessions', () => {
+  it('builds B2 save states from the baseline and current reserve content', () => {
+    const tracked = adoptSubmittedServerReserve(mappedServer());
+    const states = getSubmittedSaveStates(tracked);
+    const edited: CourseReserve = {
+      ...tracked,
+      items: tracked.items.map((item) => item.backendItemId === '11'
+        ? { ...item, title: 'Edited title' }
+        : item),
+    };
+    const editedStates = getSubmittedSaveStates(edited);
+    const { submittedBaseline: _baseline, ...untracked } = tracked;
+
+    expect(buildSubmittedSave(states.baseline, states.current)).toEqual({
+      format: 'faculty-save-operations-v1',
+      operations: [],
+    });
+    expect(buildSubmittedSave(editedStates.baseline, editedStates.current)).toEqual({
+      format: 'faculty-save-operations-v1',
+      operations: [{ op: 'change_item', kind: 'new', id: 11, changes: { title: 'Edited title' } }],
+    });
+    expect(() => getSubmittedSaveStates(untracked)).toThrow(/tracked reserve/);
+  });
+
   it('adopts mapped server data and excludes folder expansion from dirty state', () => {
     const server = mappedServer();
     const adopted = adoptSubmittedServerReserve(server);
