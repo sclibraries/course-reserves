@@ -61,11 +61,20 @@ class Api119A2ChecklistWorker
                 return self::holdTasksThenItem($request, $db);
             }
             if ($operation === 'faculty_delete') {
-                $result = (new \app\services\SubmittedSubmissionUpdateService())->update(
-                    $request['submission_id'], ['items' => []]
-                );
+                $username = $db->createCommand(
+                    'SELECT shibboleth_user_id FROM faculty_submissions WHERE submission_id = :id',
+                    [':id' => $request['submission_id']]
+                )->queryScalar();
+                $result = (new \app\services\FacultySaveService())->update($request['submission_id'], [
+                    'username' => $username, 'role' => 'faculty',
+                ], [
+                    'format' => 'faculty-save-operations-v1',
+                    'operations' => [[
+                        'op' => 'delete_item', 'kind' => 'new', 'id' => (int)$request['item_id'],
+                    ]],
+                ]);
                 if (isset($result['status_code'])) {
-                    throw new \yii\web\HttpException($result['status_code'], 'Synthetic faculty edit failed.');
+                    return $result;
                 }
                 return ['deleted' => true];
             }

@@ -69,6 +69,12 @@ class FacultySaveService
                     ]);
                 }
 
+                try {
+                    (new SubmissionOwnershipPolicy())->assertUpdateDoesNotChangeOwnership($payload);
+                } catch (\yii\web\BadRequestHttpException $exception) {
+                    $this->reject(400, ['error' => $exception->getMessage()]);
+                }
+
                 $parsed = FacultySaveOperations::parse($payload);
                 if (isset($parsed['error_code'])) {
                     $this->reject($this->errorFor($parsed['error_code']));

@@ -49,8 +49,10 @@ class Api119HSaveCest extends Api109FunctionalCest
         list($case, $status, $errorCode) = $example[0];
         $submissionId = $case === 'missing_submission' ? -100000 : $this->createSubmission($case);
         $db = \Yii::$app->db;
+        $courseLocked = in_array($case, ['course_locked', 'locked_protected'], true);
+        $protectedField = in_array($case, ['protected_field', 'locked_protected'], true);
 
-        if ($case === 'course_locked') {
+        if ($courseLocked) {
             $db->createCommand()->update('faculty_submissions', [
                 'is_locked' => 1,
                 'locked_at' => '2026-11-30 12:00:00',
@@ -92,18 +94,27 @@ class Api119HSaveCest extends Api109FunctionalCest
                 'op' => 'change_item', 'kind' => 'reuse', 'id' => 1, 'changes' => ['title' => 'Synthetic edit'],
             ]]);
         }
+        if ($protectedField) {
+            $payload = $this->payload([]) + ['shibboleth_user_id' => 'test-protected-owner'];
+        }
 
         $result = (new FacultySaveService())->update($submissionId, [
             'username' => $this->prefix . 'faculty', 'role' => 'faculty',
         ], $payload);
         Assert::assertSame($status, $result['status_code']);
-        if ($case === 'course_locked') {
+        if ($courseLocked) {
             Assert::assertSame([
                 'success' => false,
                 'error' => 'This submission is locked for processing and cannot be edited',
                 'locked_at' => '2026-11-30 12:00:00',
                 'locked_by' => 'synthetic-staff-id',
                 'lock_reason' => 'Synthetic lock reason',
+            ], $result['body']);
+            return;
+        }
+        if ($case === 'protected_field') {
+            Assert::assertSame([
+                'error' => 'Ownership and course identity fields cannot be changed through update.',
             ], $result['body']);
             return;
         }
@@ -381,6 +392,8 @@ class Api119HSaveCest extends Api109FunctionalCest
             'missing submission precedes parse' => [['missing_submission', 404, 'submission_not_found']],
             'course lock precedes parse' => [['course_locked', 423, null]],
             'noneditable status precedes parse' => [['not_editable', 400, null]],
+            'ownership fields precede parse' => [['protected_field', 400, null]],
+            'course lock precedes ownership fields' => [['locked_protected', 423, null]],
             'parser error envelope' => [['invalid_payload', 422, 'payload_format']],
             'root reorder with stale membership is refused' => [['stale_root_reorder', 409, 'order_stale']],
             'foreign item id maps to not found' => [['missing_item', 404, 'item_not_found']],
