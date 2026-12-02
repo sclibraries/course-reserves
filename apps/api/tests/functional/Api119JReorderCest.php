@@ -321,7 +321,7 @@ class Api119JReorderCest extends Api109FunctionalCest
 
         $readyChild = $this->insertSaveNewItem($submissionId, $this->prefix . 'Case', 0, 74);
         $attachedChild = $this->insertSaveReuseItem($submissionId, $sourceId, $this->prefix . 'Case', 1, 73);
-        $unchangedChild = $this->insertSaveNewItem($submissionId, $this->prefix . 'case', 0, 70);
+        $unchangedChild = $this->insertSaveNewItem($submissionId, $this->prefix . 'case', 0, 0);
         $staleVariantChild = $this->insertSaveNewItem($submissionId, $this->prefix . 'case', 9, 71);
         $duplicateChild = $this->insertSaveReuseItem($submissionId, $sourceId, $this->prefix . 'Shared', 8, 72);
         $lockedRoot = $this->firstItemId($submissionId);
@@ -329,6 +329,9 @@ class Api119JReorderCest extends Api109FunctionalCest
         $db->createCommand()->update('submission_new_resources', [
             'display_order' => 4, 'locked_for_faculty_at' => '2026-11-30 12:00:00',
         ], ['id' => $lockedRoot])->execute();
+        $db->createCommand()->update('submission_new_resources', ['updated_at' => '2001-01-01 00:00:00'], [
+            'id' => $unchangedChild,
+        ])->execute();
         $this->makeManuallyReady($readyChild, $bookId);
         $this->attachSyntheticDestination($submissionId, 'reuse', $attachedChild);
         $db->createCommand()->update('faculty_submissions', ['updated_at' => '2001-01-01 00:00:00'], [
@@ -380,6 +383,7 @@ class Api119JReorderCest extends Api109FunctionalCest
         Assert::assertSame(2, (int)$this->itemRow('reuse', $attachedChild)['display_order']);
         Assert::assertSame(2, (int)$this->itemRow('new', $readyChild)['display_order']);
         Assert::assertSame(0, (int)$this->itemRow('new', $unchangedChild)['display_order']);
+        Assert::assertSame('2001-01-01 00:00:00', $this->itemRow('new', $unchangedChild)['updated_at']);
         Assert::assertSame(0, (int)$this->itemRow('new', $staleVariantChild)['display_order']);
         Assert::assertSame(4, (int)$this->itemRow('reuse', $duplicateChild)['display_order']);
         Assert::assertSame(0, (int)$this->itemRow('reuse', $attachedChild)['position_in_folder']);
