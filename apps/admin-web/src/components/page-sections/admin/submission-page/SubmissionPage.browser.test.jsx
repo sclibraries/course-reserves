@@ -123,6 +123,7 @@ describe('SubmissionPage workbench in Chromium', () => {
   ) {
     container = document.createElement('div');
     container.id = 'root';
+    container.style.minHeight = '100vh';
     document.body.appendChild(container);
     root = createRoot(container);
     await act(async () => root.render(
