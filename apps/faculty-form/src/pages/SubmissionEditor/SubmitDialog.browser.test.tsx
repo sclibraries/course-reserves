@@ -73,12 +73,13 @@ describe('SubmitDialog in Chromium', () => {
     document.body.appendChild(container);
     root = createRoot(container);
     await act(async () => root?.render(<DialogHarness isEditingSubmission={isEditingSubmission} confirmSubmit={confirmSubmit} />));
+    const backButton = getByRole(document.body, 'button', { name: 'Back to dashboard' });
     const opener = getByRole(document.body, 'button', {
       name: isEditingSubmission ? 'Update Submission' : 'Submit to Library',
     });
     opener.focus();
     await act(async () => fireEvent.click(opener));
-    return opener;
+    return { opener, backButton };
   };
 
   it.each([
@@ -117,7 +118,7 @@ describe('SubmitDialog in Chromium', () => {
       if (becomesReadOnly) makeReadOnly();
       return { success: false, message };
     });
-    const opener = await render(isEditingSubmission, confirmSubmit);
+    const { opener, backButton } = await render(isEditingSubmission, confirmSubmit);
 
     await act(async () => {
       fireEvent.click(getByRole(document.body, 'button', {
@@ -138,9 +139,7 @@ describe('SubmitDialog in Chromium', () => {
     await expectNoAxeViolations(dialog);
 
     await act(async () => fireEvent.click(getByRole(dialog, 'button', { name: 'Cancel' })));
-    const focusTarget = becomesReadOnly
-      ? getByRole(document.body, 'button', { name: 'Back to dashboard' })
-      : opener;
+    const focusTarget = becomesReadOnly ? backButton : opener;
     await vi.waitFor(() => expect(document.activeElement).toBe(focusTarget));
   });
 });
