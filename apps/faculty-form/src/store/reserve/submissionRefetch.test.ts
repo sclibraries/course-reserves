@@ -173,26 +173,28 @@ describe('submission refocus refresh', () => {
   });
 
   it.each(['details', 'index'] as const)(
-    'ignores a pre-save %s read but applies one started after adoption',
+    'keeps an acknowledged reserve across a stale %s read and applies a later one',
     async (readKind) => {
       const local = adoptSubmittedServerReserve(mapSubmissionDetailItem(backendSubmission({
         course_title: 'Before save',
         unfoldered_items: [backendMaterial(22, 'Before save')],
       })));
-      const omittedFromIndex = readKind === 'index'
-        ? adoptSubmittedServerReserve(mapSubmissionDetailItem(backendSubmission({
-          submission_uuid: 'submission-2',
-          course_code: 'CHEM 102',
-          course_title: 'Before second save',
-          unfoldered_items: [backendMaterial(23, 'Before second save')],
-        })))
-        : undefined;
-      store.setState({ reserves: [local, ...(omittedFromIndex ? [omittedFromIndex] : [])] });
+      store.setState({ reserves: readKind === 'details' ? [local] : [] });
       const staleRead = deferred<Response>();
       const freshRead = deferred<Response>();
-      const fetchMock = vi.fn()
-        .mockReturnValueOnce(staleRead.promise)
-        .mockReturnValueOnce(freshRead.promise);
+      const fetchMock = vi.fn();
+      if (readKind === 'details') {
+        fetchMock.mockReturnValueOnce(staleRead.promise).mockReturnValueOnce(freshRead.promise);
+      } else {
+        fetchMock
+          .mockReturnValueOnce(staleRead.promise)
+          .mockResolvedValueOnce(backendResponse({ course_title: 'Before save' }))
+          .mockResolvedValueOnce(backendResponse({
+            submission_uuid: 'submission-2', course_code: 'CHEM 102', course_title: 'Before second save',
+            unfoldered_items: [backendMaterial(23, 'Before second save')],
+          }))
+          .mockReturnValueOnce(freshRead.promise);
+      }
       vi.stubGlobal('fetch', fetchMock);
       const startRead = () => readKind === 'details'
         ? store.getState().fetchSubmissionDetails('submission-1', true)
@@ -200,11 +202,15 @@ describe('submission refocus refresh', () => {
 
       const readStartedBeforeSave = startRead();
       await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      if (readKind === 'index') {
+        await store.getState().fetchSubmissionDetails('submission-1', true);
+        await store.getState().fetchSubmissionDetails('submission-2', true);
+      }
       store.getState().adoptSavedSubmission('submission-1', backendSubmission({
         course_title: 'Acknowledged save',
         unfoldered_items: [backendMaterial(22, 'Acknowledged save')],
       }));
-      if (omittedFromIndex) {
+      if (readKind === 'index') {
         store.getState().adoptSavedSubmission('submission-2', backendSubmission({
           submission_uuid: 'submission-2',
           course_code: 'CHEM 102',
@@ -212,19 +218,23 @@ describe('submission refocus refresh', () => {
           unfoldered_items: [backendMaterial(23, 'Acknowledged second save')],
         }));
       }
-      staleRead.resolve(backendResponse({
-        course_title: 'Stale response',
-        unfoldered_items: [backendMaterial(22, 'Stale response')],
-      }));
-      await readStartedBeforeSave;
+      staleRead.resolve(readKind === 'details'
+        ? backendResponse({ submission_uuid: 'another-submission', course_title: 'Stale response' })
+        : backendResponse({
+          course_title: 'Stale response',
+          unfoldered_items: [backendMaterial(22, 'Stale response')],
+        }));
+      const staleResult = await readStartedBeforeSave;
 
       expect(store.getState().getReserveById('submission-1')?.courseTitle).toBe('Acknowledged save');
-      if (omittedFromIndex) {
+      if (readKind === 'details') {
+        expect(staleResult?.courseTitle).toBe('Acknowledged save');
+      } else {
         expect(store.getState().getReserveById('submission-2')?.courseTitle).toBe('Acknowledged second save');
       }
 
       const readStartedAfterSave = startRead();
-      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(readKind === 'details' ? 2 : 4));
       freshRead.resolve(backendResponse({
         course_title: 'Later response',
         unfoldered_items: [backendMaterial(22, 'Later response')],

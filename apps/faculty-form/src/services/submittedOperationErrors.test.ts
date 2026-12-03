@@ -87,35 +87,34 @@ afterEach(() => {
   toasterHost?.remove();
   toasterRoot = undefined;
   toasterHost = undefined;
+  vi.unstubAllGlobals();
 });
 
 describe('submitted operation error mapping', () => {
   it.each([
-    [409, 'item_locked', 'recover'],
-    [409, 'order_stale', 'recover'],
-    [409, 'save_contention', 'keep'],
-    [409, 'folder_ambiguous', 'folder-name'],
-    [409, 'folder_name_shared', 'folder-name'],
-    [422, 'folder_name_taken', 'folder-name'],
-    [422, 'unknown_folder', 'refresh'],
-    [422, 'item_read_only', 'refresh'],
-    [422, 'duplicate_reference', 'refresh'],
-    [422, 'payload_format', 'refresh'],
-    [404, 'item_not_found', 'keep'],
-    [423, undefined, 'locked'],
-    [400, undefined, 'refresh-access'],
-    [500, 'unexpected_code', 'generic'],
-  ] as const)('maps %s %s to the %s action', (status, code, action) => {
-    expect(getSubmittedOperationErrorRule(status, code).action).toBe(action);
-    expect(getSubmittedOperationErrorRule(status, code).message).toBeTruthy();
-  });
-
-  it.each([
-    [409, 'folder_ambiguous', 'The library needs to tidy this folder. To change it, send a message.'],
-    [409, 'folder_name_shared', "This folder can't be renamed or deleted because its name is shared. To change it, send a message."],
-    [422, 'folder_name_taken', 'A folder already uses that name. Choose another folder name.'],
-  ] as const)('gives actionable guidance for %s %s', (status, code, message) => {
-    expect(getSubmittedOperationErrorRule(status, code).message).toBe(message);
+    [409, 'item_locked', 'recover', undefined],
+    [409, 'order_stale', 'recover', undefined],
+    [409, 'save_contention', 'keep', undefined],
+    [409, 'folder_ambiguous', 'folder-name', 'The library needs to tidy this folder. To change it, send a message.'],
+    [409, 'folder_name_shared', 'folder-name', "This folder can't be renamed or deleted because its name is shared. To change it, send a message."],
+    [422, 'folder_name_taken', 'folder-name', 'A folder already uses that name. Choose another folder name.'],
+    [422, 'unknown_folder', 'refresh', undefined],
+    [422, 'item_read_only', 'refresh', undefined],
+    [422, 'duplicate_reference', 'refresh', undefined],
+    [422, 'payload_format', 'refresh', undefined],
+    [404, 'item_not_found', 'keep', undefined],
+    [423, undefined, 'locked', undefined],
+    [400, undefined, 'refresh-access', undefined],
+    [500, 'unexpected_code', 'generic', undefined],
+  ] as const)('maps %s %s to the %s action', (status, code, action, expectedMessage) => {
+    const rule = getSubmittedOperationErrorRule(status, code);
+    expect(rule.action).toBe(action);
+    if (rule.action === 'locked') {
+      expect(rule).toEqual({ action: 'locked' });
+    } else {
+      expect(rule.message).toBeTruthy();
+      if (expectedMessage) expect(rule.message).toBe(expectedMessage);
+    }
   });
 
   it('returns the safe plain error shown by the submitted save toast', async () => {
@@ -139,7 +138,7 @@ describe('submitted operation error mapping', () => {
       message: 'Items kept changing. Your changes are still here; try saving again.',
     });
     const toastNode = await waitFor(() => getByRole(document.body, 'listitem'));
-    expect(toastNode.textContent).toContain(returnedMessage);
+    expect(toastNode.querySelector('[data-title]')?.textContent).toBe(returnedMessage);
     expect(toastNode.textContent).toContain('Reference: synthetic-ref-42');
     expect(getAllByRole(document.body, 'listitem')).toHaveLength(1);
   });
@@ -172,7 +171,7 @@ describe('submitted operation error mapping', () => {
     const toastNode = await waitFor(() => getByRole(document.body, 'listitem'));
     expect(toastNode.textContent).toContain('Server title');
     expect(toastNode.textContent).toContain('Reference: synthetic-ref-42');
-    expect(toastNode.textContent).toContain(returnedMessage);
+    expect(toastNode.querySelector('[data-title]')?.textContent).toBe(returnedMessage);
     expect(returnedMessage).toContain('Restored: item "Server title"');
     expect(getAllByRole(document.body, 'listitem')).toHaveLength(1);
   });

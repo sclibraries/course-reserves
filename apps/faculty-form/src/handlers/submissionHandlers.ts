@@ -136,7 +136,7 @@ export const createSubmissionHandlers = (
 
       if (!res.ok) {
         const result = await handleSubmitFailure(res, reserve, payload, getSubmissionErrorMessage);
-        if (result === 'locked') return { success: false, message: 'This submission can no longer be edited' };
+        if (result) return { success: false, message: result };
       }
 
       const result = await res.json();

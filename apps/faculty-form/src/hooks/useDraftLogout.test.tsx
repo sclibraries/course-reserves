@@ -1,6 +1,6 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { getByRole, waitFor } from '@testing-library/dom';
+import { getAllByRole, getByRole, waitFor } from '@testing-library/dom';
 import { Toaster, toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useDraftLogout } from './useDraftLogout';
@@ -114,24 +114,31 @@ describe('useDraftLogout', () => {
     expect(onLogout).not.toHaveBeenCalled();
   });
 
-  it('syncs drafts but blocks logout for dirty submitted work and clears clean submitted flags', async () => {
+  it('keeps submitted changes out of draft syncs and reports draft failures with pending courses', async () => {
     const onLogout = vi.fn();
     const draft = {
       id: 'reserve-draft', courseCode: 'BIO 102', courseTitle: 'Draft Biology', section: '01',
       instructors: 'Synthetic Faculty', term: '2026FA', status: 'draft', items: [], folders: [], layout: [], lastUpdated: 'Dec 1, 2026',
     };
-    const cleanSubmitted = submittedReserve('submission-clean', 'Clean Biology');
     const dirtyBase = submittedReserve('submission-dirty', 'Dirty Biology');
+    const linkedDraft = {
+      ...draft,
+      id: 'reserve-browser',
+      submissionUuid: dirtyBase.id,
+      courseCode: dirtyBase.courseCode,
+      courseTitle: dirtyBase.courseTitle,
+    };
+    const cleanSubmitted = submittedReserve('submission-clean', 'Clean Biology');
     const dirtySubmitted = {
       ...dirtyBase,
       items: dirtyBase.items.map((item) => ({ ...item, title: 'Unsaved Biology' })),
     };
-    useReserveStore.setState({ reserves: [draft, cleanSubmitted, dirtySubmitted] as never });
+    useReserveStore.setState({ reserves: [draft, linkedDraft, cleanSubmitted, dirtySubmitted] as never });
     const draftStore = useDraftStore.getState();
     draftStore.markAsChanged('reserve-draft');
-    draftStore.markAsChanged('submission-dirty');
+    draftStore.markAsChanged('reserve-browser');
     draftStore.markAsChanged('submission-clean');
-    api.syncDraft.mockResolvedValue({ existing: false, submission_uuid: 'draft-server', draft_version: 1 });
+    api.syncDraft.mockRejectedValue({ response: { data: { message: 'Synthetic draft detail', reference_id: 'DRF7K2' } } });
     act(() => root?.render(<Harness onLogout={onLogout} />));
 
     await act(async () => {
@@ -141,13 +148,17 @@ describe('useDraftLogout', () => {
 
     expect(api.syncDraft).toHaveBeenCalledTimes(1);
     expect(api.syncDraft.mock.calls[0][0].id).toBe('reserve-draft');
-    expect(useDraftStore.getState().hasUnsavedChanges['reserve-draft']).toBe(false);
+    expect(useDraftStore.getState().hasUnsavedChanges['reserve-draft']).toBe(true);
+    expect(useDraftStore.getState().hasUnsavedChanges['reserve-browser']).toBe(true);
     expect(useDraftStore.getState().hasUnsavedChanges['submission-clean']).toBe(false);
-    expect(useDraftStore.getState().hasUnsavedChanges['submission-dirty']).toBe(true);
+    expect(useDraftStore.getState().hasChanges('submission-dirty')).toBe(false);
     expect(notify.success).not.toHaveBeenCalled();
     expect(onLogout).not.toHaveBeenCalled();
+    const expectedMessage = "Couldn't save your drafts Unsaved submitted changes for BIO 101 — Dirty Biology. Open it and save your changes, or undo them, before signing out.";
+    expect(notify.error).toHaveBeenCalledWith(expectedMessage, { reference: 'DRF7K2' });
     const toastNode = await waitFor(() => getByRole(document.body, 'listitem'));
-    expect(toastNode.textContent).toContain('BIO 101 — Dirty Biology');
-    expect(toastNode.textContent).toContain('Open it and save your changes, or undo them, before signing out.');
+    expect(toastNode.querySelector('[data-title]')?.textContent).toBe(expectedMessage);
+    expect(toastNode.textContent).toContain('Reference: DRF7K2');
+    expect(getAllByRole(document.body, 'listitem')).toHaveLength(1);
   });
 });

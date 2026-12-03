@@ -118,10 +118,9 @@ export const handleSubmitFailure = async (
   reserve: { id: string },
   attemptedUpdate: Record<string, unknown>,
   getErrorMessage: (response: Response) => Promise<string | Error>
-): Promise<'locked' | void> => {
+): Promise<string | void> => {
   if (response.status === 423) {
-    await handleSubmissionLocked(response, reserve);
-    return 'locked';
+    return handleSubmissionLocked(response, reserve);
   }
 
   const correction = await parseCorrectionRequired(response, attemptedUpdate);
