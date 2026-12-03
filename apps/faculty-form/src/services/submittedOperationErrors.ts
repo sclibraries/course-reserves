@@ -29,8 +29,8 @@ const ERROR_RULES: Record<string, SubmittedOperationErrorRule> = {
   '409:item_locked': { action: 'recover', message: 'Some item changes conflict with updates made by library staff.' },
   '409:order_stale': { action: 'recover', message: 'The submission order changed while you were editing.' },
   '409:save_contention': { action: 'keep', message: 'Items kept changing. Your changes are still here; try saving again.' },
-  '409:folder_ambiguous': { action: 'folder-name', message: 'A folder name is ambiguous. Rename the folder before saving.' },
-  '409:folder_name_shared': { action: 'folder-name', message: 'A folder name is shared. Rename the folder before saving.' },
+  '409:folder_ambiguous': { action: 'folder-name', message: 'The library needs to tidy this folder. To change it, send a message.' },
+  '409:folder_name_shared': { action: 'folder-name', message: "This folder can't be renamed or deleted because its name is shared. To change it, send a message." },
   '422:folder_name_taken': { action: 'folder-name', message: 'A folder already uses that name. Choose another folder name.' },
   '422:unknown_folder': { action: 'refresh', message: 'A folder is no longer available. Reload the submission and review your changes.' },
   '422:item_read_only': { action: 'refresh', message: 'An item can no longer be edited. Reload the submission and review your changes.' },
@@ -85,10 +85,10 @@ async function recoverConflict(
   reserve: CourseReserve,
   message: string,
   reference?: string,
-): Promise<void> {
+): Promise<string> {
   if (!isConflict(body)) {
     notify.error(RECOVERY_FAILURE_MESSAGE, { reference });
-    return;
+    return RECOVERY_FAILURE_MESSAGE;
   }
 
   let serverReserve: CourseReserve | undefined;
@@ -102,35 +102,36 @@ async function recoverConflict(
 
   if (!serverReserve) {
     notify.error(RECOVERY_FAILURE_MESSAGE, { reference });
-    return;
+    return RECOVERY_FAILURE_MESSAGE;
   }
 
   try {
     const result = recoverSubmittedConflict(reserve, serverReserve, body);
     if (result.kind === 'unresolved') {
       notify.error(RECOVERY_FAILURE_MESSAGE, { reference });
-      return;
+      return RECOVERY_FAILURE_MESSAGE;
     }
     useReserveStore.getState().updateReserve(reserve.id, result.reserve);
-    notify.error(conflictMessage(message, result.restored, result.reorder), { reference });
+    const feedback = conflictMessage(message, result.restored, result.reorder);
+    notify.error(feedback, { reference });
+    return feedback;
   } catch {
     notify.error(RECOVERY_FAILURE_MESSAGE, { reference });
+    return RECOVERY_FAILURE_MESSAGE;
   }
 }
 
-export async function handleSubmittedOperationError(response: Response, reserve: CourseReserve): Promise<void> {
+export async function handleSubmittedOperationError(response: Response, reserve: CourseReserve): Promise<string> {
   const body = await readBody(response);
   const errorCode = isRecord(body) && typeof body.error_code === 'string' ? body.error_code : undefined;
   const rule = getSubmittedOperationErrorRule(response.status, errorCode);
   if (rule.action === 'locked') {
-    await handleSubmissionLocked(response, reserve);
-    return;
+    return handleSubmissionLocked(response, reserve);
   }
 
   const feedback = getSafeErrorFeedback(body, rule.message);
   if (rule.action === 'recover') {
-    await recoverConflict(body, reserve, feedback.message, feedback.reference);
-    return;
+    return recoverConflict(body, reserve, feedback.message, feedback.reference);
   }
   if (rule.action === 'refresh-access') {
     try {
@@ -140,4 +141,5 @@ export async function handleSubmittedOperationError(response: Response, reserve:
     }
   }
   notify.error(feedback.message, { reference: feedback.reference });
+  return feedback.message;
 }

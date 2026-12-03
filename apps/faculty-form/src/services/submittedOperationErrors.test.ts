@@ -1,11 +1,12 @@
 import { act, createElement } from 'react';
-import { getByRole, waitFor } from '@testing-library/dom';
+import { getAllByRole, getByRole, waitFor } from '@testing-library/dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Toaster, toast } from 'sonner';
 import type { CourseReserve } from '@/store/reserve/types';
 import { adoptSubmittedServerReserve } from '@/store/reserve/submittedEditSession';
 import { getSubmittedOperationErrorRule, handleSubmittedOperationError } from './submittedOperationErrors';
+import { saveSubmittedOperations } from './submittedOperationSave';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -17,6 +18,16 @@ const store = vi.hoisted(() => ({
 }));
 
 vi.mock('@/store/useReserveStore', () => ({ useReserveStore: { getState: () => store } }));
+vi.mock('@/store/authStore', () => ({ getAuthHeaders: () => ({ Authorization: 'Bearer synthetic-token' }) }));
+vi.mock('@/config/endpoints', () => ({
+  API_ENDPOINTS: {
+    COURSE_RESERVES: {
+      BASE_URL: 'https://api.example.test/backend',
+      FACULTY_SUBMISSION_UPDATE: '/faculty-submission/:uuid',
+    },
+  },
+  DEFAULT_CONFIG: { headers: { Accept: 'application/json' }, timeout: 10000, withCredentials: false },
+}));
 
 const item = (id: string, backendItemId: string, title: string) => ({
   id,
@@ -99,6 +110,40 @@ describe('submitted operation error mapping', () => {
     expect(getSubmittedOperationErrorRule(status, code).message).toBeTruthy();
   });
 
+  it.each([
+    [409, 'folder_ambiguous', 'The library needs to tidy this folder. To change it, send a message.'],
+    [409, 'folder_name_shared', "This folder can't be renamed or deleted because its name is shared. To change it, send a message."],
+    [422, 'folder_name_taken', 'A folder already uses that name. Choose another folder name.'],
+  ] as const)('gives actionable guidance for %s %s', (status, code, message) => {
+    expect(getSubmittedOperationErrorRule(status, code).message).toBe(message);
+  });
+
+  it('returns the safe plain error shown by the submitted save toast', async () => {
+    mountToaster();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      error_code: 'save_contention',
+      message: 'Synthetic server detail',
+      reference: 'synthetic-ref-42',
+    }), { status: 409 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const local = { ...reserve(), courseTitle: 'Ecology updated' };
+    let result: Awaited<ReturnType<typeof saveSubmittedOperations>> | undefined;
+
+    await act(async () => {
+      result = await saveSubmittedOperations(local);
+    });
+    const returnedMessage = result?.success === false ? result.message : '';
+
+    expect(result).toEqual({
+      success: false,
+      message: 'Items kept changing. Your changes are still here; try saving again.',
+    });
+    const toastNode = await waitFor(() => getByRole(document.body, 'listitem'));
+    expect(toastNode.textContent).toContain(returnedMessage);
+    expect(toastNode.textContent).toContain('Reference: synthetic-ref-42');
+    expect(getAllByRole(document.body, 'listitem')).toHaveLength(1);
+  });
+
   it('fetches the server copy, recovers D1 edits, and shows the restored title and reference by role', async () => {
     mountToaster();
     const localServer = reserve();
@@ -112,7 +157,10 @@ describe('submitted operation error mapping', () => {
       return server;
     });
 
-    await act(async () => handleSubmittedOperationError(conflictResponse('item_locked'), local));
+    let returnedMessage = '';
+    await act(async () => {
+      returnedMessage = await handleSubmittedOperationError(conflictResponse('item_locked'), local);
+    });
 
     expect(store.fetchSubmissionDetails).toHaveBeenCalledWith('submission-1', true, expect.objectContaining({
       onServerReserveFetched: expect.any(Function),
@@ -124,6 +172,9 @@ describe('submitted operation error mapping', () => {
     const toastNode = await waitFor(() => getByRole(document.body, 'listitem'));
     expect(toastNode.textContent).toContain('Server title');
     expect(toastNode.textContent).toContain('Reference: synthetic-ref-42');
+    expect(toastNode.textContent).toContain(returnedMessage);
+    expect(returnedMessage).toContain('Restored: item "Server title"');
+    expect(getAllByRole(document.body, 'listitem')).toHaveLength(1);
   });
 
   it('keeps local work and reports when the recovery read fails', async () => {

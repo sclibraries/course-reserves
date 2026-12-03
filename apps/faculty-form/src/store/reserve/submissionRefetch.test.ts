@@ -172,6 +172,69 @@ describe('submission refocus refresh', () => {
     expect(refreshed?.submittedBaseline?.items[0].title).toBe('Server title');
   });
 
+  it.each(['details', 'index'] as const)(
+    'ignores a pre-save %s read but applies one started after adoption',
+    async (readKind) => {
+      const local = adoptSubmittedServerReserve(mapSubmissionDetailItem(backendSubmission({
+        course_title: 'Before save',
+        unfoldered_items: [backendMaterial(22, 'Before save')],
+      })));
+      const omittedFromIndex = readKind === 'index'
+        ? adoptSubmittedServerReserve(mapSubmissionDetailItem(backendSubmission({
+          submission_uuid: 'submission-2',
+          course_code: 'CHEM 102',
+          course_title: 'Before second save',
+          unfoldered_items: [backendMaterial(23, 'Before second save')],
+        })))
+        : undefined;
+      store.setState({ reserves: [local, ...(omittedFromIndex ? [omittedFromIndex] : [])] });
+      const staleRead = deferred<Response>();
+      const freshRead = deferred<Response>();
+      const fetchMock = vi.fn()
+        .mockReturnValueOnce(staleRead.promise)
+        .mockReturnValueOnce(freshRead.promise);
+      vi.stubGlobal('fetch', fetchMock);
+      const startRead = () => readKind === 'details'
+        ? store.getState().fetchSubmissionDetails('submission-1', true)
+        : store.getState().fetchSubmissions(true).then(() => store.getState().getReserveById('submission-1'));
+
+      const readStartedBeforeSave = startRead();
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      store.getState().adoptSavedSubmission('submission-1', backendSubmission({
+        course_title: 'Acknowledged save',
+        unfoldered_items: [backendMaterial(22, 'Acknowledged save')],
+      }));
+      if (omittedFromIndex) {
+        store.getState().adoptSavedSubmission('submission-2', backendSubmission({
+          submission_uuid: 'submission-2',
+          course_code: 'CHEM 102',
+          course_title: 'Acknowledged second save',
+          unfoldered_items: [backendMaterial(23, 'Acknowledged second save')],
+        }));
+      }
+      staleRead.resolve(backendResponse({
+        course_title: 'Stale response',
+        unfoldered_items: [backendMaterial(22, 'Stale response')],
+      }));
+      await readStartedBeforeSave;
+
+      expect(store.getState().getReserveById('submission-1')?.courseTitle).toBe('Acknowledged save');
+      if (omittedFromIndex) {
+        expect(store.getState().getReserveById('submission-2')?.courseTitle).toBe('Acknowledged second save');
+      }
+
+      const readStartedAfterSave = startRead();
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      freshRead.resolve(backendResponse({
+        course_title: 'Later response',
+        unfoldered_items: [backendMaterial(22, 'Later response')],
+      }));
+      await readStartedAfterSave;
+
+      expect(store.getState().getReserveById('submission-1')?.courseTitle).toBe('Later response');
+    },
+  );
+
   it('does not fetch or replace local-only drafts', async () => {
     const localDraft = buildReserve({ id: 'reserve-local' });
     store.setState({ reserves: [localDraft] });
@@ -245,6 +308,12 @@ function backendResponse(overrides: Partial<BackendSubmission> = {}): Response {
       items: [backendSubmission(overrides)],
     }),
   } as Response;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((resolvePromise) => { resolve = resolvePromise; });
+  return { promise, resolve };
 }
 
 function makeLocalStorageMock() {

@@ -5,6 +5,15 @@ import { readAllSubmissions } from '@/services/api/facultySubmissionsApi';
 import { mapSubmissionDetailItem, mapSubmissionIndexItem } from './submissionMapping';
 import type { BackendSubmission } from './submissionMapping';
 
+const submissionSaveSequences = new Map<string, number>();
+
+const getSubmissionSaveSequence = (submissionId: string) => submissionSaveSequences.get(submissionId) ?? 0;
+
+const readStartedBeforeSave = (submissionId: string, sequencesAtStart: Map<string, number>) => (
+  sequencesAtStart.has(submissionId)
+  && sequencesAtStart.get(submissionId) !== getSubmissionSaveSequence(submissionId)
+);
+
 const readPage = async (url: string) => {
   const { getAuthHeaders } = await import('../authStore');
   const response = await fetch(url, {
@@ -18,9 +27,10 @@ const readPage = async (url: string) => {
 export const createSubmissionFetchSlice: ReserveSlice<
   'fetchSubmissions' | 'fetchSubmissionDetails' | 'adoptSavedSubmission'
 > = (set, get) => ({
-  adoptSavedSubmission: (reserveId, response) => set((state) => {
-    const current = state.reserves.find((reserve) => reserve.id === reserveId);
-    if (!current) return state;
+  adoptSavedSubmission: (reserveId, response) => {
+    const current = get().reserves.find((reserve) => reserve.id === reserveId);
+    if (!current) return;
+    submissionSaveSequences.set(reserveId, getSubmissionSaveSequence(reserveId) + 1);
 
     const adopted = adoptSubmittedServerReserve({
       ...mapSubmissionDetailItem(response),
@@ -28,12 +38,16 @@ export const createSubmissionFetchSlice: ReserveSlice<
       proxyCanEdit: current.proxyCanEdit,
       assigneeStaffUserId: current.assigneeStaffUserId,
     });
-    return {
+    set((state) => ({
       reserves: state.reserves.map((reserve) => reserve.id === reserveId ? adopted : reserve),
-    };
-  }),
+    }));
+  },
 
   fetchSubmissions: async (silent = false) => {
+    const sequencesAtStart = new Map(get().reserves.map((reserve) => [
+      reserve.id,
+      getSubmissionSaveSequence(reserve.id),
+    ]));
     if (!silent) set({ loading: true, error: null });
 
     try {
@@ -49,12 +63,20 @@ export const createSubmissionFetchSlice: ReserveSlice<
           reserve.id.startsWith('reserve-') &&
           (!reserve.submissionUuid || !serverIds.has(reserve.submissionUuid))
         ));
-        const refreshedServerReserves = backendReserves.map((serverReserve) => (
-          serverReserve.status === 'draft'
-            ? serverReserve
-            : refreshSubmittedReserve(localById.get(serverReserve.id), serverReserve).reserve
+        const refreshedServerReserves = backendReserves
+          .map((serverReserve) => {
+            if (readStartedBeforeSave(serverReserve.id, sequencesAtStart)) {
+              return localById.get(serverReserve.id);
+            }
+            return serverReserve.status === 'draft'
+              ? serverReserve
+              : refreshSubmittedReserve(localById.get(serverReserve.id), serverReserve).reserve;
+          })
+          .filter((reserve): reserve is CourseReserve => reserve !== undefined);
+        const omittedAcknowledgedReserves = (state.reserves || []).filter((reserve) => (
+          readStartedBeforeSave(reserve.id, sequencesAtStart) && !serverIds.has(reserve.id)
         ));
-        const merged = [...localDrafts, ...refreshedServerReserves];
+        const merged = [...localDrafts, ...refreshedServerReserves, ...omittedAcknowledgedReserves];
         const hasChanged = JSON.stringify(state.reserves) !== JSON.stringify(merged);
         if (!hasChanged && silent) return state;
         return { reserves: merged, loading: false, error: null };
@@ -77,6 +99,7 @@ export const createSubmissionFetchSlice: ReserveSlice<
       if (submissionId.startsWith('reserve-')) {
         return get().reserves.find((item) => item.id === submissionId) || null;
       }
+      const saveSequenceAtStart = getSubmissionSaveSequence(submissionId);
 
       const submissions = await readAllSubmissions(readPage);
       const submission = submissions.find((item) => (
@@ -85,6 +108,9 @@ export const createSubmissionFetchSlice: ReserveSlice<
       if (!submission) {
         console.error('Submission not found:', submissionId);
         return null;
+      }
+      if (saveSequenceAtStart !== getSubmissionSaveSequence(submissionId)) {
+        return get().reserves.find((item) => item.id === submissionId) ?? null;
       }
 
       console.log('📦 Fetched submission details:', submission);

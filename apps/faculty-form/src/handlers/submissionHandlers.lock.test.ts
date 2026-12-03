@@ -49,7 +49,10 @@ describe('confirmSubmit on 423', () => {
       { status: 423, headers: { 'Content-Type': 'application/json' } }
     )));
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
 
   it('applies lock state, toasts once, and does not navigate', async () => {
     const navigate = vi.fn();
@@ -67,6 +70,7 @@ describe('confirmSubmit on 423', () => {
 
   it('clears the persisted draft on a 423 lock conflict', async () => {
     useDraftStore.getState().setDraft('sub-1', { uuid: 'sub-1' } as never);
+    const deleteDraft = vi.spyOn(useDraftStore.getState(), 'deleteDraft');
     const navigate = vi.fn();
     const handlers = createSubmissionHandlers(navigate, reserve, organized, vi.fn());
     handlers.confirmSubmit(false);
@@ -75,6 +79,7 @@ describe('confirmSubmit on 423', () => {
       expect(r.isLocked).toBe(true);
     });
     expect(useDraftStore.getState().getDraft('sub-1')).toBeUndefined();
+    expect(deleteDraft).toHaveBeenCalledTimes(1);
   });
 
   it('opens correction state for API-033 and keeps the proposed draft', async () => {

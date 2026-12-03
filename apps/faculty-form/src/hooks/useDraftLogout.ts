@@ -3,6 +3,8 @@ import { getSafeErrorFeedback, notify } from '@/services/notify';
 import { buildSubmissionPayload } from '@/handlers/submissionPayload';
 import { syncDraft } from '@/services/api/facultyDraftApi';
 import { useDraftStore } from '@/store/draftStore';
+import { getSubmittedEditStatus } from '@/store/reserve/submittedEditSession';
+import type { CourseReserve } from '@/store/reserve/types';
 import { useReserveStore } from '@/store/useReserveStore';
 
 export function useDraftLogout(onLogout: () => void) {
@@ -14,10 +16,21 @@ export function useDraftLogout(onLogout: () => void) {
       const draftStore = useDraftStore.getState();
       const reserveIds = Object.keys(draftStore.hasUnsavedChanges)
         .filter((id) => draftStore.hasUnsavedChanges[id]);
+      let reserveWithUnsavedSubmittedChanges: CourseReserve | undefined;
 
       for (const reserveId of reserveIds) {
         const reserve = useReserveStore.getState().getReserveById(reserveId);
         if (!reserve) continue;
+        if (reserve.status !== 'draft') {
+          const editStatus = getSubmittedEditStatus(reserve);
+          if (editStatus.kind === 'tracked' && editStatus.isDirty) {
+            reserveWithUnsavedSubmittedChanges ??= reserve;
+          } else {
+            draftStore.markAsSaved(reserveId);
+          }
+          continue;
+        }
+
         const result = await syncDraft(reserve, buildSubmissionPayload(reserve));
         if (result.existing) throw new Error('A server draft already exists for this course');
         useReserveStore.getState().updateReserve(reserveId, {
@@ -26,6 +39,11 @@ export function useDraftLogout(onLogout: () => void) {
         });
         draftStore.setLastSaveTime(reserveId, new Date());
         draftStore.markAsSaved(reserveId);
+      }
+
+      if (reserveWithUnsavedSubmittedChanges) {
+        notify.error(`${reserveWithUnsavedSubmittedChanges.courseCode} — ${reserveWithUnsavedSubmittedChanges.courseTitle}: Open it and save your changes, or undo them, before signing out.`);
+        return;
       }
 
       notify.success('All changes saved');
