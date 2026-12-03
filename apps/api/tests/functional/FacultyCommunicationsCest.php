@@ -266,8 +266,7 @@ class FacultyCommunicationsCest extends BaseFunctionalCest
 
     private function sendRequest(FunctionalTester $I, $method, $route, array $routeParams = [], array $payload = [])
     {
-        $url = \Yii::$app->urlManager->createUrl(array_merge([$route], $routeParams));
-        $I->sendJsonRequest($method, $url, $payload);
+        $I->sendJsonRequest($method, $route, $payload, $routeParams);
     }
 
     private function assertFacultyThreadOnlyContainsVisibleMessages(array $messages)

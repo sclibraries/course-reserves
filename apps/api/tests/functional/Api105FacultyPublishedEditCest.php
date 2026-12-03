@@ -56,11 +56,11 @@ class Api105FacultyPublishedEditCest extends BaseFunctionalCest
 
         $staffActor = ['username' => 'test-api105-ready-staff', 'role' => 'staff'];
         $claim = (new \app\services\ItemClaimService())->claim('new', $this->itemId, $staffActor);
-        Assert::assertSame(200, $claim['status_code']);
+        Assert::assertSame(200, $claim['status']);
         $ready = (new \app\services\SubmissionPublicationStateService())->markReady(
             'new', $this->itemId, $staffActor, 'Synthetic API-105 ready item'
         );
-        Assert::assertSame(200, $ready['status_code']);
+        Assert::assertSame(200, $ready['status']);
         (new \app\services\SubmissionPublicationStateMigrationReconciler($db))->reconcile();
 
         $state = $this->publicationState();

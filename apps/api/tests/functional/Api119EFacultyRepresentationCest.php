@@ -90,7 +90,8 @@ class Api119EFacultyRepresentationCest extends Api109FunctionalCest
         $view = $this->facultyRequest(
             $I,
             'GET',
-            \Yii::$app->urlManager->createUrl(['faculty-submission/view', 'id' => $indexed['submission_uuid']])
+            'faculty-submission/view',
+            ['id' => $indexed['submission_uuid']]
         );
         $this->assertNoWorkflowAssignmentRead();
         $this->assertNoWriteOrLockQueries();
@@ -111,10 +112,8 @@ class Api119EFacultyRepresentationCest extends Api109FunctionalCest
         $saved = $this->facultyRequest(
             $I,
             'PUT',
-            \Yii::$app->urlManager->createUrl([
-                'faculty-submission/update',
-                'id' => $indexed['submission_uuid'],
-            ]),
+            'faculty-submission/update',
+            ['id' => $indexed['submission_uuid']],
             [
                 'format' => 'faculty-save-operations-v1',
                 'operations' => [],
@@ -208,11 +207,8 @@ class Api119EFacultyRepresentationCest extends Api109FunctionalCest
         $response = $this->facultyRequest(
             $I,
             'GET',
-            \Yii::$app->urlManager->createUrl([
-                'faculty-submission/index',
-                'per-page' => 1,
-                'page' => $page,
-            ])
+            'faculty-submission/index',
+            ['per-page' => 1, 'page' => $page]
         );
         $reads = array_values(array_filter(Api119A2FailingCommand::queries(), function ($sql) {
             return preg_match('/^\\s*SELECT\\b/i', $sql)
@@ -281,14 +277,10 @@ class Api119EFacultyRepresentationCest extends Api109FunctionalCest
         )->queryScalar();
     }
 
-    private function facultyRequest(FunctionalTester $I, $method, $url, ?array $payload = null)
+    private function facultyRequest(FunctionalTester $I, $method, $route, array $routeParams = [], ?array $payload = null)
     {
         $I->haveHttpHeader('Authorization', 'Bearer ' . $this->facultyToken());
-        if ($payload === null) {
-            $I->sendJsonRequest($method, $url);
-        } else {
-            $I->sendJsonRequest($method, $url, $payload);
-        }
+        $I->sendJsonRequest($method, $route, $payload ?: [], $routeParams);
         $I->seeResponseCodeIs(200);
         return $this->response($I);
     }

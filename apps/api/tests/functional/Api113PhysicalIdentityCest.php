@@ -318,11 +318,11 @@ class Api113PhysicalIdentityCest extends Api109FunctionalCest
         ], ['id' => $itemId])->execute();
         $staffActor = ['username' => $this->prefix . 'ready-staff', 'role' => 'staff'];
         $claim = (new \app\services\ItemClaimService())->claim('new', $itemId, $staffActor);
-        Assert::assertSame(200, $claim['status_code']);
+        Assert::assertSame(200, $claim['status']);
         $ready = (new \app\services\SubmissionPublicationStateService())->markReady(
             'new', $itemId, $staffActor, 'Synthetic API-113 ready item'
         );
-        Assert::assertSame(200, $ready['status_code']);
+        Assert::assertSame(200, $ready['status']);
         $beforeItem = $db->createCommand(
             'SELECT * FROM submission_new_resources WHERE id = :id', [':id' => $itemId]
         )->queryOne();

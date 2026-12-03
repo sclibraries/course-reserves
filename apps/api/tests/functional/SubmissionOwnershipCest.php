@@ -249,10 +249,20 @@ class SubmissionOwnershipCest extends BaseFunctionalCest
         );
         $I->seeResponseCodeIs(200);
         $submission = $this->findSubmission('proxy-edit');
-        $itemId = (int)\Yii::$app->db->createCommand(
-            'SELECT id FROM submission_new_resources WHERE submission_id = :id ORDER BY id LIMIT 1',
-            [':id' => $submission['submission_id']]
+        $db = \Yii::$app->db;
+        $materialTypeId = (int)$db->createCommand(
+            'SELECT material_type_id FROM material_types WHERE name = "book" LIMIT 1'
         )->queryScalar();
+        $db->createCommand()->insert('submission_new_resources', [
+            'submission_id' => $submission['submission_id'],
+            'material_type_id' => $materialTypeId,
+            'resource_data' => json_encode([
+                'title' => 'Original proxy edit title', 'authors' => 'Synthetic Author', 'materialType' => 'book',
+            ]),
+            'item_status' => 'pending',
+            'display_order' => 1,
+        ])->execute();
+        $itemId = (int)$db->getLastInsertID();
 
         $I->haveHttpHeader('Authorization', 'Bearer ' . $this->mockLogin('ownership-proxy-editing'));
         $I->sendJsonRequest('PUT', 'faculty-submission/update', $this->savePayload([[

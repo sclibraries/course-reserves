@@ -127,11 +127,11 @@ class FacultySubmissionItemLocksCest extends Api109FunctionalCest
         $this->setItem($itemId, $title, $folderName, $position);
         $actor = ['username' => $this->prefix . 'staff', 'role' => 'staff'];
         $claim = (new \app\services\ItemClaimService())->claim('new', $itemId, $actor);
-        Assert::assertSame(200, $claim['status_code']);
+        Assert::assertSame(200, $claim['status']);
         $ready = (new \app\services\SubmissionPublicationStateService())->markReady(
             'new', $itemId, $actor, 'Synthetic API-119H6 ready item'
         );
-        Assert::assertSame(200, $ready['status_code']);
+        Assert::assertSame(200, $ready['status']);
         Assert::assertNotEmpty($this->itemRow($itemId)['locked_for_faculty_at']);
         return $itemId;
     }
