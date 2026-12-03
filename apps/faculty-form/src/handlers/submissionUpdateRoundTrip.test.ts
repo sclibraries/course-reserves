@@ -340,6 +340,10 @@ describe('submitted item load and payload round-trip', () => {
 
   it('replaces a server draft with complete faculty-safe items and keeps create payload fields', async () => {
     const submission = backendSubmission('draft');
+    const ebook = submission.folders?.flatMap((folder) => folder.items || []).find((item) => item.id === 601);
+    if (!ebook) throw new Error('Missing synthetic Ebook fixture');
+    ebook.material_type = 'ebook';
+    ebook.assignedPages = '12-16';
     api.get.mockResolvedValue({ data: { items: [submission], meta: { totalCount: 1 } } });
     const staleReserve: CourseReserve = {
       id: 'reserve-local',
@@ -395,8 +399,13 @@ describe('submitted item load and payload round-trip', () => {
         'material-new-602', 'material-new-603', 'material-new-601', 'material-new-604', 'material-new-605',
       ]);
       expect.soft(replacement.folders[0].itemIds).toEqual(['material-new-602', 'material-new-603', 'material-new-601']);
+      expect(replacement.items.find((item) => item.backendItemId === '601'))
+        .toMatchObject({ materialType: 'ebook', assignedPages: '12-16' });
 
       const payload = JSON.parse(JSON.stringify(buildSubmissionPayload(replacement, false)));
+      expect(payload.resources.find((row: { resource_data: { id: string } }) => (
+        row.resource_data.id === 'material-new-601'
+      ))?.assignedPages).toBe('12-16');
       for (const spec of specs) {
         const resource = payload.resources.find((candidate: { resource_data: { id: string } }) => (
           candidate.resource_data.id === `material-new-${spec.id}`
@@ -470,8 +479,67 @@ describe('submitted item load and payload round-trip', () => {
     expect(clonedReuse).toMatchObject({ is_reuse: true, source_folio_instance_id: 'source-folio-602' });
   });
 
+  it.each([
+    {
+      description: 'a journal edit',
+      editedJournal: 'Edited Synthetic Journal',
+      savedJournal: 'Edited Synthetic Journal',
+      expectedChange: 'Edited Synthetic Journal',
+      reloadedJournal: 'Edited Synthetic Journal',
+    },
+    {
+      description: 'an explicit journal clear',
+      editedJournal: '',
+      savedJournal: null,
+      expectedChange: null,
+      reloadedJournal: '',
+    },
+  ])('round-trips $description as an operation and sends nothing on the second save', async ({
+    editedJournal, savedJournal, expectedChange, reloadedJournal,
+  }) => {
+    const setJournal = (journalTitle: string | null): BackendSubmission => ({
+      ...submittedSaveContract.response,
+      folders: submittedSaveContract.response.folders.map((entry) => ({
+        ...entry,
+        items: entry.items.map((item) => item.id === 301 ? { ...item, journalTitle } : item),
+      })),
+    });
+    const loaded = adoptSubmittedServerReserve(mapSubmissionDetailItem(setJournal('Original Synthetic Journal')));
+    const edited: CourseReserve = {
+      ...loaded,
+      items: loaded.items.map((item) => item.backendItemId === '301'
+        ? { ...item, journalTitle: editedJournal }
+        : item),
+    };
+    const savedResponse = setJournal(savedJournal);
+    useReserveStore.setState({ reserves: [edited] });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => savedResponse });
+    vi.stubGlobal('fetch', fetchMock);
+    const handlers = createSubmissionHandlers(vi.fn(), edited, organizedContent(edited), vi.fn());
+
+    await expect(handlers.confirmSubmit(false)).resolves.toEqual({ success: true });
+
+    const [, request] = fetchMock.mock.calls[0];
+    const body = JSON.parse(String((request as RequestInit).body));
+    expect(body.operations).toEqual([{
+      op: 'change_item',
+      kind: 'new',
+      id: 301,
+      changes: { journalTitle: expectedChange },
+    }]);
+    const reloaded = useReserveStore.getState().getReserveById(edited.id);
+    expect(reloaded?.items.find((item) => item.backendItemId === '301')?.journalTitle).toBe(reloadedJournal);
+
+    await expect(createSubmissionHandlers(vi.fn(), reloaded!, organizedContent(reloaded!), vi.fn())
+      .confirmSubmit(false)).resolves.toEqual({ success: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('round-trips mixed operations against the presented response contract before cleanup and navigation', async () => {
     const response = submittedSaveContract.response;
+    expect(response.submission_uuid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    expect(response.folders[0].items.map(({ position, display_order }) => [position, display_order]))
+      .toEqual([[0, 0], [1, 0], [2, 0]]);
     const createdResponseItem = response.folders.flatMap((entry) => entry.items).find((item) => item.id === 303);
     const movedResponseItem = response.folders.flatMap((entry) => entry.items).find((item) => item.id === 302);
     if (!createdResponseItem || !movedResponseItem) throw new Error('Missing synthetic contract items');
@@ -498,6 +566,7 @@ describe('submitted item load and payload round-trip', () => {
       access: 'proxy',
       proxyCanEdit: true,
       canEdit: true,
+      assigneeStaffUserId: 'synthetic-editing-proxy-assignee',
     });
     const folder = loaded.folders[0];
     const createdItem: CourseItem = {
@@ -556,7 +625,7 @@ describe('submitted item load and payload round-trip', () => {
     const adopted = useReserveStore.getState().getReserveById(reserve.id);
     const [url, request] = fetchMock.mock.calls[0];
     const body = JSON.parse(String((request as RequestInit).body));
-    expect(url).toBe('https://api.test/faculty-submission/synthetic-submission-1');
+    expect(url).toBe(`https://api.test/faculty-submission/${response.submission_uuid}`);
     expect((request as RequestInit).method).toBe('PUT');
     expect(body).toEqual(submittedSaveContract.request);
     expect(events).toEqual(['toast', 'navigate']);
@@ -569,6 +638,12 @@ describe('submitted item load and payload round-trip', () => {
     expect(baselineAtToast).toEqual(expectedBaseline);
     expect(itemIdsAtToast).toEqual(['material-new-303', 'material-new-301', 'material-new-302']);
     expect(adopted?.folders[0].itemIds).toEqual(['material-new-303', 'material-new-301', 'material-new-302']);
+    expect(adopted).toMatchObject({
+      access: 'proxy',
+      proxyCanEdit: true,
+      canEdit: true,
+      assigneeStaffUserId: 'synthetic-editing-proxy-assignee',
+    });
     expect(notify.success).toHaveBeenCalledWith('Submitted changes saved');
 
     const secondHandlers = createSubmissionHandlers(navigate, adopted!, organizedContent(adopted!), vi.fn());

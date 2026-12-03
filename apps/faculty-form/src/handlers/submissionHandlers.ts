@@ -46,8 +46,7 @@ export const createSubmissionHandlers = (
     try {
       const editStatus = getSubmittedEditStatus(reserve);
       if (editStatus.kind !== 'draft') {
-        if (editStatus.kind !== 'tracked' || isSubmissionReadOnly(reserve) ||
-          (reserve.access === 'proxy' && reserve.proxyCanEdit === false)) {
+        if (editStatus.kind !== 'tracked' || isSubmissionReadOnly(reserve)) {
           return { success: false, message: 'This submission is read-only.' };
         }
 
@@ -55,9 +54,13 @@ export const createSubmissionHandlers = (
         if (!result.success) return result;
         if (!result.saved) return { success: true };
 
-        useAddedMaterialsVisitStore.getState().clear(reserve.id);
-        useDraftStore.getState().deleteDraft(reserve.id);
-        navigate(`/submission/${reserve.id}?refresh=true`);
+        try {
+          useAddedMaterialsVisitStore.getState().clear(reserve.id);
+          useDraftStore.getState().deleteDraft(reserve.id);
+          navigate(`/submission/${reserve.id}?refresh=true`);
+        } catch {
+          // A local cleanup failure cannot undo the acknowledged server save.
+        }
         return { success: true };
       }
 
@@ -68,7 +71,6 @@ export const createSubmissionHandlers = (
         return { success: false, message };
       }
 
-      const submissionPayload = buildSubmissionPayload(reserve, emailConfirmation, organizedContent);
       if (draftActions && shouldSubmitAsDraft(reserve, draftActions.hasUnsavedChanges || false)) {
         const submissionUuid = await draftActions.submitDraft(emailConfirmation);
         if (!submissionUuid) {
@@ -91,7 +93,7 @@ export const createSubmissionHandlers = (
       }
 
       const url = `${API_ENDPOINTS.COURSE_RESERVES.BASE_URL}${API_ENDPOINTS.COURSE_RESERVES.FACULTY_SUBMISSION_SUBMIT_COMPLETE}`;
-      const payload = submissionPayload;
+      const payload = buildSubmissionPayload(reserve, emailConfirmation, organizedContent);
 
       const res = await fetch(url, {
         method: 'POST',
@@ -110,11 +112,7 @@ export const createSubmissionHandlers = (
       }
 
       const result = await res.json();
-      const submissionUuid = result?.submission?.submission_uuid ||
-        result?.data?.submission_uuid ||
-        result?.submission_uuid ||
-        result?.uuid ||
-        reserve.id;
+      const submissionUuid = result.submission.submission_uuid;
 
       notify.success(result?.success ? 'Submission submitted' : 'Submission sent');
 

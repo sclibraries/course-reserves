@@ -62,7 +62,7 @@
     ]
   },
   "response": {
-    "submission_uuid": "synthetic-submission-1",
+    "submission_uuid": "a8bcb1d9-4a31-4e7d-8c6d-e14cb2dd0917",
     "course_code": "SYN 101",
     "course_title": "Synthetic Course",
     "section": "01",
@@ -142,7 +142,7 @@
             "folder_id": 901,
             "folder_name": "Week 1",
             "position": 1,
-            "display_order": 1,
+            "display_order": 0,
             "is_reuse": false,
             "status": "pending",
             "title": "First existing item",
@@ -187,7 +187,7 @@
             "folder_id": 901,
             "folder_name": "Week 1",
             "position": 2,
-            "display_order": 2,
+            "display_order": 0,
             "is_reuse": false,
             "status": "pending",
             "title": "Moved existing item",

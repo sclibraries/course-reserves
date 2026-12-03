@@ -429,7 +429,7 @@ describe('createSubmissionHandlers', () => {
   it.each([
     { description: 'an untracked request', kind: 'untracked' },
     { description: 'a locked request', kind: 'locked' },
-    { description: 'a view-only proxy request', kind: 'proxy' },
+    { description: 'an unlocked proxy request with no edit permission', kind: 'proxy' },
   ])('does not submit $description', async ({ kind }) => {
     const { createSubmissionHandlers } = await import('./submissionHandlers');
     const { saveSubmittedOperations } = await import('@/services/submittedOperationSave');
@@ -440,7 +440,7 @@ describe('createSubmissionHandlers', () => {
     } else if (kind === 'locked') {
       blocked = { ...reserve, isLocked: true, canEdit: true };
     } else {
-      blocked = { ...reserve, access: 'proxy', proxyCanEdit: false, canEdit: true };
+      blocked = { ...reserve, access: 'proxy', proxyCanEdit: false, isLocked: false, canEdit: false };
     }
     const handlers = createSubmissionHandlers(vi.fn(), blocked, organizedContent, vi.fn());
 
@@ -448,6 +448,31 @@ describe('createSubmissionHandlers', () => {
 
     expect(saveSubmittedOperations).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps an acknowledged operations save successful when draft cleanup throws', async () => {
+    const { createSubmissionHandlers } = await import('./submissionHandlers');
+    const { saveSubmittedOperations } = await import('@/services/submittedOperationSave');
+    const { notify } = await import('@/services/notify');
+    const { useDraftStore } = await import('@/store/draftStore');
+    const { reserve, organizedContent } = trackedReserve('submitted');
+    const navigate = vi.fn();
+
+    vi.spyOn(useDraftStore.getState(), 'deleteDraft').mockImplementation(() => {
+      throw new Error('Synthetic local cleanup failure');
+    });
+    vi.mocked(saveSubmittedOperations).mockImplementation(async () => {
+      notify.success('Submitted changes saved');
+      return { success: true, saved: true };
+    });
+
+    const handlers = createSubmissionHandlers(navigate, reserve, organizedContent, vi.fn());
+
+    await expect(handlers.confirmSubmit(false)).resolves.toEqual({ success: true });
+
+    expect(notify.success).toHaveBeenCalledTimes(1);
+    expect(notify.error).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
   });
 
   it('adds acting_for_faculty_id to a new submission only at the top level', async () => {
