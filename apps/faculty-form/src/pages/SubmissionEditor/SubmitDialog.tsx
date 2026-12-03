@@ -26,7 +26,7 @@ export default function SubmitDialog({
   emailConfirmation,
   setEmailConfirmation,
 }: SubmitDialogProps) {
-  const { reserve, isEditingSubmission, submissionHandlers, isReadOnly, submitButtonRef } = useSubmissionEditorContext();
+  const { reserve, isEditingSubmission, submissionHandlers, isReadOnly, submitButtonRef, backButtonRef } = useSubmissionEditorContext();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -62,9 +62,7 @@ export default function SubmitDialog({
       <AlertDialogContent onCloseAutoFocus={(event) => {
         event.preventDefault();
         const opener = submitButtonRef.current;
-        const fallback = opener?.closest('header')
-          ?.querySelector<HTMLButtonElement>('[aria-label="Back to dashboard"]:not(:disabled)');
-        (opener?.disabled ? fallback : opener)?.focus();
+        (opener && !opener.disabled ? opener : backButtonRef.current)?.focus();
       }}>
         <AlertDialogHeader>
           <AlertDialogTitle>

@@ -1,4 +1,4 @@
-import { act, useMemo, useState } from 'react';
+import { act, createRef, useMemo, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -96,6 +96,8 @@ const editorContext: SubmissionEditorContextValue = {
   courseHandlers: {},
   dragHandlers: { handleDragEnd: vi.fn() },
   submissionHandlers: {},
+  submitButtonRef: createRef<HTMLButtonElement>(),
+  backButtonRef: createRef<HTMLButtonElement>(),
   markChanged: vi.fn(),
   removeItemFromFolder: vi.fn(),
   moveItemInFolder: vi.fn(),

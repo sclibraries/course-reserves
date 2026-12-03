@@ -32,6 +32,7 @@ const SubmissionEditor = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const submitButtonRef = React.useRef<HTMLButtonElement>(null);
+  const backButtonRef = React.useRef<HTMLButtonElement>(null);
   const isAddMaterialsPage = location.pathname.includes('/edit/add');
   const {
     id, reserve, user,
@@ -135,7 +136,7 @@ const SubmissionEditor = () => {
     retrySubmittedEditLoad: submittedEdit.retry,
     saveDraft, ensureServerUuid, isSaving, hasUnsavedChanges, lastSaveTime, saveError,
     saveStatus, sendItemMessage: handleItemMessage,
-    itemHandlers, folderHandlers, courseHandlers, dragHandlers, submissionHandlers, submitButtonRef,
+    itemHandlers, folderHandlers, courseHandlers, dragHandlers, submissionHandlers, submitButtonRef, backButtonRef,
     markChanged,
     removeItemFromFolder: editorActions.wrappedRemoveItemFromFolder,
     moveItemInFolder: editorActions.wrappedMoveItemInFolder,
