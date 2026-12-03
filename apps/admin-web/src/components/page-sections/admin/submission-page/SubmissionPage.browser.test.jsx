@@ -6,6 +6,7 @@ import { page } from '@vitest/browser/context';
 import { MemoryRouter } from 'react-router-dom';
 import { createAdminTabRegistry, getVisibleAdminGroups } from '../../../../pages/adminTabRegistry';
 import { expectNoAxeViolations, expectNoHorizontalOverflow } from '../../../../test/browser';
+import '../../../../css/App.css';
 import WorkbenchShell from './SubmissionPage.browser.testUtils';
 import { longClaim, longTitle, longTitleFolders, longUrl, screenshotFolders } from './SubmissionPage.browser.fixtures';
 
@@ -123,7 +124,6 @@ describe('SubmissionPage workbench in Chromium', () => {
   ) {
     container = document.createElement('div');
     container.id = 'root';
-    container.style.minHeight = '100vh';
     document.body.appendChild(container);
     root = createRoot(container);
     await act(async () => root.render(
