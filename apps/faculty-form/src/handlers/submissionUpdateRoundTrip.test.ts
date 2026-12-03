@@ -1,6 +1,8 @@
 import React from 'react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CourseItem, CourseReserve, FolioLocation } from '@/store/reserve/types';
 import type { BackendSubmission } from '@/store/reserve/submissionMapping';
@@ -13,6 +15,7 @@ import { adoptSubmittedServerReserve } from '@/store/reserve/submittedEditSessio
 import { useReserveStore } from '@/store/useReserveStore';
 import { notify } from '@/services/notify';
 import { useDraftStore } from '@/store/draftStore';
+import { useAddedMaterialsVisitStore } from '@/store/addedMaterialsVisitStore';
 import { useServerDraftSync } from '@/hooks/useServerDraftSync';
 import { SubmissionDetailItemsTable } from '@/components/SubmissionDetailItemsTable';
 
@@ -50,6 +53,11 @@ vi.hoisted(() => {
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
+const submittedSaveContract = JSON.parse(readFileSync(
+  resolve(__dirname, '../test/submittedSaveContract.json'),
+  'utf8',
+)) as { request: Record<string, unknown>; response: BackendSubmission };
+
 type ResourceData = Omit<Partial<CourseItem>, 'journalTitle'> & {
   journalTitle?: string | null;
   journal?: string | null;
@@ -69,7 +77,6 @@ interface ItemSpec {
   journal?: string;
   sourceResourceId?: string;
 }
-
 const specs: ItemSpec[] = [
   { id: 601, title: 'Climate Systems', authors: 'A. Example', materialType: 'book', isReuse: false, folderName: 'Week 1', displayOrder: 0, positionInFolder: 2, journalTitle: 'Canonical Journal' },
   { id: 602, title: 'Rainfall Patterns', authors: 'B. Example', materialType: 'article', isReuse: true, folderName: 'Week 1', displayOrder: 1, positionInFolder: 0, journal: 'Alias Journal' },
@@ -235,35 +242,6 @@ function organizedContent(reserve: CourseReserve): OrganizedContent {
   };
 }
 
-function withItem(reserve: CourseReserve, backendId: string, updates: Partial<CourseItem>): CourseReserve {
-  return {
-    ...reserve,
-    items: reserve.items.map((item) => item.backendItemId === backendId ? { ...item, ...updates } : item),
-  };
-}
-
-function persistJournal(submission: BackendSubmission, id: number, journal: string | null) {
-  const item = [...(submission.folders || []).flatMap((folder) => folder.items), ...(submission.unfoldered_items || [])]
-    .find((row) => row.id === id);
-  if (!item) {
-    throw new Error(`Missing presented item ${id}`);
-  }
-  item.journalTitle = journal;
-}
-
-async function submitUpdate(reserve: CourseReserve) {
-  const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true }) });
-  vi.stubGlobal('fetch', fetchMock);
-  const handlers = createSubmissionHandlers(vi.fn(), reserve, organizedContent(reserve), vi.fn());
-  handlers.confirmSubmit(false);
-  await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-
-  const [url, request] = fetchMock.mock.calls[0];
-  expect(url).toBe('https://api.test/faculty-submission/submission-ff055');
-  expect((request as RequestInit).method).toBe('PUT');
-  return JSON.parse(String((request as RequestInit).body));
-}
-
 function DraftReplacementHarness({
   onReady,
 }: {
@@ -281,11 +259,13 @@ describe('submitted item load and payload round-trip', () => {
     vi.stubGlobal('fetch', vi.fn());
     useDraftStore.getState().clearAllDrafts();
     useReserveStore.setState({ reserves: [] });
+    useAddedMaterialsVisitStore.setState({ itemsByReserve: {} });
   });
 
   afterEach(() => {
     useDraftStore.getState().clearAllDrafts();
     useReserveStore.setState({ reserves: [] });
+    useAddedMaterialsVisitStore.setState({ itemsByReserve: {} });
   });
 
   it('filters legacy reuse rows from the shared save payload but keeps reused new rows', () => {
@@ -490,56 +470,63 @@ describe('submitted item load and payload round-trip', () => {
     expect(clonedReuse).toMatchObject({ is_reuse: true, source_folio_instance_id: 'source-folio-602' });
   });
 
-  it('compares submitted-update values with the original presented fixtures', async () => {
-    const submission = backendSubmission('submitted');
-    const loaded = mapSubmissionDetailItem(submission);
-    const reserve: CourseReserve = {
-      ...loaded,
-      items: loaded.items.map((item) => item.backendItemId === '602'
-        ? { ...item, status: 'complete' }
-        : item),
+  it('round-trips mixed operations against the presented response contract before cleanup and navigation', async () => {
+    const response = submittedSaveContract.response;
+    const createdResponseItem = response.folders.flatMap((entry) => entry.items).find((item) => item.id === 303);
+    const movedResponseItem = response.folders.flatMap((entry) => entry.items).find((item) => item.id === 302);
+    if (!createdResponseItem || !movedResponseItem) throw new Error('Missing synthetic contract items');
+    const initialResponse: BackendSubmission = {
+      ...response,
+      folders: response.folders.map((entry) => ({
+        ...entry,
+        items: entry.items.filter((item) => item.id === 301).map((item) => ({
+          ...item,
+          position: 0,
+          display_order: 0,
+        })),
+      })),
+      unfoldered_items: [{
+        ...movedResponseItem,
+        folder_id: null,
+        folder_name: null,
+        position: null,
+        display_order: 1,
+      }],
     };
-    expect(reserve.items.find((item) => item.backendItemId === '602')?.status).toBe('complete');
-    const payload = await submitUpdate(reserve);
-    expect(payload).toEqual({
-      submission_notes: 'Faculty submission note',
-      needed_by_date: '2026-12-01',
-      folders: [{ folder_uuid: '701', folder_name: 'Week 1', display_order: 0 }],
-      items: [
-        expectedUpdateItem(specs[1], 0, '701', 0),
-        expectedUpdateItem(specs[2], 0, '701', 1),
-        expectedUpdateItem(specs[0], 0, '701', 2),
-        expectedUpdateItem(specs[3], 1, null, null),
-        expectedUpdateItem(specs[4], 2, null, null),
-      ],
-    });
-  });
-
-  it('adopts the top-level PUT response before success feedback and navigation', async () => {
-    const response = {
-      ...backendSubmission('submitted'),
-      can_edit: false,
-      is_locked: false,
-      locked_at: null,
-      locked_by_staff_id: null,
-      lock_reason: null,
-    };
-    const loaded = adoptSubmittedServerReserve(mapSubmissionDetailItem(response));
-    const browserItemId = 'browser-item-604';
-    const reserve: CourseReserve = {
-      ...loaded,
+    const loaded = adoptSubmittedServerReserve({
+      ...mapSubmissionDetailItem(initialResponse),
       access: 'proxy',
-      proxyCanEdit: false,
-      canEdit: false,
-      assigneeStaffUserId: 'synthetic-assignee',
-      items: loaded.items.map((item) => item.backendItemId === '604'
-        ? { ...item, id: browserItemId }
-        : item),
-      layout: loaded.layout.map((entry) => entry.id === 'material-new-604'
-        ? { ...entry, id: browserItemId }
-        : entry),
+      proxyCanEdit: true,
+      canEdit: true,
+    });
+    const folder = loaded.folders[0];
+    const createdItem: CourseItem = {
+      id: 'client-created-item',
+      title: 'Created synthetic item',
+      authors: 'C. Example',
+      materialType: 'book',
+      status: 'draft',
+      folderId: folder.id,
     };
-    useReserveStore.setState({ reserves: [reserve] });
+    const reserve: CourseReserve = {
+      ...loaded,
+      items: [...loaded.items, createdItem].map((item) => item.backendItemId === '302'
+        ? { ...item, folderId: folder.id }
+        : item),
+      folders: loaded.folders.map((entry) => entry.id === folder.id
+        ? { ...entry, itemIds: [createdItem.id, 'material-new-301', 'material-new-302'] }
+        : entry),
+      layout: [{ kind: 'folder', id: folder.id }],
+    };
+    const otherReserve: CourseReserve = { ...loaded, id: 'synthetic-other-submission' };
+    useReserveStore.setState({ reserves: [reserve, otherReserve] });
+    useDraftStore.getState().setDraft(reserve.id, { uuid: reserve.id } as never);
+    useDraftStore.getState().markAsChanged(reserve.id);
+    const targetVisit = { id: createdItem.id, title: createdItem.title };
+    const otherVisit = { id: 'other-item', title: 'Other reserve item' };
+    useAddedMaterialsVisitStore.getState().add(reserve.id, targetVisit);
+    useAddedMaterialsVisitStore.getState().add(otherReserve.id, otherVisit);
+
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => response });
     vi.stubGlobal('fetch', fetchMock);
     const events: string[] = [];
@@ -552,82 +539,42 @@ describe('submitted item load and payload round-trip', () => {
       baselineAtToast = adopted?.submittedBaseline;
       itemIdsAtToast = adopted?.items.map((item) => item.id) || [];
     });
-    const navigate = vi.fn(() => events.push('navigate'));
+    let cleanupAtNavigation: unknown;
+    const navigate = vi.fn((path: string) => {
+      cleanupAtNavigation = {
+        path,
+        draft: useDraftStore.getState().getDraft(reserve.id),
+        targetVisits: useAddedMaterialsVisitStore.getState().itemsByReserve[reserve.id],
+        otherVisits: useAddedMaterialsVisitStore.getState().itemsByReserve[otherReserve.id],
+      };
+      events.push('navigate');
+    });
     const handlers = createSubmissionHandlers(navigate, reserve, organizedContent(reserve), vi.fn());
 
-    await handlers.confirmSubmit(false);
+    await expect(handlers.confirmSubmit(false)).resolves.toEqual({ success: true });
 
     const adopted = useReserveStore.getState().getReserveById(reserve.id);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, request] = fetchMock.mock.calls[0];
+    const body = JSON.parse(String((request as RequestInit).body));
+    expect(url).toBe('https://api.test/faculty-submission/synthetic-submission-1');
+    expect((request as RequestInit).method).toBe('PUT');
+    expect(body).toEqual(submittedSaveContract.request);
     expect(events).toEqual(['toast', 'navigate']);
-    expect(baselineAtToast).toEqual(expectedBaseline);
-    expect(itemIdsAtToast).toContain('material-new-604');
-    expect(adopted?.items.map((item) => item.id)).toContain('material-new-604');
-    expect(adopted?.items.map((item) => item.id)).not.toContain(browserItemId);
-    expect(adopted?.submittedBaseline).toEqual(expectedBaseline);
-    expect(adopted).toMatchObject({
-      access: 'proxy', proxyCanEdit: false, canEdit: false,
-      assigneeStaffUserId: 'synthetic-assignee',
+    expect(cleanupAtNavigation).toEqual({
+      path: `/submission/${reserve.id}?refresh=true`,
+      draft: undefined,
+      targetVisits: undefined,
+      otherVisits: [otherVisit],
     });
-  });
+    expect(baselineAtToast).toEqual(expectedBaseline);
+    expect(itemIdsAtToast).toEqual(['material-new-303', 'material-new-301', 'material-new-302']);
+    expect(adopted?.folders[0].itemIds).toEqual(['material-new-303', 'material-new-301', 'material-new-302']);
+    expect(notify.success).toHaveBeenCalledWith('Submitted changes saved');
 
-  it('keeps a changed journal through save, reload, and a second save', async () => {
-    const submission = backendSubmission('submitted');
-    const loaded = mapSubmissionDetailItem(submission);
-    const edited = withItem(loaded, '601', { journalTitle: 'Edited Journal' });
-
-    const firstSave = await submitUpdate(edited);
-    expect(firstSave.items.find((item: { item_uuid: string }) => item.item_uuid === '601')?.journal).toBe('Edited Journal');
-
-    persistJournal(submission, 601, 'Edited Journal');
-    const reloaded = mapSubmissionDetailItem(submission);
-    expect(reloaded.items.find((item) => item.backendItemId === '601')?.journalTitle).toBe('Edited Journal');
-    const secondSave = await submitUpdate(reloaded);
-    expect(secondSave.items.find((item: { item_uuid: string }) => item.item_uuid === '601')?.journal).toBe('Edited Journal');
-  });
-
-  it('round-trips Ebook pages through the index and sends a clear as null', async () => {
-    const submission = backendSubmission('submitted');
-    const ebook = submission.folders?.flatMap((folder) => folder.items || []).find((item) => item.id === 601);
-    if (!ebook) throw new Error('Missing synthetic Ebook fixture');
-    ebook.material_type = 'ebook';
-    ebook.assignedPages = '12-16';
-
-    const loaded = mapSubmissionIndexItem(submission);
-    const ebookItem = loaded.items.find((item) => item.id === 'material-new-601');
-    expect(ebookItem).toMatchObject({ materialType: 'ebook', assignedPages: '12-16' });
-
-    const submissionPayload = buildSubmissionPayload(loaded, false);
-    expect(submissionPayload.resources.find((row) => row.resource_data.id === 'material-new-601')?.assignedPages).toBe('12-16');
-
-    const firstUpdate = await submitUpdate(loaded);
-    expect(firstUpdate.items.find((item: { item_uuid: string }) => item.item_uuid === '601')?.assignedPages).toBe('12-16');
-
-    const reloaded = mapSubmissionIndexItem(submission);
-    const secondUpdate = await submitUpdate(reloaded);
-    expect(secondUpdate.items.find((item: { item_uuid: string }) => item.item_uuid === '601')?.assignedPages).toBe('12-16');
-
-    const cleared: CourseReserve = {
-      ...reloaded,
-      items: reloaded.items.map((item) => item.id === 'material-new-601' ? { ...item, assignedPages: '' } : item),
-    };
-    const clearUpdate = await submitUpdate(cleared);
-    expect(clearUpdate.items.find((item: { item_uuid: string }) => item.item_uuid === '601')?.assignedPages).toBeNull();
-  });
-
-  it('keeps an explicit journal clear through save, reload, and a second save', async () => {
-    const submission = backendSubmission('submitted');
-    const loaded = mapSubmissionDetailItem(submission);
-    const edited = withItem(loaded, '601', { journalTitle: '' });
-
-    const firstSave = await submitUpdate(edited);
-    expect(firstSave.items.find((item: { item_uuid: string }) => item.item_uuid === '601')?.journal).toBeNull();
-
-    persistJournal(submission, 601, null);
-    const reloaded = mapSubmissionDetailItem(submission);
-    expect(reloaded.items.find((item) => item.backendItemId === '601')?.journalTitle).toBe('');
-    const secondSave = await submitUpdate(reloaded);
-    expect(secondSave.items.find((item: { item_uuid: string }) => item.item_uuid === '601')?.journal).toBeNull();
+    const secondHandlers = createSubmissionHandlers(navigate, adopted!, organizedContent(adopted!), vi.fn());
+    await expect(secondHandlers.confirmSubmit(false)).resolves.toEqual({ success: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledTimes(1);
   });
 
   it('keeps a local source id distinct from FOLIO ids and reuse detection', () => {
@@ -682,86 +629,6 @@ describe('submitted item load and payload round-trip', () => {
     });
   });
 
-  it('keeps a new browser id intact as the submitted item fallback', async () => {
-    const loaded = mapSubmissionDetailItem(backendSubmission('submitted'));
-    const reserve = {
-      ...loaded,
-      items: loaded.items.map((item) => item.backendItemId === '601'
-        ? { ...item, backendItemId: undefined }
-        : item),
-    };
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true }) });
-    vi.stubGlobal('fetch', fetchMock);
-    const handlers = createSubmissionHandlers(vi.fn(), reserve, organizedContent(reserve), vi.fn());
-
-    handlers.confirmSubmit(false);
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-    const [, request] = fetchMock.mock.calls[0];
-    const payload = JSON.parse(String((request as RequestInit).body));
-
-    expect(payload.items.find((item: { title: string }) => item.title === 'Climate Systems')?.item_uuid)
-      .toBe('material-new-601');
-  });
-
-  it('serializes genuinely empty submitted fields without sentinel strings', async () => {
-    const emptySpec: ItemSpec = {
-      id: 606,
-      title: 'Empty metadata item',
-      authors: '',
-      materialType: 'book',
-      isReuse: false,
-      folderName: null,
-      displayOrder: 0,
-      positionInFolder: null,
-    };
-    const submission = backendSubmission('submitted');
-    const emptyItem = indexItem(emptySpec);
-    emptyItem.barcode = '';
-    emptyItem.call_number = '';
-    emptyItem.journalTitle = '';
-    emptyItem.publisher = '';
-    emptyItem.isbn = '';
-    emptyItem.url = '';
-    emptyItem.displayStartDate = '';
-    emptyItem.displayEndDate = '';
-    emptyItem.faculty_notes = '';
-    emptyItem.assignedPages = null;
-    const reserve = mapSubmissionDetailItem({
-      ...submission,
-      folders: [],
-      unfoldered_items: [emptyItem],
-    });
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true }) });
-    vi.stubGlobal('fetch', fetchMock);
-    const handlers = createSubmissionHandlers(vi.fn(), reserve, organizedContent(reserve), vi.fn());
-
-    handlers.confirmSubmit(false);
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-    const [, request] = fetchMock.mock.calls[0];
-    const payload = JSON.parse(String((request as RequestInit).body));
-
-    expect(payload.items).toEqual([{
-      item_uuid: '606',
-      display_order: 0,
-      folder_uuid: null,
-      position_in_folder: null,
-      material_type: 'book',
-      title: 'Empty metadata item',
-      author: null,
-      journal: null,
-      publisher: null,
-      isbn: null,
-      url: null,
-      display_start_date: null,
-      display_end_date: null,
-      faculty_notes: null,
-      assignedPages: null,
-      call_number: null,
-      barcode: null,
-    }]);
-    expect(JSON.stringify(payload.items[0])).not.toContain('"undefined"');
-    expect(JSON.stringify(payload.items[0])).not.toContain('"null"');
-  });
 });
 
 function facultyItem(
@@ -814,35 +681,5 @@ function facultyItem(
     temporary_location_id: null,
     permanent_location_id: null,
     ...overrides,
-  };
-}
-
-function expectedUpdateItem(
-  spec: ItemSpec,
-  displayOrder: number,
-  folderUuid: string | null,
-  positionInFolder: number | null,
-) {
-  const data = resourceData(spec);
-  const barcode = spec.isReuse ? `BC${spec.id}` : null;
-  const callNumber = spec.isReuse ? `QA ${spec.id} .T1` : null;
-  return {
-    item_uuid: String(spec.id),
-    display_order: displayOrder,
-    folder_uuid: folderUuid,
-    position_in_folder: positionInFolder,
-    material_type: spec.materialType,
-    title: spec.title,
-    author: spec.authors || null,
-    journal: (data.journal !== undefined ? data.journal : data.journalTitle) || null,
-    publisher: data.publisher || null,
-    isbn: data.isbn || null,
-    url: data.url || null,
-    display_start_date: data.displayStartDate || null,
-    display_end_date: data.displayEndDate || null,
-    faculty_notes: `Faculty note ${spec.id}`,
-    assignedPages: '17-20',
-    call_number: callNumber,
-    barcode,
   };
 }

@@ -1,4 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CourseItem, CourseReserve } from '@/store/reserve/types';
+import { adoptSubmittedServerReserve } from '@/store/reserve/submittedEditSession';
+
+vi.mock('@/services/submittedOperationSave', () => ({ saveSubmittedOperations: vi.fn() }));
 
 vi.mock('@/services/notify', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/notify')>();
@@ -155,7 +159,7 @@ describe('createSubmissionHandlers', () => {
     const { createSubmissionHandlers } = await import('./submissionHandlers');
     const { notify } = await import('@/services/notify');
     const { useEditorUIStore } = await import('@/store/useEditorUIStore');
-    const { reserve, organizedContent } = buildPayloadContractScenario('submitted');
+    const { reserve, organizedContent } = buildPayloadContractScenario('draft');
     useEditorUIStore.getState().closeCorrectionRequiredDialog();
     const navigate = vi.fn();
 
@@ -351,61 +355,99 @@ describe('createSubmissionHandlers', () => {
     });
   });
 
-  it('builds the update payload contract with backend IDs and display dates', async () => {
-    const { createSubmissionHandlers } = await import('./submissionHandlers');
-    const navigate = vi.fn();
-    const { reserve, organizedContent } = buildPayloadContractScenario('submitted');
+  it.each(['submitted', 'in_review', 'partially_complete'])(
+    'saves a tracked editable %s request as operations before whole-reserve validation',
+    async (status) => {
+      const { createSubmissionHandlers } = await import('./submissionHandlers');
+      const { saveSubmittedOperations } = await import('@/services/submittedOperationSave');
+      const { useDraftStore } = await import('@/store/draftStore');
+      const { reserve, organizedContent } = trackedReserve(status, true);
+      const submitDraft = vi.fn(async () => null);
+      const navigate = vi.fn();
 
-    vi.mocked(fetch).mockResolvedValue(successfulSubmissionResponse('ignored-for-update'));
+      useDraftStore.getState().markAsChanged(reserve.id);
+      vi.mocked(saveSubmittedOperations).mockResolvedValue({ success: true, saved: true });
+
+      const handlers = createSubmissionHandlers(navigate, reserve, organizedContent, vi.fn(), {
+        submitDraft,
+        hasUnsavedChanges: true,
+      });
+
+      await expect(handlers.confirmSubmit(false)).resolves.toEqual({ success: true });
+
+      expect(saveSubmittedOperations).toHaveBeenCalledWith(reserve);
+      expect(submitDraft).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+      expect(navigate).toHaveBeenCalledWith('/submission/reserve-1?refresh=true');
+      expect(useDraftStore.getState().hasChanges(reserve.id)).toBe(false);
+    },
+  );
+
+  it.each([
+    {
+      description: 'a no-op',
+      result: { success: true as const, saved: false },
+      expected: { success: true as const },
+    },
+    {
+      description: 'a failed save',
+      result: { success: false as const, message: 'Could not save. Reference: R7K2Q9' },
+      expected: { success: false as const, message: 'Could not save. Reference: R7K2Q9' },
+    },
+  ])('does not clean up or navigate after $description', async ({ result, expected }) => {
+    const { createSubmissionHandlers } = await import('./submissionHandlers');
+    const { saveSubmittedOperations } = await import('@/services/submittedOperationSave');
+    const { notify } = await import('@/services/notify');
+    const { useDraftStore } = await import('@/store/draftStore');
+    const { useAddedMaterialsVisitStore } = await import('@/store/addedMaterialsVisitStore');
+    const { reserve, organizedContent } = trackedReserve('submitted');
+    const otherVisit = { id: 'other-item', title: 'Other request item' };
+    const currentVisit = { id: 'new-item', title: 'New request item' };
+    const navigate = vi.fn();
+    useDraftStore.getState().setDraft(reserve.id, { uuid: reserve.id } as never);
+    useDraftStore.getState().markAsChanged(reserve.id);
+    useAddedMaterialsVisitStore.getState().add(reserve.id, currentVisit);
+    useAddedMaterialsVisitStore.getState().add('other-reserve', otherVisit);
+    vi.mocked(saveSubmittedOperations).mockImplementation(async () => {
+      if (!result.success) notify.error(result.message, { reference: 'R7K2Q9' });
+      return result;
+    });
 
     const handlers = createSubmissionHandlers(navigate, reserve, organizedContent, vi.fn());
 
-    handlers.confirmSubmit(false);
+    await expect(handlers.confirmSubmit(false)).resolves.toEqual(expected);
 
-    await vi.waitFor(() => {
-      expect(fetch).toHaveBeenCalledTimes(1);
-    });
+    expect(useDraftStore.getState().getDraft(reserve.id)).toBeDefined();
+    expect(useDraftStore.getState().hasChanges(reserve.id)).toBe(true);
+    expect(useAddedMaterialsVisitStore.getState().itemsByReserve[reserve.id]).toEqual([currentVisit]);
+    expect(useAddedMaterialsVisitStore.getState().itemsByReserve['other-reserve']).toEqual([otherVisit]);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    if (!result.success) expect(notify.error).toHaveBeenCalledTimes(1);
+  });
 
-    const [url, request] = vi.mocked(fetch).mock.calls[0];
-    const payload = JSON.parse(String((request as RequestInit).body));
+  it.each([
+    { description: 'an untracked request', kind: 'untracked' },
+    { description: 'a locked request', kind: 'locked' },
+    { description: 'a view-only proxy request', kind: 'proxy' },
+  ])('does not submit $description', async ({ kind }) => {
+    const { createSubmissionHandlers } = await import('./submissionHandlers');
+    const { saveSubmittedOperations } = await import('@/services/submittedOperationSave');
+    const { reserve, organizedContent } = trackedReserve('submitted');
+    let blocked: CourseReserve;
+    if (kind === 'untracked') {
+      blocked = { ...reserve, submittedBaseline: undefined };
+    } else if (kind === 'locked') {
+      blocked = { ...reserve, isLocked: true, canEdit: true };
+    } else {
+      blocked = { ...reserve, access: 'proxy', proxyCanEdit: false, canEdit: true };
+    }
+    const handlers = createSubmissionHandlers(vi.fn(), blocked, organizedContent, vi.fn());
 
-    expect(url).toBe('https://api.test/faculty-submission/reserve-1');
-    expect((request as RequestInit).method).toBe('PUT');
-    expect(payload.folders).toEqual([
-      {
-        folder_uuid: 'backend-folder-1',
-        folder_name: 'Week 1',
-        display_order: 0,
-      },
-    ]);
-    expect(payload.items).toEqual([
-      expect.objectContaining({
-        item_uuid: 'backend-reuse-1',
-        display_order: 0,
-        folder_uuid: 'backend-folder-1',
-        position_in_folder: 0,
-        material_type: 'book',
-        title: 'Climate Book',
-        author: 'Reuse Author',
-        isbn: '9780000000000',
-        call_number: 'QC 903 .C55',
-        barcode: 'BC123',
-        display_start_date: '2026-09-01',
-        display_end_date: '2026-12-15',
-      }),
-      expect.objectContaining({
-        item_uuid: 'backend-manual-1',
-        display_order: 1,
-        folder_uuid: null,
-        position_in_folder: null,
-        material_type: 'article',
-        title: 'Manual Article',
-        journal: 'Journal of Tests',
-        url: 'https://example.test/article',
-        display_start_date: '2026-09-08',
-        display_end_date: '2026-10-01',
-      }),
-    ]);
+    await expect(handlers.confirmSubmit(false)).resolves.toMatchObject({ success: false });
+
+    expect(saveSubmittedOperations).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('adds acting_for_faculty_id to a new submission only at the top level', async () => {
@@ -590,5 +632,36 @@ function buildPayloadContractScenario(status: 'draft' | 'submitted') {
         },
       ],
     },
+  };
+}
+
+function trackedReserve(status: string, includeUntouchedInvalidItem = false) {
+  const { reserve, organizedContent } = buildPayloadContractScenario('submitted');
+  const invalidItem: CourseItem = {
+    id: 'untouched-invalid',
+    backendItemId: '999',
+    backendKind: 'new',
+    title: '',
+    materialType: 'book',
+    status: 'pending',
+  };
+  const initial = adoptSubmittedServerReserve({
+    ...reserve,
+    status: status as CourseReserve['status'],
+    submissionUuid: reserve.id,
+    canEdit: true,
+    ...(includeUntouchedInvalidItem ? {
+      items: [...reserve.items, invalidItem],
+      layout: [...reserve.layout, { kind: 'item' as const, id: invalidItem.id }],
+    } : {}),
+  } as CourseReserve);
+  return {
+    reserve: {
+      ...initial,
+      items: initial.items.map((item) => item.id === 'manual-article'
+        ? { ...item, title: 'Edited article' }
+        : item),
+    },
+    organizedContent,
   };
 }

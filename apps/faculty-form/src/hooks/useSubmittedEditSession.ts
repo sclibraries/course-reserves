@@ -7,8 +7,8 @@ type LoadPhase = 'loading' | 'failed' | 'loaded';
 type LoadState = { id: string; phase: LoadPhase } | undefined;
 
 export function useSubmittedEditSession(id: string | undefined, reserve: CourseReserve | undefined) {
-  const isServerSubmission = !!reserve && reserve.status !== 'draft';
-  const editStatus = isServerSubmission ? getSubmittedEditStatus(reserve) : null;
+  const editStatus = reserve ? getSubmittedEditStatus(reserve) : null;
+  const isServerSubmission = editStatus !== null && editStatus.kind !== 'draft';
   const needsServerCopy = editStatus?.kind === 'untracked';
   const [loadState, setLoadState] = useState<LoadState>();
   const requestedIdRef = useRef<string>();

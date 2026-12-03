@@ -7,6 +7,7 @@ import type { SubmittedSaveState } from '@/handlers/submittedSaveOrder';
 import type { CourseItem, CourseReserve, SubmittedBaseline, SubmittedBaselineFolder, SubmittedBaselineItem } from './types';
 
 export type SubmittedEditStatus =
+  | { kind: 'draft' }
   | { kind: 'untracked' }
   | { kind: 'tracked'; isDirty: boolean };
 
@@ -155,6 +156,7 @@ export function getSubmittedSaveStates(reserve: CourseReserve): {
 }
 
 export function getSubmittedEditStatus(reserve: CourseReserve): SubmittedEditStatus {
+  if (reserve.status === 'draft') return { kind: 'draft' };
   if (reserve.submittedBaseline === undefined) return { kind: 'untracked' };
   return {
     kind: 'tracked',
@@ -166,7 +168,7 @@ export function hasUnsavedSubmittedEdits(
   reserve: CourseReserve,
   status = getSubmittedEditStatus(reserve),
 ): boolean {
-  return reserve.status !== 'draft' && status.kind === 'tracked' && status.isDirty;
+  return status.kind === 'tracked' && status.isDirty;
 }
 
 function mergeAuthorityMetadata(local: CourseReserve, server: CourseReserve): CourseReserve {
@@ -214,7 +216,7 @@ export function refreshSubmittedReserve(
   if (!local) return { reserve: adoptSubmittedServerReserve(serverReserve), hasRemoteDataChanged: false };
 
   const editStatus = getSubmittedEditStatus(local);
-  if (editStatus.kind === 'untracked') {
+  if (editStatus.kind !== 'tracked') {
     return { reserve: adoptSubmittedServerReserve(serverReserve), hasRemoteDataChanged: null };
   }
   if (!editStatus.isDirty) {

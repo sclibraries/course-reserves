@@ -3,6 +3,10 @@ import type { CourseReserve, CourseFolder, CourseItem } from "../store/courseRes
 import { getAuthHeaders } from "@/store/authStore";
 import { useDraftStore } from "@/store/draftStore";
 import { useEditorUIStore } from "@/store/useEditorUIStore";
+import { useAddedMaterialsVisitStore } from '@/store/addedMaterialsVisitStore';
+import { getSubmittedEditStatus } from '@/store/reserve/submittedEditSession';
+import { isSubmissionReadOnly } from '@/hooks/useSubmissionLock';
+import { saveSubmittedOperations } from '@/services/submittedOperationSave';
 import { API_ENDPOINTS, DEFAULT_CONFIG } from "@/config/endpoints";
 import { validateReserveForSubmission } from "@/utils/reserveValidation";
 import { CorrectionRequiredError, handleSubmitFailure } from "@/services/submissionUpdateErrors";
@@ -40,6 +44,23 @@ export const createSubmissionHandlers = (
 
   const confirmSubmit = async (emailConfirmation: boolean): Promise<SubmitResult> => {
     try {
+      const editStatus = getSubmittedEditStatus(reserve);
+      if (editStatus.kind !== 'draft') {
+        if (editStatus.kind !== 'tracked' || isSubmissionReadOnly(reserve) ||
+          (reserve.access === 'proxy' && reserve.proxyCanEdit === false)) {
+          return { success: false, message: 'This submission is read-only.' };
+        }
+
+        const result = await saveSubmittedOperations(reserve);
+        if (!result.success) return result;
+        if (!result.saved) return { success: true };
+
+        useAddedMaterialsVisitStore.getState().clear(reserve.id);
+        useDraftStore.getState().deleteDraft(reserve.id);
+        navigate(`/submission/${reserve.id}?refresh=true`);
+        return { success: true };
+      }
+
       const validation = validateReserveForSubmission(reserve);
       if (!validation.valid) {
         const message = validation.errors[0];
@@ -48,11 +69,6 @@ export const createSubmissionHandlers = (
       }
 
       const submissionPayload = buildSubmissionPayload(reserve, emailConfirmation, organizedContent);
-      const foldersWithItems = submissionPayload.folders;
-      const submittedItems = submissionPayload.items;
-      const transformedResources = submissionPayload.resources;
-      const isUpdate = reserve.status === 'submitted';
-
       if (draftActions && shouldSubmitAsDraft(reserve, draftActions.hasUnsavedChanges || false)) {
         const submissionUuid = await draftActions.submitDraft(emailConfirmation);
         if (!submissionUuid) {
@@ -74,57 +90,11 @@ export const createSubmissionHandlers = (
         return { success: true };
       }
 
-      let url: string;
-      let method: string;
-      let payload: Record<string, unknown>;
-
-      if (isUpdate) {
-        // UPDATE existing submission using PUT endpoint
-        url = `${API_ENDPOINTS.COURSE_RESERVES.BASE_URL}${API_ENDPOINTS.COURSE_RESERVES.FACULTY_SUBMISSION_UPDATE.replace(':uuid', reserve.id)}`;
-        method = 'PUT';
-        payload = {
-          submission_notes: reserve.submissionNotes || null,
-          needed_by_date: reserve.neededByDate || null,
-          folders: foldersWithItems.map((folder) => ({
-            folder_uuid: folder.backendFolderId || folder.id.replace('folder-', ''),
-            folder_name: folder.title,
-            display_order: folder.position,
-          })),
-          items: transformedResources.map((resource) => {
-            const sourceItem = submittedItems.find(i => resource.resource_data.id === i.id);
-            return {
-              item_uuid: sourceItem?.backendItemId ?? resource.resource_data.id,
-              display_order: resource.display_order,
-              folder_uuid: resource.folder_name ?
-                foldersWithItems.find(f => f.title === resource.folder_name)?.backendFolderId ||
-                foldersWithItems.find(f => f.title === resource.folder_name)?.id.replace('folder-', '') ||
-                null : null,
-              position_in_folder: resource.position_in_folder,
-              material_type: resource.resource_data.materialType,
-              title: resource.resource_data.title,
-              author: resource.resource_data.authors || null,
-              journal: resource.resource_data.journalTitle || null,
-              publisher: resource.resource_data.publisher || null,
-              isbn: resource.resource_data.isbn || null,
-              url: resource.resource_data.url || null,
-              display_start_date: resource.resource_data.displayStartDate || null,
-              display_end_date: resource.resource_data.displayEndDate || null,
-              faculty_notes: resource.faculty_notes,
-              assignedPages: resource.assignedPages,
-              call_number: resource.source_call_number,
-              barcode: resource.source_barcode,
-            };
-          }),
-        };
-      } else {
-        // CREATE new submission using POST endpoint
-        url = `${API_ENDPOINTS.COURSE_RESERVES.BASE_URL}${API_ENDPOINTS.COURSE_RESERVES.FACULTY_SUBMISSION_SUBMIT_COMPLETE}`;
-        method = 'POST';
-        payload = submissionPayload;
-      }
+      const url = `${API_ENDPOINTS.COURSE_RESERVES.BASE_URL}${API_ENDPOINTS.COURSE_RESERVES.FACULTY_SUBMISSION_SUBMIT_COMPLETE}`;
+      const payload = submissionPayload;
 
       const res = await fetch(url, {
-        method,
+        method: 'POST',
         ...DEFAULT_CONFIG,
         headers: {
           ...(DEFAULT_CONFIG.headers || {}),
@@ -140,20 +110,13 @@ export const createSubmissionHandlers = (
       }
 
       const result = await res.json();
-      if (isUpdate) useReserveStore.getState().adoptSavedSubmission(reserve.id, result);
-      const submissionUuid = isUpdate ? reserve.id : (
-        result?.submission?.submission_uuid ||
+      const submissionUuid = result?.submission?.submission_uuid ||
         result?.data?.submission_uuid ||
         result?.submission_uuid ||
         result?.uuid ||
-        reserve.id
-      );
+        reserve.id;
 
-      if (isUpdate) {
-        notify.success('Submission updated');
-      } else {
-        notify.success(result?.success ? 'Submission submitted' : 'Submission sent');
-      }
+      notify.success(result?.success ? 'Submission submitted' : 'Submission sent');
 
       useDraftStore.getState().deleteDraft(reserve.id);
       navigate(`/submission/${submissionUuid}?refresh=true`);

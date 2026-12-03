@@ -3,6 +3,8 @@ import { createSubmissionHandlers } from './submissionHandlers';
 import { useReserveStore } from '@/store/useReserveStore';
 import { useDraftStore } from '@/store/draftStore';
 import { useEditorUIStore } from '@/store/useEditorUIStore';
+import { adoptSubmittedServerReserve } from '@/store/reserve/submittedEditSession';
+import type { CourseReserve } from '@/store/reserve/types';
 
 const notifyError = vi.fn();
 vi.mock('@/services/notify', async (importOriginal) => {
@@ -32,11 +34,21 @@ vi.hoisted(() => {
   });
 });
 
-const reserve = {
+const reserveBeforeEdit = {
   id: 'sub-1', courseCode: 'ENG 101', courseTitle: 'Intro', section: '01',
-  instructors: 'Prof', term: 'Fall 2026', status: 'submitted',
-  items: [], folders: [], isLocked: false, canEdit: true, lastUpdated: '',
-} as unknown as Parameters<typeof createSubmissionHandlers>[1];
+  instructors: 'Prof', term: 'Fall 2026', status: 'submitted', submissionUuid: 'sub-1',
+  items: [{
+    id: 'material-new-1', backendItemId: '1', backendKind: 'new', title: 'Original title',
+    materialType: 'book', status: 'pending',
+  }],
+  folders: [], layout: [{ kind: 'item', id: 'material-new-1' }],
+  isLocked: false, canEdit: true, lastUpdated: '',
+} as unknown as CourseReserve;
+
+const reserve = {
+  ...adoptSubmittedServerReserve(reserveBeforeEdit),
+  items: reserveBeforeEdit.items.map((item) => ({ ...item, title: 'Edited title' })),
+};
 
 const organized = { folders: [], ungroupedItems: [], mixedContent: [] };
 
@@ -98,7 +110,8 @@ describe('confirmSubmit on 423', () => {
     })));
 
     const navigate = vi.fn();
-    const handlers = createSubmissionHandlers(navigate, reserve, organized, vi.fn());
+    const correctionReserve = { ...reserve, status: 'draft' as const, items: [], folders: [], layout: [] };
+    const handlers = createSubmissionHandlers(navigate, correctionReserve, organized, vi.fn());
     handlers.confirmSubmit(false);
 
     await vi.waitFor(() => {

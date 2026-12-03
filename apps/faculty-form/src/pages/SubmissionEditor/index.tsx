@@ -70,7 +70,7 @@ const SubmissionEditor = () => {
   }, [id, submittedEdit.isServerSubmission]);
   const { isReadOnly: isLockedReadOnly, lockInfo } = useSubmissionLock(reserve, { onRefocus: refetchSubmission });
   const isReadOnly = isLockedReadOnly || submittedEdit.isReadOnly;
-  const submitted = reserve?.status === 'submitted';
+  const submitted = submittedEdit.isServerSubmission;
   const requestCanEdit = !isReadOnly;
   const handleItemMessage = useItemMessage(reserve?.submissionUuid ?? id);
 
