@@ -280,13 +280,14 @@ class Api113PhysicalIdentityCest extends Api109FunctionalCest
         $I->seeResponseCodeIs(403);
     }
 
-    public function accessionOnlyFacultyEditInvalidatesReadyDraft(FunctionalTester $I)
+    public function facultyUpdateRejectsEdsChangesWithoutChangingReadyDraft(FunctionalTester $I)
     {
         $submissionUuid = $this->uuid();
         $facultyUsername = $this->prefix . 'accession-edit-faculty';
         $submissionId = TestSubmissionFixture::create($submissionUuid, $facultyUsername, [
             'course_title' => $this->prefix . 'accession-only-edit',
             'submitted_at' => '2026-10-01 12:00:00',
+            'link_state' => 'linked',
         ]);
         $db = \Yii::$app->db;
         $itemId = (int)$db->createCommand(
@@ -315,19 +316,21 @@ class Api113PhysicalIdentityCest extends Api109FunctionalCest
                 'eds' => ['an' => $initialAccession],
             ]),
         ], ['id' => $itemId])->execute();
-        $db->createCommand()->insert('submission_publication_state', [
-            'item_kind' => 'new',
-            'item_id' => $itemId,
-            'submission_id' => $submissionId,
-            'state' => 'ready',
-            'draft_revision' => 1,
-            'pending_changes' => 'none',
-            'readiness_source' => 'manual',
-            'readiness_reason' => 'Synthetic ready state for accession edit',
-            'readiness_revision' => 1,
-            'readiness_context_json' => json_encode(['source' => 'manual', 'revision' => 1]),
-            'reconciliation_status' => 'not_reconciled',
-        ])->execute();
+        $staffActor = ['username' => $this->prefix . 'ready-staff', 'role' => 'staff'];
+        $claim = (new \app\services\ItemClaimService())->claim('new', $itemId, $staffActor);
+        Assert::assertSame(200, $claim['status_code']);
+        $ready = (new \app\services\SubmissionPublicationStateService())->markReady(
+            'new', $itemId, $staffActor, 'Synthetic API-113 ready item'
+        );
+        Assert::assertSame(200, $ready['status_code']);
+        $beforeItem = $db->createCommand(
+            'SELECT * FROM submission_new_resources WHERE id = :id', [':id' => $itemId]
+        )->queryOne();
+        $beforeState = $db->createCommand(
+            'SELECT * FROM submission_publication_state WHERE item_kind = "new" AND item_id = :id',
+            [':id' => $itemId]
+        )->queryOne();
+        Assert::assertNotEmpty($beforeItem['locked_for_faculty_at']);
         $facultyToken = \Firebase\JWT\JWT::encode([
             'iat' => time() - 1,
             'exp' => time() + 3600,
@@ -342,28 +345,24 @@ class Api113PhysicalIdentityCest extends Api109FunctionalCest
 
         $I->haveHttpHeader('Authorization', 'Bearer ' . $facultyToken);
         $I->sendJsonRequest('PUT', 'faculty-submission/update', [
-            'items' => [[
-                'item_uuid' => (string)$itemId,
-                'resource_data' => ['eds' => ['an' => $editedAccession]],
+            'format' => 'faculty-save-operations-v1',
+            'operations' => [[
+                'op' => 'change_item', 'kind' => 'new', 'id' => $itemId,
+                'changes' => ['eds' => [
+                    'dbId' => 'synthetic-database', 'an' => $editedAccession,
+                    'plink' => 'https://example.test/synthetic-record',
+                ]],
             ]],
         ], ['id' => $submissionUuid]);
-        $I->seeResponseCodeIs(200);
-
-        $savedData = json_decode((string)$db->createCommand(
-            'SELECT resource_data FROM submission_new_resources WHERE id = :id', [':id' => $itemId]
-        )->queryScalar(), true);
-        Assert::assertSame($editedAccession, $savedData['eds']['an']);
-        $state = $db->createCommand(
-            'SELECT state, draft_revision, readiness_source, readiness_reason, readiness_revision, readiness_context_json '
-            . 'FROM submission_publication_state WHERE item_kind = "new" AND item_id = :id',
+        $I->seeResponseCodeIs(422);
+        Assert::assertSame('payload_format', $this->response($I)['error_code']);
+        Assert::assertSame($beforeItem, $db->createCommand(
+            'SELECT * FROM submission_new_resources WHERE id = :id', [':id' => $itemId]
+        )->queryOne());
+        Assert::assertSame($beforeState, $db->createCommand(
+            'SELECT * FROM submission_publication_state WHERE item_kind = "new" AND item_id = :id',
             [':id' => $itemId]
-        )->queryOne();
-        Assert::assertSame('pending', $state['state']);
-        Assert::assertSame('2', $state['draft_revision']);
-        Assert::assertNull($state['readiness_source']);
-        Assert::assertNull($state['readiness_reason']);
-        Assert::assertNull($state['readiness_revision']);
-        Assert::assertNull($state['readiness_context_json']);
+        )->queryOne());
     }
 
     public function anonymousReferenceListKeepsProvenanceAndLegacyFieldsPrivate(FunctionalTester $I)

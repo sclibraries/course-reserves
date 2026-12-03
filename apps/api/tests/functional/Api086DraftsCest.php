@@ -286,21 +286,35 @@ class Api086DraftsCest extends BaseFunctionalCest
             . '(SELECT submission_id FROM faculty_submissions WHERE submission_uuid = :uuid)',
             [':uuid' => $uuid]
         )->queryScalar();
-        $items = [[
-            'id' => $itemId,
-            'title' => 'Synthetic API-089 submitted item',
-            'url' => 'not a url',
-            'assignedPages' => '28-31',
-            'display_order' => 0,
-        ]];
+        $changes = ['url' => 'not a url', 'assignedPages' => '28-31'];
+        $payload = [
+            'format' => 'faculty-save-operations-v1',
+            'operations' => [[
+                'op' => 'change_item', 'kind' => 'new', 'id' => $itemId, 'changes' => $changes,
+            ]],
+        ];
+        $beforeItem = \Yii::$app->db->createCommand(
+            'SELECT * FROM submission_new_resources WHERE id = :id', [':id' => $itemId]
+        )->queryOne();
+        $beforeState = \Yii::$app->db->createCommand(
+            'SELECT * FROM submission_publication_state WHERE item_kind = "new" AND item_id = :id',
+            [':id' => $itemId]
+        )->queryOne();
 
         $I->haveHttpHeader('Authorization', 'Bearer ' . $this->token);
-        $I->sendJsonRequest('PUT', 'faculty-submission/update', ['items' => $items], ['id' => $uuid]);
-        $I->seeResponseCodeIs(400);
-        Assert::assertSame('Resource 0 has an invalid URL', $this->response($I)['message']);
+        $I->sendJsonRequest('PUT', 'faculty-submission/update', $payload, ['id' => $uuid]);
+        $I->seeResponseCodeIs(422);
+        Assert::assertSame('payload_format', $this->response($I)['error_code']);
+        Assert::assertSame($beforeItem, \Yii::$app->db->createCommand(
+            'SELECT * FROM submission_new_resources WHERE id = :id', [':id' => $itemId]
+        )->queryOne());
+        Assert::assertSame($beforeState, \Yii::$app->db->createCommand(
+            'SELECT * FROM submission_publication_state WHERE item_kind = "new" AND item_id = :id',
+            [':id' => $itemId]
+        )->queryOne());
 
-        $items[0]['url'] = 'https://example.org/a b';
-        $I->sendJsonRequest('PUT', 'faculty-submission/update', ['items' => $items], ['id' => $uuid]);
+        $payload['operations'][0]['changes']['url'] = 'https://example.org/a b';
+        $I->sendJsonRequest('PUT', 'faculty-submission/update', $payload, ['id' => $uuid]);
         $I->seeResponseCodeIs(200);
         Assert::assertSame('https://example.org/a%20b', $this->storedResourceData($uuid)[0]['url']);
         Assert::assertSame('28-31', \Yii::$app->db->createCommand(
@@ -599,6 +613,8 @@ class Api086DraftsCest extends BaseFunctionalCest
             [':owner' => $this->ownerId, ':course' => $this->courseId, ':period' => $this->academicPeriod]
         )->queryColumn();
         foreach ([
+            'workflow_events',
+            'submission_publication_state',
             'submission_metadata',
             'submission_new_resources',
             'submission_reuse_resources',

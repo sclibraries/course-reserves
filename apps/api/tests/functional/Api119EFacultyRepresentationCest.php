@@ -34,6 +34,8 @@ class Api119EFacultyRepresentationCest extends Api109FunctionalCest
         $withItems = $this->createSubmission('represented');
         $empty = $this->createSubmission('empty-canceled');
         $this->fixtureItems($withItems, $book, $sourceId);
+        $this->insertFacultyMessage($withItems, 'test-api119e-visible-message', 'faculty_visible');
+        $this->insertFacultyMessage($withItems, 'test-api119e-private-message', 'all_staff');
         \Yii::$app->db->createCommand()->update('faculty_submissions', [
             'created_at' => date('Y-m-d H:i:s', time() - 10),
         ], ['submission_id' => $withItems])->execute();
@@ -113,7 +115,11 @@ class Api119EFacultyRepresentationCest extends Api109FunctionalCest
                 'faculty-submission/update',
                 'id' => $indexed['submission_uuid'],
             ]),
-            ['submission_notes' => 'Synthetic header-only update']
+            [
+                'format' => 'faculty-save-operations-v1',
+                'operations' => [],
+                'submission' => ['submission_notes' => 'Synthetic header-only update'],
+            ]
         );
         $this->assertNoWorkflowAssignmentRead();
         $this->assertCanonicalHeader($saved, true);
@@ -121,7 +127,22 @@ class Api119EFacultyRepresentationCest extends Api109FunctionalCest
         Assert::assertSame($indexed['folders'], $saved['folders']);
         Assert::assertSame($indexed['unfoldered_items'], $saved['unfoldered_items']);
         Assert::assertArrayHasKey('lock_status', $saved);
+        Assert::assertStringContainsString('test-api119e-visible-message', json_encode($saved));
+        Assert::assertStringNotContainsString('test-api119e-private-message', json_encode($saved));
         Assert::assertSame($before, $this->itemState([$withItems, $empty]));
+    }
+
+    private function insertFacultyMessage($submissionId, $message, $visibility)
+    {
+        \Yii::$app->db->createCommand()->insert('submission_communications', [
+            'submission_id' => $submissionId,
+            'communication_type' => 'staff_to_staff',
+            'visibility' => $visibility,
+            'message' => $message,
+            'sender_type' => 'staff',
+            'sender_id' => 'test-api119e-staff',
+            'sender_name' => 'Test Staff',
+        ])->execute();
     }
 
     private function fixtureItems($submissionId, $book, $sourceId)
@@ -264,9 +285,9 @@ class Api119EFacultyRepresentationCest extends Api109FunctionalCest
     {
         $I->haveHttpHeader('Authorization', 'Bearer ' . $this->facultyToken());
         if ($payload === null) {
-            $I->sendAjaxRequest($method, $url);
+            $I->sendJsonRequest($method, $url);
         } else {
-            $I->sendAjaxRequest($method, $url, $payload);
+            $I->sendJsonRequest($method, $url, $payload);
         }
         $I->seeResponseCodeIs(200);
         return $this->response($I);

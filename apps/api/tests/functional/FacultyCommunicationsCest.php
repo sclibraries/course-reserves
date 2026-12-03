@@ -117,11 +117,17 @@ class FacultyCommunicationsCest extends BaseFunctionalCest
         $this->sendRequest($I, 'PUT', 'faculty-submission/update', [
             'id' => $this->submissionUuid,
         ], [
-            'submission_notes' => 'test-api030 safe update',
+            'format' => 'faculty-save-operations-v1',
+            'operations' => [],
+            'submission' => ['submission_notes' => 'test-api030 safe update'],
         ]);
         $I->seeResponseCodeIs(200);
         $response = json_decode($I->grabPageSource(), true);
         \PHPUnit\Framework\Assert::assertNotFalse($response);
+        \PHPUnit\Framework\Assert::assertStringContainsString(
+            'test-api030-update-public',
+            $I->grabPageSource()
+        );
         \PHPUnit\Framework\Assert::assertStringNotContainsString(
             'test-api030-update-private',
             $I->grabPageSource()
@@ -261,7 +267,7 @@ class FacultyCommunicationsCest extends BaseFunctionalCest
     private function sendRequest(FunctionalTester $I, $method, $route, array $routeParams = [], array $payload = [])
     {
         $url = \Yii::$app->urlManager->createUrl(array_merge([$route], $routeParams));
-        $I->sendAjaxRequest($method, $url, $payload);
+        $I->sendJsonRequest($method, $url, $payload);
     }
 
     private function assertFacultyThreadOnlyContainsVisibleMessages(array $messages)
