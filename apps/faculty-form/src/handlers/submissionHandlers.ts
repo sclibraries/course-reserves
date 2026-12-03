@@ -2,14 +2,13 @@ import { getSafeErrorFeedback, notify } from "@/services/notify";
 import type { CourseReserve, CourseFolder, CourseItem } from "../store/courseReservesStore";
 import { getAuthHeaders } from "@/store/authStore";
 import { useDraftStore } from "@/store/draftStore";
-import { useEditorUIStore } from "@/store/useEditorUIStore";
 import { useAddedMaterialsVisitStore } from '@/store/addedMaterialsVisitStore';
 import { getSubmittedEditStatus } from '@/store/reserve/submittedEditSession';
 import { isSubmissionReadOnly } from '@/hooks/useSubmissionLock';
 import { saveSubmittedOperations } from '@/services/submittedOperationSave';
 import { API_ENDPOINTS, DEFAULT_CONFIG } from "@/config/endpoints";
 import { validateReserveForSubmission } from "@/utils/reserveValidation";
-import { CorrectionRequiredError, handleSubmitFailure } from "@/services/submissionUpdateErrors";
+import { handleSubmitFailure } from "@/services/submissionUpdateErrors";
 import { getSubmissionErrorMessage, SubmissionResponseError } from "./submissionErrorMessage";
 import { buildSubmissionPayload } from './submissionPayload';
 import { useReserveStore } from '@/store/useReserveStore';
@@ -108,7 +107,7 @@ export const createSubmissionHandlers = (
       });
 
       if (!res.ok) {
-        const result = await handleSubmitFailure(res, reserve, payload, getSubmissionErrorMessage);
+        const result = await handleSubmitFailure(res, reserve, getSubmissionErrorMessage);
         if (result) return { success: false, message: result };
       }
 
@@ -121,12 +120,6 @@ export const createSubmissionHandlers = (
       navigate(`/submission/${submissionUuid}?refresh=true`);
       return { success: true };
     } catch (err) {
-      if (err instanceof CorrectionRequiredError) {
-        useEditorUIStore.getState().openCorrectionRequiredDialog(err.detail);
-        const feedback = getSafeErrorFeedback(err, "Couldn't submit this reserve request");
-        notify.error(feedback.message, { reference: feedback.reference });
-        return { success: false, message: feedback.message };
-      }
       if (err instanceof SubmissionResponseError) {
         notify.error(err.message, { reference: err.reference });
         return { success: false, message: err.message };

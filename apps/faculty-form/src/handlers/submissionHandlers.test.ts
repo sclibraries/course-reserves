@@ -155,26 +155,25 @@ describe('createSubmissionHandlers', () => {
     });
   });
 
-  it('keeps an unrelated 409 on the existing generic error path', async () => {
+  it('keeps an unrelated 409 on the safe error path with one toast and no navigation', async () => {
     const { createSubmissionHandlers } = await import('./submissionHandlers');
     const { notify } = await import('@/services/notify');
-    const { useEditorUIStore } = await import('@/store/useEditorUIStore');
     const { reserve, organizedContent } = buildPayloadContractScenario('draft');
-    useEditorUIStore.getState().closeCorrectionRequiredDialog();
     const navigate = vi.fn();
 
     vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({
       error_code: 'submission_conflict',
       message: 'This submission changed elsewhere.',
+      reference: '409-REF',
     }), { status: 409, headers: { 'Content-Type': 'application/json' } }));
 
     const handlers = createSubmissionHandlers(navigate, reserve, organizedContent, vi.fn());
     handlers.confirmSubmit(false);
 
     await vi.waitFor(() => {
-      expect(notify.error).toHaveBeenCalledWith("Couldn't submit this reserve request", { reference: undefined });
+      expect(notify.error).toHaveBeenCalledWith("Couldn't submit this reserve request", { reference: '409-REF' });
     });
-    expect(useEditorUIStore.getState().correctionRequiredDialogOpen).toBe(false);
+    expect(notify.error).toHaveBeenCalledTimes(1);
     expect(navigate).not.toHaveBeenCalled();
   });
 

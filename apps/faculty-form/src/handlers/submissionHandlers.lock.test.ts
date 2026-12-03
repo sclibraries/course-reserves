@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSubmissionHandlers } from './submissionHandlers';
 import { useReserveStore } from '@/store/useReserveStore';
 import { useDraftStore } from '@/store/draftStore';
-import { useEditorUIStore } from '@/store/useEditorUIStore';
 import { adoptSubmittedServerReserve } from '@/store/reserve/submittedEditSession';
 import type { CourseReserve } from '@/store/reserve/types';
 
@@ -94,37 +93,4 @@ describe('confirmSubmit on 423', () => {
     expect(deleteDraft).toHaveBeenCalledTimes(1);
   });
 
-  it('opens correction state for API-033 and keeps the proposed draft', async () => {
-    const detail = {
-      success: false,
-      error_code: 'materialized_item_correction_required',
-      message: 'Processed course-reserve items must be corrected by library staff.',
-      submission_uuid: 'sub-1',
-      item_ids: [259],
-    };
-    useDraftStore.getState().setDraft('sub-1', { uuid: 'sub-1', items: ['proposed change'] } as never);
-    useEditorUIStore.setState({ correctionRequiredDialogOpen: false, correctionRequiredDetail: null });
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(detail), {
-      status: 409,
-      headers: { 'Content-Type': 'application/json' },
-    })));
-
-    const navigate = vi.fn();
-    const correctionReserve = { ...reserve, status: 'draft' as const, items: [], folders: [], layout: [] };
-    const handlers = createSubmissionHandlers(navigate, correctionReserve, organized, vi.fn());
-    handlers.confirmSubmit(false);
-
-    await vi.waitFor(() => {
-      expect(useEditorUIStore.getState().correctionRequiredDialogOpen).toBe(true);
-    });
-
-    expect(useEditorUIStore.getState().correctionRequiredDetail).toMatchObject({
-      submissionUuid: 'sub-1',
-      itemIds: [259],
-      attemptedUpdate: { items: [] },
-    });
-    expect(useDraftStore.getState().getDraft('sub-1')).toBeDefined();
-    expect(notifyError).toHaveBeenCalledWith("Couldn't submit this reserve request", { reference: undefined });
-    expect(navigate).not.toHaveBeenCalled();
-  });
 });

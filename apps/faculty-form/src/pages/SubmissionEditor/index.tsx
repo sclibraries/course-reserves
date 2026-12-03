@@ -20,7 +20,6 @@ import { createDragHandlers } from '@/handlers/dragHandlers';
 import { createSubmissionHandlers } from '@/handlers/submissionHandlers';
 import { ItemModal } from '@/components/ItemModal';
 import { CourseModal } from '@/components/CourseModal';
-import CorrectionRequiredDialog from '@/components/Communications/CorrectionRequiredDialog';
 import SubmissionEditorContext from './SubmissionEditorContext';
 import StickyStack from './StickyStack';
 import ContentList from './ContentList';
@@ -199,7 +198,6 @@ const SubmissionEditor = () => {
         <ItemModal open={modalOpen} onOpenChange={setModalOpen} onSave={handleSaveItem} initialData={editingItem} showSuccessToast={!isAddMaterialsPage} submitted={submitted} />
         <SubmitDialog showSubmitDialog={showSubmitDialog} setShowSubmitDialog={setShowSubmitDialog} emailConfirmation={emailConfirmation} setEmailConfirmation={setEmailConfirmation} />
         <CourseModal open={courseModalOpen} onOpenChange={setCourseModalOpen} onSave={courseHandlers.handleSaveCourse} initialData={{ courseCode: reserve.courseCode, courseTitle: reserve.courseTitle, section: reserve.section, instructors: reserve.instructors, term: reserve.term }} isEditing={true} submitted={submitted} />
-        <CorrectionRequiredDialog />
       </div>
     </SubmissionEditorContext.Provider>
   );

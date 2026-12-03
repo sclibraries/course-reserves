@@ -51,6 +51,9 @@ export default function SubmitDialog({
     }
   };
 
+  const actionLabel = isEditingSubmission ? 'Save changes' : 'Submit';
+  const pendingLabel = isEditingSubmission ? 'Saving...' : 'Submitting...';
+
   return (
     <AlertDialog
       open={showSubmitDialog}
@@ -58,7 +61,10 @@ export default function SubmitDialog({
     >
       <AlertDialogContent onCloseAutoFocus={(event) => {
         event.preventDefault();
-        submitButtonRef.current?.focus();
+        const opener = submitButtonRef.current;
+        const fallback = opener?.closest('header')
+          ?.querySelector<HTMLButtonElement>('[aria-label="Back to dashboard"]:not(:disabled)');
+        (opener?.disabled ? fallback : opener)?.focus();
       }}>
         <AlertDialogHeader>
           <AlertDialogTitle>
@@ -66,13 +72,7 @@ export default function SubmitDialog({
           </AlertDialogTitle>
           <AlertDialogDescription>
             {isEditingSubmission ? (
-              <>
-                You are updating your submission for {reserve.courseCode} · {reserve.term}. This will replace
-                the current submission with {reserve.items.length} items
-                {reserve.folders.length > 0 &&
-                  ` organized in ${reserve.folders.length} folder${reserve.folders.length > 1 ? 's' : ''}`}
-                .
-              </>
+              "Save the changes you've made since your last save. To change the details of a locked item, send a message to the library."
             ) : (
               <>
                 You are submitting {reserve.items.length} items for {reserve.courseCode} · {reserve.term}.
@@ -100,7 +100,7 @@ export default function SubmitDialog({
         <AlertDialogFooter>
           <AlertDialogCancel disabled={isSubmitting}>Cancel</AlertDialogCancel>
           <AlertDialogAction disabled={isReadOnly || isSubmitting} onClick={handleSubmit}>
-            {isSubmitting ? 'Submitting...' : isEditingSubmission ? 'Update' : 'Submit'}
+            {isSubmitting ? pendingLabel : actionLabel}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
