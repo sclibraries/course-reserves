@@ -7,6 +7,7 @@ import {
   countReadiness,
   filterNotReadyItems,
   filterSubmissionItems,
+  submissionItemKey,
 } from './submissionPageUtils';
 import ReadinessLegend from './ReadinessLegend';
 import SubmissionItemRow from './SubmissionItemRow';
@@ -25,7 +26,7 @@ function claimAllMessage(result) {
   return `Claimed ${claimed.length} item${claimed.length === 1 ? '' : 's'}. Skipped ${skipped.length} item${skipped.length === 1 ? '' : 's'}${skippedBy.length ? ` (${skippedBy.join(', ')})` : ''}.`;
 }
 
-function ItemList({ groups, submission, currentUser, selectedItemId, disabled = false, onSelect, onChanged }) {
+function ItemList({ groups, submission, currentUser, selectedItemKey, disabled = false, onSelect, onChanged }) {
   const [filter, setFilter] = useState('all');
   const [notReadyOnly, setNotReadyOnly] = useState(false);
   const [claimAllResult, setClaimAllResult] = useState(null);
@@ -40,7 +41,7 @@ function ItemList({ groups, submission, currentUser, selectedItemId, disabled = 
     () => filterSubmissionItems(readinessFilteredItems, filter, currentUser),
     [currentUser, filter, readinessFilteredItems],
   );
-  const visibleKeys = useMemo(() => new Set(visibleItems.map((item) => `${item.kind}/${item.id}`)), [visibleItems]);
+  const visibleKeys = useMemo(() => new Set(visibleItems.map(submissionItemKey)), [visibleItems]);
 
   const handleClaimAll = async () => {
     setClaimAllResult(null);
@@ -98,7 +99,7 @@ function ItemList({ groups, submission, currentUser, selectedItemId, disabled = 
       {claimAllResult && <p role="status" className="tw-px-3 tw-pt-2 tw-text-sm">{claimAllMessage(claimAllResult)}</p>}
       <div className="tw-min-w-0 tw-space-y-3 tw-p-2">
         {groups.map((group) => {
-          const groupItems = group.items.filter((item) => visibleKeys.has(`${item.kind}/${item.id}`));
+          const groupItems = group.items.filter((item) => visibleKeys.has(submissionItemKey(item)));
           if (!groupItems.length) return null;
           return (
             <section key={group.name} aria-label={group.name} data-item-group={group.name}>
@@ -108,10 +109,10 @@ function ItemList({ groups, submission, currentUser, selectedItemId, disabled = 
               <div className="tw-space-y-1">
                 {groupItems.map((item) => (
                   <SubmissionItemRow
-                    key={`${item.kind}/${item.id}`}
+                    key={submissionItemKey(item)}
                     item={item}
                     currentUser={currentUser}
-                    selected={String(item.id) === String(selectedItemId)}
+                    selected={submissionItemKey(item) === selectedItemKey}
                     disabled={disabled}
                     onSelect={onSelect}
                   />
@@ -137,7 +138,7 @@ ItemList.propTypes = {
   groups: PropTypes.arrayOf(PropTypes.shape({ name: PropTypes.string, items: PropTypes.arrayOf(PropTypes.object) })).isRequired,
   submission: PropTypes.object.isRequired,
   currentUser: PropTypes.object,
-  selectedItemId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+  selectedItemKey: PropTypes.string,
   disabled: PropTypes.bool,
   onSelect: PropTypes.func.isRequired,
   onChanged: PropTypes.func,

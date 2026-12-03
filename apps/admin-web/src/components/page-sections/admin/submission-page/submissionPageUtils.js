@@ -30,7 +30,7 @@ export const READINESS_VARIANTS = Object.fromEntries(
   Object.entries(READINESS_PRESENTATIONS).map(([status, presentation]) => [status, presentation.variant]),
 );
 
-function itemKey(item) {
+export function submissionItemKey(item) {
   return `${item.kind || (item.isReuse ? 'reuse' : 'new')}/${item.id}`;
 }
 
@@ -95,9 +95,9 @@ export function getClaimLineLabel(item, claim) {
 export function buildSubmissionItemGroups(folders = [], unfolderedItems = [], submission = {}) {
   const items = [...folders.flatMap((folder) => folder.items), ...unfolderedItems];
   const claimsByItem = new Map(
-    formatSubmissionClaimItems(items, submission).map((item) => [itemKey(item), item]),
+    formatSubmissionClaimItems(items, submission).map((item) => [submissionItemKey(item), item]),
   );
-  const withClaim = (item) => ({ ...item, ...claimsByItem.get(itemKey(item)) });
+  const withClaim = (item) => ({ ...item, ...claimsByItem.get(submissionItemKey(item)) });
   const orderedFolders = folders
     .map((folder, index) => ({ ...folder, order: folderOrder(folder, index), index }))
     .sort((left, right) => left.order - right.order || left.index - right.index);

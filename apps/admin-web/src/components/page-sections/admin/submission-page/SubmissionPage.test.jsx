@@ -112,6 +112,20 @@ const pageProps = () => {
   };
 };
 
+const sameIdItemProps = () => {
+  const props = pageProps();
+  props.folders = [{
+    name: 'Shared ID',
+    items: [
+      makeItem(11, { kind: 'new', title: 'Default item', displayOrder: 1 }),
+      makeItem(12, { kind: 'new', title: 'New item', displayOrder: 2 }),
+      makeItem(12, { kind: 'reuse', title: 'Reuse item', displayOrder: 3 }),
+    ],
+  }];
+  props.unfolderedItems = [];
+  return props;
+};
+
 const syllabusFixtures = () => ([
   {
     id: 41,
@@ -412,24 +426,50 @@ describe('SubmissionPage', () => {
     expect(rowIds(view.container)).toEqual(['11']);
   });
 
-  it('uses the item query parameter for selection and keeps it through rerenders', async () => {
-    view = await renderPage(pageProps(), '/admin/submissions/31?item=12');
-    const selected = screen.getByRole('button', { name: /Select Other staff/ });
+  it.each([
+    ['new', 'New item'],
+    ['reuse', 'Reuse item'],
+  ])('selects, opens and restores the %s item when ids collide', async (kind, title) => {
+    const props = sameIdItemProps();
+    view = await renderPage(props);
+
+    await click(screen.getByRole('button', { name: `Select ${title}` }));
+    const itemKey = `${kind}/12`;
+    const search = view.container.querySelector('[data-testid="location-search"]').textContent;
+    expect(new URLSearchParams(search).get('item')).toBe(itemKey);
+
+    const selected = screen.getByRole('button', { name: `Select ${title}` });
+    const otherTitle = kind === 'new' ? 'Reuse item' : 'New item';
+    const other = screen.getByRole('button', { name: `Select ${otherTitle}` });
     expect(selected.getAttribute('aria-current')).toBe('true');
+    expect(selected.closest('[data-item-row]').className).toContain('tw-border-primary');
+    expect(other.getAttribute('aria-current')).toBeNull();
+    expect(other.closest('[data-item-row]').className).toContain('tw-border-transparent');
+    expect(screen.getByTestId('selected-work-item').textContent).toBe(title);
 
-    await click(screen.getByRole('button', { name: /Select Unclaimed item/ }));
-    expect(view.container.querySelector('[data-testid="location-search"]').textContent).toBe('?item=13');
-    await view.rerender();
+    view.unmount();
+    view = await renderPage(props, `/admin/submissions/31?item=${encodeURIComponent(itemKey)}`);
+    expect(screen.getByRole('button', { name: `Select ${title}` }).getAttribute('aria-current')).toBe('true');
+    expect(screen.getByTestId('selected-work-item').textContent).toBe(title);
+  });
 
-    expect(view.container.querySelector('[data-testid="location-search"]').textContent).toBe('?item=13');
-    expect(screen.getByRole('button', { name: /Select Unclaimed item/ }).getAttribute('aria-current')).toBe('true');
+  it('falls back from a numeric item parameter to the first unfinished item', async () => {
+    view = await renderPage(sameIdItemProps(), '/admin/submissions/31?item=12');
+
+    expect(screen.getByRole('button', { name: 'Select Default item' }).getAttribute('aria-current')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Select New item' }).getAttribute('aria-current')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Select Reuse item' }).getAttribute('aria-current')).toBeNull();
+    expect(screen.getByTestId('selected-work-item').textContent).toBe('Default item');
+    expect(new URLSearchParams(view.container.querySelector('[data-testid="location-search"]').textContent).get('item'))
+      .toBe('new/11');
   });
 
   it('defaults to the first not-done item and writes that selection into the URL', async () => {
     view = await renderPage();
 
     expect(view.container.querySelector('[data-item-select="11"]').getAttribute('aria-pressed')).toBe('true');
-    expect(view.container.querySelector('[data-testid="location-search"]').textContent).toBe('?item=11');
+    expect(new URLSearchParams(view.container.querySelector('[data-testid="location-search"]').textContent).get('item'))
+      .toBe('new/11');
   });
 
   it('shows Back to list in the narrow work pane and returns to the list', async () => {

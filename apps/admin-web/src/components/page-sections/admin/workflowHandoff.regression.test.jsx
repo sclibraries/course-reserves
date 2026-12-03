@@ -199,7 +199,7 @@ describe('workflow processing handoff regression', () => {
     const updateItemStatus = vi.fn().mockResolvedValue({ success: true });
     mocks.storeState.selectedSubmission.unfolderedItems = [{ ...submissionItem, status: 'complete' }];
     mocks.storeState.updateItemStatus = updateItemStatus;
-    mocks.searchParams = new URLSearchParams('item=88');
+    mocks.searchParams = new URLSearchParams('item=new/88');
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
 
     const view = await renderComponent(<SubmissionDetail />);
@@ -239,7 +239,7 @@ describe('workflow processing handoff regression', () => {
     mocks.storeState.selectedSubmission.submission.isLocked = locked;
     if (action === 'reopen') {
       mocks.storeState.selectedSubmission.unfolderedItems = [{ ...submissionItem, status: 'complete' }];
-      mocks.searchParams = new URLSearchParams('item=88');
+      mocks.searchParams = new URLSearchParams('item=new/88');
       vi.spyOn(window, 'confirm').mockReturnValue(true);
     }
     mocks.storeState[method].mockRejectedValue(requestError);

@@ -33,26 +33,6 @@ export function formatSubmissionDetail(response) {
     const itemCommunications = communicationsByResource[resource.id] || [];
     const unreadCount = itemCommunications.filter(c => !c.is_read).length;
 
-    // Format claimed_by information if present
-    // Note: Backend returns claimed_by_staff_id as string, convert to number
-    const claimedByStaffId = resource.claimed_by_staff_id ? parseInt(resource.claimed_by_staff_id, 10) : null;
-
-    // Try to extract display name from staff_notes if not provided
-    // Pattern: "Claimed by [Name] at [timestamp]"
-    let displayName = '';
-    if (claimedByStaffId && resource.staff_notes) {
-      const match = resource.staff_notes.match(/Claimed by (.+?) at \d{4}-\d{2}-\d{2}/);
-      if (match) {
-        displayName = match[1];
-      }
-    }
-
-    const claimedBy = claimedByStaffId ? {
-      id: claimedByStaffId,
-      username: resource.claimed_by_username || '',
-      display_name: displayName || `Staff Member #${claimedByStaffId}`
-    } : null;
-
     return {
       id: resource.id,
       title: data.title || 'Unknown',
@@ -97,7 +77,6 @@ export function formatSubmissionDetail(response) {
       materializedByStaffId: resource.materialized_by_staff_id ?? null,
       processingContext: formatProcessingContext(resource.processing_context),
       // Assignment information
-      claimedBy: claimedBy,
       ...('claimed_by' in resource ? { claimedByUsername: resource.claimed_by } : {}),
       ...('claimed_by_display' in resource ? { claimedByDisplay: resource.claimed_by_display } : {}),
       claimedAt: resource.claimed_at || null,

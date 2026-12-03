@@ -8,6 +8,7 @@ import {
   buildSubmissionItemGroups,
   countReadiness,
   isItemDone,
+  submissionItemKey,
 } from './submissionPageUtils';
 
 function SubmissionPage({
@@ -31,28 +32,26 @@ function SubmissionPage({
   );
   const items = useMemo(() => groups.flatMap((group) => group.items), [groups]);
   const counts = useMemo(() => countReadiness(items), [items]);
-  const selectedItem = items.find((item) => String(item.id) === searchParams.get('item'))
+  const selectedItem = items.find((item) => submissionItemKey(item) === searchParams.get('item'))
     || items.find((item) => !isItemDone(item))
     || null;
-  const selectedItemId = selectedItem?.id;
+  const selectedItemKey = selectedItem ? submissionItemKey(selectedItem) : null;
   const [mobilePaneOpen, setMobilePaneOpen] = useState(
     () => !isLinked || Boolean(searchParams.get('item')),
   );
 
   useEffect(() => {
-    const nextId = selectedItemId == null ? null : String(selectedItemId);
-    const currentId = searchParams.get('item');
-    if (nextId === currentId) return;
+    if (selectedItemKey === searchParams.get('item')) return;
 
     const nextParams = new URLSearchParams(searchParams);
-    if (nextId) nextParams.set('item', nextId);
+    if (selectedItemKey) nextParams.set('item', selectedItemKey);
     else nextParams.delete('item');
     setSearchParams(nextParams, { replace: true });
-  }, [searchParams, selectedItemId, setSearchParams]);
+  }, [searchParams, selectedItemKey, setSearchParams]);
 
   const handleSelect = (item) => {
     const nextParams = new URLSearchParams(searchParams);
-    nextParams.set('item', String(item.id));
+    nextParams.set('item', submissionItemKey(item));
     setSearchParams(nextParams);
     setMobilePaneOpen(true);
   };
@@ -77,7 +76,7 @@ function SubmissionPage({
             groups={groups}
             submission={submission}
             currentUser={currentUser}
-            selectedItemId={selectedItem?.id}
+            selectedItemKey={selectedItemKey}
             disabled={!isLinked}
             onSelect={handleSelect}
             onChanged={onChanged}
