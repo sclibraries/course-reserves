@@ -63,7 +63,7 @@ class FacultyItemEvidenceReader
             ]), $current)->queryAll();
         foreach ($attachments as $row) {
             $evidence[$row['item_kind']][$row['item_id']]['publication_history'] = true;
-            if ((int)$row['live'] === 1 && self::hasCurrentPointer($row)) {
+            if ((int)$row['live'] === 1 && PublicationItemStatusReader::hasCurrentPointer($row)) {
                 $evidence[$row['item_kind']][$row['item_id']]['published'] = true;
             }
         }
@@ -80,7 +80,7 @@ class FacultyItemEvidenceReader
             ]), $current)->queryAll();
         foreach ($owners as $row) {
             $evidence[$row['owner_item_kind']][$row['owner_item_id']]['publication_history'] = true;
-            if ((int)$row['owner_live'] === 1 && self::hasCurrentPointer($row)) {
+            if ((int)$row['owner_live'] === 1 && PublicationItemStatusReader::hasCurrentPointer($row)) {
                 $evidence[$row['owner_item_kind']][$row['owner_item_id']]['published'] = true;
             }
         }
@@ -94,12 +94,6 @@ class FacultyItemEvidenceReader
         }
 
         return $evidence;
-    }
-
-    private static function hasCurrentPointer(array $row)
-    {
-        return $row['retired_at'] === null
-            && ($row['course_resource_id'] !== null || $row['physical_reference_id'] !== null);
     }
 
     private function command(Query $query, $current)

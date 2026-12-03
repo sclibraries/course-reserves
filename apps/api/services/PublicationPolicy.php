@@ -52,7 +52,8 @@ class PublicationPolicy
         array $actor,
         ?array $run,
         $lastClaimEvent = null,
-        ?array $mapping = null
+        ?array $mapping = null,
+        ?array $publicationItemStatus = null
     )
     {
         $flowReady = self::runMatchesDraft($run, $state);
@@ -80,6 +81,7 @@ class PublicationPolicy
         }
 
         $hasPublished = $state['published_revision'] !== null;
+        $isAttached = ($publicationItemStatus['mode'] ?? null) === 'attached';
         $draftRevision = (int)$state['draft_revision'];
         $publishedRevision = $hasPublished ? (int)$state['published_revision'] : null;
         $pendingChanges = $state['pending_changes'] ?: 'none';
@@ -110,12 +112,13 @@ class PublicationPolicy
                 }
             }
         }
-        if (!$ready) {
+        if (!$ready && !$isAttached) {
             $blockers[] = 'not_ready';
         }
         $blockers[] = 'publication_not_available_yet';
 
-        return [
+        $publication = [
+            'publication_mode' => $publicationItemStatus['mode'] ?? null,
             'state' => $publicationState,
             'has_published_version' => $hasPublished,
             'pending_changes' => $pendingChanges,
@@ -136,6 +139,35 @@ class PublicationPolicy
                 'blockers' => array_values(array_unique($blockers)),
             ],
         ];
+
+        if ($isAttached) {
+            $snapshot = $publicationItemStatus['snapshot'];
+            $titleKey = is_array($snapshot) && ($snapshot['destination_kind'] ?? null) === 'physical'
+                ? 'display_name'
+                : 'name';
+            $publication['state'] = 'published';
+            $publication['has_published_version'] = true;
+            $publication['pending_changes'] = 'none';
+            $publication['has_pending_edits'] = false;
+            $publication['pending_edits_publishable'] = false;
+            $publication['readiness'] = [
+                'source' => null, 'reason' => null, 'revision' => null, 'context' => null,
+            ];
+            $publication['published_destination'] = $snapshot;
+            $publication['attached_to'] = [
+                'destination_id' => $publicationItemStatus['destination_id'],
+                'owner_item' => $publicationItemStatus['owner_item'],
+            ];
+            $publication['duplicate_notice'] = [
+                'message' => 'Already on this course',
+                'title' => is_array($snapshot) ? ($snapshot[$titleKey] ?? null) : null,
+            ];
+            $publication['actions']['can_mark_ready'] = false;
+            $publication['actions']['blockers'] = array_values(array_unique(array_merge(
+                $publication['actions']['blockers'], ['item_attached']
+            )));
+        }
+        return $publication;
     }
 
     private function decode($json)

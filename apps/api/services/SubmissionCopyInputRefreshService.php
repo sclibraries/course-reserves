@@ -12,12 +12,14 @@ class SubmissionCopyInputRefreshService
     private $claims;
     private $items;
     private $publication;
+    private $publicationItems;
 
     public function __construct($claims = null, $items = null, $publication = null)
     {
         $this->claims = $claims ?: Yii::$container->get(ItemClaimService::class);
         $this->items = $items ?: new ItemClaimRepository();
         $this->publication = $publication ?: new SubmissionPublicationStateService(null, $this->claims, $this->items);
+        $this->publicationItems = new PublicationItemStatusReader();
     }
 
     public function refresh($kind, $itemId, array $actor)
@@ -27,6 +29,10 @@ class SubmissionCopyInputRefreshService
         ) {
             if (!$this->claims->claimActorMatches($item, $actor)) {
                 return $this->result(409, ['error_code' => 'not_claimed_by_you']);
+            }
+            $publicationItemStatus = $this->publicationItems->forItem($kind, $itemId, true);
+            if (($publicationItemStatus['mode'] ?? null) === 'attached') {
+                return $this->result(409, ['error_code' => 'item_attached']);
             }
             $resourceId = $item['source_resource_id'] ?? null;
             $canonicalResourceId = SourceResourceId::canonical($resourceId);
