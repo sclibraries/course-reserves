@@ -162,6 +162,13 @@ export function getSubmittedEditStatus(reserve: CourseReserve): SubmittedEditSta
   };
 }
 
+export function hasUnsavedSubmittedEdits(
+  reserve: CourseReserve,
+  status = getSubmittedEditStatus(reserve),
+): boolean {
+  return reserve.status !== 'draft' && status.kind === 'tracked' && status.isDirty;
+}
+
 function mergeAuthorityMetadata(local: CourseReserve, server: CourseReserve): CourseReserve {
   const serverItems = new Map(server.items
     .filter((item) => item.backendItemId && item.backendKind)

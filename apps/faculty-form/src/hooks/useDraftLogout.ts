@@ -3,8 +3,7 @@ import { getSafeErrorFeedback, notify } from '@/services/notify';
 import { buildSubmissionPayload } from '@/handlers/submissionPayload';
 import { syncDraft } from '@/services/api/facultyDraftApi';
 import { useDraftStore } from '@/store/draftStore';
-import { getSubmittedEditStatus } from '@/store/reserve/submittedEditSession';
-import type { CourseReserve } from '@/store/reserve/types';
+import { hasUnsavedSubmittedEdits } from '@/store/reserve/submittedEditSession';
 import { useReserveStore } from '@/store/useReserveStore';
 
 export function useDraftLogout(onLogout: () => void) {
@@ -14,32 +13,21 @@ export function useDraftLogout(onLogout: () => void) {
     setIsSaving(true);
     try {
       const draftStore = useDraftStore.getState();
-      const reserves = useReserveStore.getState().reserves;
       const reserveIds = Object.keys(draftStore.hasUnsavedChanges)
         .filter((id) => draftStore.hasUnsavedChanges[id]);
-      const submittedByUuid = new Map<string, CourseReserve>();
-      for (const reserve of reserves) {
-        if (reserve.status === 'draft') continue;
-        submittedByUuid.set(reserve.id, reserve);
-        if (reserve.submissionUuid) submittedByUuid.set(reserve.submissionUuid, reserve);
-      }
-      const pendingSubmitted = reserves.filter((reserve) => {
-        if (reserve.status === 'draft') return false;
-        const status = getSubmittedEditStatus(reserve);
-        return status.kind === 'tracked' && status.isDirty;
-      });
-      const pendingSubmittedIds = new Set(pendingSubmitted.map((reserve) => reserve.id));
       let draftFailure: ReturnType<typeof getSafeErrorFeedback> | undefined;
 
       for (const reserveId of reserveIds) {
         const reserve = useReserveStore.getState().getReserveById(reserveId);
         if (!reserve) continue;
-        const associatedSubmitted = reserve.status === 'draft' && reserve.submissionUuid
-          ? submittedByUuid.get(reserve.submissionUuid)
-          : undefined;
-        const submitted = associatedSubmitted ?? (reserve.status === 'draft' ? undefined : reserve);
+        const targetUuid = reserve.submissionUuid
+          || (!reserve.id.startsWith('reserve-') ? reserve.id : undefined);
+        const submitted = targetUuid && useReserveStore.getState().reserves.find((candidate) => (
+          candidate.status !== 'draft'
+          && (candidate.id === targetUuid || candidate.submissionUuid === targetUuid)
+        ));
         if (submitted) {
-          if (!pendingSubmittedIds.has(submitted.id)) draftStore.markAsSaved(reserveId);
+          if (!hasUnsavedSubmittedEdits(submitted)) draftStore.markAsSaved(reserveId);
           continue;
         }
 
@@ -53,11 +41,15 @@ export function useDraftLogout(onLogout: () => void) {
           draftStore.setLastSaveTime(reserveId, new Date());
           draftStore.markAsSaved(reserveId);
         } catch (error) {
-          console.error('Failed to save a draft before logout');
-          draftFailure ??= getSafeErrorFeedback(error, "Couldn't save your drafts");
+          console.error('Failed to save a draft before logout:', error);
+          const feedback = getSafeErrorFeedback(error, "Couldn't save your drafts");
+          if (!draftFailure?.reference) draftFailure = feedback;
         }
       }
 
+      const pendingSubmitted = useReserveStore.getState().reserves.filter((reserve) => (
+        hasUnsavedSubmittedEdits(reserve)
+      ));
       if (draftFailure || pendingSubmitted.length) {
         const courseNames = pendingSubmitted.map(({ courseCode, courseTitle }) => `${courseCode} — ${courseTitle}`);
         const instruction = pendingSubmitted.length === 1
@@ -68,7 +60,7 @@ export function useDraftLogout(onLogout: () => void) {
           : undefined;
         const message = [draftFailure?.message, submittedMessage]
           .filter((part): part is string => Boolean(part))
-          .join(' ');
+          .join('. ');
         notify.error(message, { reference: draftFailure?.reference });
         return;
       }

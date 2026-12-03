@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useReserveStore } from '@/store/useReserveStore';
-import { getSubmittedEditStatus } from '@/store/reserve/submittedEditSession';
+import { getSubmittedEditStatus, hasUnsavedSubmittedEdits } from '@/store/reserve/submittedEditSession';
 import type { CourseReserve } from '@/store/courseReservesStore';
 
 type LoadPhase = 'loading' | 'failed' | 'loaded';
@@ -37,7 +37,7 @@ export function useSubmittedEditSession(id: string | undefined, reserve: CourseR
 
   return {
     isServerSubmission,
-    isDirty: editStatus?.kind === 'tracked' && editStatus.isDirty,
+    isDirty: !!reserve && !!editStatus && hasUnsavedSubmittedEdits(reserve, editStatus),
     isReadOnly: needsServerCopy,
     hasOldCopyNotice: editStatus?.kind === 'tracked' && phase === 'loaded',
     loadError: needsServerCopy && phase === 'failed',
