@@ -101,6 +101,19 @@ export const buildCorrectionSummary = (
   ].join('\n');
 };
 
+export const handleSubmissionLocked = async (response: Response, reserve: { id: string }): Promise<void> => {
+  let lockData: { locked_by?: string | null; locked_at?: string | null; lock_reason?: string | null } = {};
+  try {
+    lockData = await response.json();
+  } catch {
+    // Preserve the previous fallback for a non-JSON lock response.
+  }
+  useReserveStore.getState().applyLockState(reserve.id, lockData);
+  useDraftStore.getState().deleteDraft(reserve.id);
+  const feedback = getSafeErrorFeedback(lockData, 'This submission can no longer be edited');
+  notify.error(feedback.message, { reference: feedback.reference });
+};
+
 export const handleSubmitFailure = async (
   response: Response,
   reserve: { id: string },
@@ -108,16 +121,7 @@ export const handleSubmitFailure = async (
   getErrorMessage: (response: Response) => Promise<string | Error>
 ): Promise<'locked' | void> => {
   if (response.status === 423) {
-    let lockData: { locked_by?: string | null; locked_at?: string | null; lock_reason?: string | null } = {};
-    try {
-      lockData = await response.json();
-    } catch {
-      // Preserve the previous fallback for a non-JSON lock response.
-    }
-    useReserveStore.getState().applyLockState(reserve.id, lockData);
-    useDraftStore.getState().deleteDraft(reserve.id);
-    const feedback = getSafeErrorFeedback(lockData, 'This submission can no longer be edited');
-    notify.error(feedback.message, { reference: feedback.reference });
+    await handleSubmissionLocked(response, reserve);
     return 'locked';
   }
 
