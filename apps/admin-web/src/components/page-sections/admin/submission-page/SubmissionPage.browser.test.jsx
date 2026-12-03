@@ -16,36 +16,39 @@ const mocks = vi.hoisted(() => ({
   getSyllabi: vi.fn().mockResolvedValue([]),
   downloadOriginal: vi.fn(),
   navigation: null,
+  auth: { isAuthenticated: false, user: null },
+  unreadMessages: { unreadCount: 0 },
+  itemFlowResult: {
+    flowState: {
+      flow: { id: 7, name: 'Synthetic workflow', version: 1 },
+      current_step: { step: {
+        key: 'own_it', kind: 'question', label: 'Do we own it?', help_text: 'Check the synthetic catalog.',
+        outcomes: [
+          { key: 'yes', label: 'Yes', next: { step: 'available' }, reason_required: false },
+          { key: 'no', label: 'No', next: { step: 'order' }, reason_required: false },
+        ],
+      } },
+      finished: null,
+      history: [],
+      can_act: true,
+    },
+    loading: false,
+    pending: false,
+    notes: '',
+    selectedOutcome: null,
+    clearNotice: () => {},
+    clearError: () => {},
+    loadFlow: () => {},
+    replaceFlowState: () => {},
+    handleOutcome: () => {},
+    setNotes: () => {},
+  },
 }));
 
 vi.mock('../../../../hooks/admin/useItemFlow', () => ({
   default: (...args) => {
     mocks.itemFlow(...args);
-    return {
-      flowState: {
-        flow: { id: 7, name: 'Synthetic workflow', version: 1 },
-        current_step: { step: {
-          key: 'own_it', kind: 'question', label: 'Do we own it?', help_text: 'Check the synthetic catalog.',
-          outcomes: [
-            { key: 'yes', label: 'Yes', next: { step: 'available' }, reason_required: false },
-            { key: 'no', label: 'No', next: { step: 'order' }, reason_required: false },
-          ],
-        } },
-        finished: null,
-        history: [],
-        can_act: true,
-      },
-      loading: false,
-      pending: false,
-      notes: '',
-      selectedOutcome: null,
-      clearNotice: () => {},
-      clearError: () => {},
-      loadFlow: () => {},
-      replaceFlowState: () => {},
-      handleOutcome: () => {},
-      setNotes: () => {},
-    };
+    return mocks.itemFlowResult;
   },
 }));
 vi.mock('../../../../services/admin/workflowClaims/claimsApi', () => ({
@@ -58,20 +61,20 @@ vi.mock('../../../../services/admin/submissionSyllabiService', async (importOrig
     downloadOriginal: mocks.downloadOriginal,
   },
 }));
-vi.mock('../../../../contexts/AuthContext', () => ({ useAuth: () => ({ isAuthenticated: false, user: null }) }));
+vi.mock('../../../../contexts/AuthContext', () => ({ useAuth: () => mocks.auth }));
 vi.mock('../../../../hooks/useUnreadMessages', () => {
-  const useUnreadMessages = () => ({ unreadCount: 0 });
+  const useUnreadMessages = () => mocks.unreadMessages;
   return { default: useUnreadMessages, useUnreadMessages };
 });
 vi.mock('../../../ui/LoginButton', () => ({ default: () => null }));
 vi.mock('../../../../hooks/admin/useAdminNavigation', async (importOriginal) => {
   const original = await importOriginal();
-  const { useState } = await import('react');
+  const { useMemo, useState } = await import('react');
   return {
     ...original,
     useAdminNavigation: () => {
       const [isCollapsed, setCollapsed] = useState(true);
-      return { ...mocks.navigation, isCollapsed, setCollapsed };
+      return useMemo(() => ({ ...mocks.navigation, isCollapsed, setCollapsed }), [isCollapsed]);
     },
   };
 });
@@ -115,13 +118,16 @@ describe('SubmissionPage workbench in Chromium', () => {
     root = null;
   });
 
-  async function mountWorkbench(folders = screenshotFolders, selectedItemId = folders[0].items[0].id) {
+  async function mountWorkbench(
+    folders = screenshotFolders,
+    selectedItemKey = `${folders[0].items[0].kind}/${folders[0].items[0].id}`,
+  ) {
     container = document.createElement('div');
     container.id = 'root';
     document.body.appendChild(container);
     root = createRoot(container);
     await act(async () => root.render(
-      <MemoryRouter initialEntries={[`/admin/submissions/31?item=${selectedItemId}`]}>
+      <MemoryRouter initialEntries={[`/admin/submissions/31?item=${encodeURIComponent(selectedItemKey)}`]}>
         <WorkbenchShell folders={folders} />
       </MemoryRouter>,
     ));
@@ -209,7 +215,7 @@ describe('SubmissionPage workbench in Chromium', () => {
 
   it('keeps an unclaimed Missing item readable, accessible, and reflowed', async () => {
     await page.viewport(1280, 900);
-    await mountWorkbench(screenshotFolders, 'test-item-3');
+    await mountWorkbench(screenshotFolders, 'new/test-item-3');
     const process = within(container).getByRole('region', { name: 'Process History of the Blue River' });
 
     expect(getByRole(process, 'heading', { name: 'Do we own it?' })).toBeTruthy();
