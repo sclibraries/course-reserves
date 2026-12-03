@@ -81,7 +81,7 @@ abstract class Api109FunctionalCest extends BaseFunctionalCest
         $db = \Yii::$app->db;
         return [
             'submission' => $db->createCommand(
-                'SELECT course_title, updated_at FROM faculty_submissions WHERE submission_id = :id',
+                'SELECT course_title, submission_notes, updated_at FROM faculty_submissions WHERE submission_id = :id',
                 [':id' => $submissionId]
             )->queryOne(),
             'folders' => $db->createCommand(

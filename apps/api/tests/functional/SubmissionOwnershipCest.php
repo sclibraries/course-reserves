@@ -201,9 +201,9 @@ class SubmissionOwnershipCest extends BaseFunctionalCest
         $I->haveHttpHeader('Authorization', 'Bearer ' . $coInstructorToken);
         $I->amOnRoute('faculty-submission/view', ['id' => $uuid]);
         $I->seeResponseCodeIs(200);
-        $I->sendJsonRequest('PUT', 'faculty-submission/update', [
+        $I->sendJsonRequest('PUT', 'faculty-submission/update', $this->savePayload([], [
             'submission_notes' => 'test-co-instructor-edit',
-        ], ['id' => $uuid]);
+        ]), ['id' => $uuid]);
         $I->seeResponseCodeIs(200);
         $this->assertSubmissionNotes($submission['submission_id'], 'test-co-instructor-edit');
 
@@ -215,11 +215,198 @@ class SubmissionOwnershipCest extends BaseFunctionalCest
         $I->haveHttpHeader('Authorization', 'Bearer ' . $unrosteredToken);
         $I->amOnRoute('faculty-submission/view', ['id' => $uuid]);
         $I->seeResponseCodeIs(403);
-        $I->sendJsonRequest('PUT', 'faculty-submission/update', [
+        $I->sendJsonRequest('PUT', 'faculty-submission/update', $this->savePayload([], [
             'submission_notes' => 'test-forbidden-edit',
-        ], ['id' => $uuid]);
+        ]), ['id' => $uuid]);
         $I->seeResponseCodeIs(403);
         $this->assertSubmissionNotes($submission['submission_id'], 'test-co-instructor-edit');
+    }
+
+    public function scopedEditingProxyCanEditAndViewOnlyProxyCannot(FunctionalTester $I)
+    {
+        $proxyId = 'test-ownership-proxy-editing';
+        $viewProxyId = 'test-ownership-proxy-view-only-update';
+        $listingId = 'test-ownership-listing-proxy-edit';
+        $this->insertPermission(
+            $this->targetId,
+            $proxyId,
+            \app\models\FacultyProxyPermission::PERMISSION_SPECIFIC_COURSES,
+            null,
+            $listingId
+        );
+        $this->insertPermission(
+            $this->targetId,
+            $viewProxyId,
+            \app\models\FacultyProxyPermission::PERMISSION_VIEW_ONLY
+        );
+        $this->postComplete(
+            $I,
+            $this->mockLogin('ownership-proxy-editing'),
+            'proxy-edit',
+            $this->targetId,
+            $this->targetId,
+            $listingId
+        );
+        $I->seeResponseCodeIs(200);
+        $submission = $this->findSubmission('proxy-edit');
+        $db = \Yii::$app->db;
+        $materialTypeId = (int)$db->createCommand(
+            'SELECT material_type_id FROM material_types WHERE name = "book" LIMIT 1'
+        )->queryScalar();
+        $db->createCommand()->insert('submission_new_resources', [
+            'submission_id' => $submission['submission_id'],
+            'material_type_id' => $materialTypeId,
+            'resource_data' => json_encode([
+                'title' => 'Original proxy edit title', 'authors' => 'Synthetic Author', 'materialType' => 'book',
+            ]),
+            'item_status' => 'pending',
+            'display_order' => 1,
+        ])->execute();
+        $itemId = (int)$db->getLastInsertID();
+
+        $I->haveHttpHeader('Authorization', 'Bearer ' . $this->mockLogin('ownership-proxy-editing'));
+        $I->sendJsonRequest('PUT', 'faculty-submission/update', $this->savePayload([[
+            'op' => 'change_item', 'kind' => 'new', 'id' => $itemId,
+            'changes' => ['title' => 'Edited by scoped proxy'],
+        ]]), ['id' => $submission['submission_uuid']]);
+        $I->seeResponseCodeIs(200);
+        $stored = \Yii::$app->db->createCommand(
+            'SELECT resource_data FROM submission_new_resources WHERE id = :id', [':id' => $itemId]
+        )->queryScalar();
+        \PHPUnit\Framework\Assert::assertSame('Edited by scoped proxy', json_decode($stored, true)['title']);
+        $event = \Yii::$app->db->createCommand(
+            'SELECT actor_username, actor_role, item_kind, item_id FROM workflow_events '
+            . 'WHERE submission_id = :id AND event_type = "faculty_item_changed" ORDER BY id DESC LIMIT 1',
+            [':id' => $submission['submission_id']]
+        )->queryOne();
+        \PHPUnit\Framework\Assert::assertSame($proxyId, $event['actor_username']);
+        \PHPUnit\Framework\Assert::assertSame('faculty', $event['actor_role']);
+        \PHPUnit\Framework\Assert::assertSame('new', $event['item_kind']);
+        \PHPUnit\Framework\Assert::assertSame((string)$itemId, $event['item_id']);
+
+        $before = $this->ownershipItemSnapshot($submission['submission_id']);
+        $I->haveHttpHeader('Authorization', 'Bearer ' . $this->mockLogin('ownership-proxy-view-only-update'));
+        $I->sendJsonRequest('PUT', 'faculty-submission/update', $this->savePayload([], [
+            'submission_notes' => 'A view-only proxy cannot edit this course',
+        ]), ['id' => $submission['submission_uuid']]);
+        $I->seeResponseCodeIs(403);
+        \PHPUnit\Framework\Assert::assertSame($before, $this->ownershipItemSnapshot($submission['submission_id']));
+    }
+
+    /** @dataProvider _routePrecedenceCases */
+    public function submittedPutUsesSharedPrecedence(FunctionalTester $I, \Codeception\Example $example)
+    {
+        list($case) = $example[0];
+        $uuid = '77000000-0000-4000-8000-000000000099';
+        $submissionId = TestSubmissionFixture::create($uuid, $this->actorId, [
+            'course_title' => 'test-ownership-route-' . $case,
+            'course_code' => 'TST-155-01-209909',
+            'term_code' => 'Fall 2099',
+            'section' => '01',
+            'its_course_id' => 'TST-155-01-209909',
+            'academic_period' => 'AP_209909',
+            'folio_course_listing_id' => 'test-ownership-listing-current',
+        ]);
+        $itemId = (int)\Yii::$app->db->createCommand(
+            'SELECT id FROM submission_new_resources WHERE submission_id = :id ORDER BY id LIMIT 1',
+            [':id' => $submissionId]
+        )->queryScalar();
+        $foreignSubmissionId = null;
+        $token = $this->actorToken;
+        $payload = ['format' => 'unsupported', 'operations' => []];
+
+        if ($case === 'access') {
+            $token = $this->mockLoginAs('T est-route-unrostered', 'test-route-unrostered', '999000107');
+        }
+        if (in_array($case, ['access', 'course_locked'], true)) {
+            \Yii::$app->db->createCommand()->update('faculty_submissions', [
+                'is_locked' => 1,
+                'locked_at' => '2026-12-01 12:00:00',
+                'locked_by_staff_id' => 'test-route-lock-staff',
+                'lock_reason' => 'Synthetic route lock',
+            ], ['submission_id' => $submissionId])->execute();
+        }
+        if ($case === 'course_locked') {
+            $payload['shibboleth_user_id'] = $this->targetId;
+        } elseif ($case === 'noneditable') {
+            \Yii::$app->db->createCommand()->update('faculty_submissions', [
+                'status' => 'complete',
+            ], ['submission_id' => $submissionId])->execute();
+            $payload['shibboleth_user_id'] = $this->targetId;
+        } elseif ($case === 'protected_field') {
+            $payload = $this->savePayload([[
+                'op' => 'change_item', 'kind' => 'new', 'id' => $itemId,
+                'changes' => ['title' => 'Protected request must not save'],
+            ]]);
+            $payload['shibboleth_user_id'] = $this->targetId;
+        } elseif (in_array($case, ['foreign_item', 'foreign_invalid_operation'], true)) {
+            $foreignSubmissionId = TestSubmissionFixture::create(
+                '77000000-0000-4000-8000-000000000098',
+                $this->targetId,
+                ['course_title' => 'test-ownership-route-foreign']
+            );
+            $foreignItemId = (int)\Yii::$app->db->createCommand(
+                'SELECT id FROM submission_new_resources WHERE submission_id = :id ORDER BY id LIMIT 1',
+                [':id' => $foreignSubmissionId]
+            )->queryScalar();
+            $payload = $this->savePayload([[
+                'op' => 'change_item', 'kind' => 'new', 'id' => $foreignItemId,
+                'changes' => $case === 'foreign_item'
+                    ? ['title' => 'Foreign item must not change']
+                    : ['not_a_save_field' => 'Invalid change must be rejected first'],
+            ]]);
+        }
+
+        $before = $this->ownershipItemSnapshot($submissionId);
+        $foreignBefore = $foreignSubmissionId === null
+            ? null
+            : $this->ownershipItemSnapshot($foreignSubmissionId);
+        $I->haveHttpHeader('Authorization', 'Bearer ' . $token);
+        $I->sendJsonRequest('PUT', 'faculty-submission/update', $payload, ['id' => $uuid]);
+        $body = $I->grabJsonResponse();
+
+        if ($case === 'access') {
+            $I->seeResponseCodeIs(403);
+            \PHPUnit\Framework\Assert::assertSame('Access denied to this submission', $body['message']);
+            \PHPUnit\Framework\Assert::assertArrayNotHasKey('locked_at', $body);
+            \PHPUnit\Framework\Assert::assertArrayNotHasKey('locked_by', $body);
+            \PHPUnit\Framework\Assert::assertArrayNotHasKey('lock_reason', $body);
+        } elseif ($case === 'course_locked') {
+            $I->seeResponseCodeIs(423);
+            \PHPUnit\Framework\Assert::assertSame([
+                'success' => false,
+                'error' => 'This submission is locked for processing and cannot be edited',
+                'locked_at' => '2026-12-01 12:00:00',
+                'locked_by' => 'test-route-lock-staff',
+                'lock_reason' => 'Synthetic route lock',
+            ], $body);
+        } elseif ($case === 'noneditable') {
+            $I->seeResponseCodeIs(400);
+            \PHPUnit\Framework\Assert::assertSame('Bad Request', $body['name']);
+            \PHPUnit\Framework\Assert::assertSame(
+                'Submission cannot be modified in current status: complete',
+                $body['message']
+            );
+            \PHPUnit\Framework\Assert::assertArrayNotHasKey('error', $body);
+        } elseif ($case === 'protected_field') {
+            $I->seeResponseCodeIs(400);
+            \PHPUnit\Framework\Assert::assertSame(
+                'Ownership and course identity fields cannot be changed through update.',
+                $body['error']
+            );
+        } elseif ($case === 'operation' || $case === 'foreign_invalid_operation') {
+            $this->assertPayloadFormatError($I, $body);
+        } else {
+            $I->seeResponseCodeIs(404);
+            \PHPUnit\Framework\Assert::assertSame('item_not_found', $body['error_code']);
+        }
+        \PHPUnit\Framework\Assert::assertSame($before, $this->ownershipItemSnapshot($submissionId));
+        if ($foreignSubmissionId !== null) {
+            \PHPUnit\Framework\Assert::assertSame(
+                $foreignBefore,
+                $this->ownershipItemSnapshot($foreignSubmissionId)
+            );
+        }
     }
 
     public function crossListedPartnerCourseDoesNotMatchTheRosteredCode(FunctionalTester $I)
@@ -255,9 +442,9 @@ class SubmissionOwnershipCest extends BaseFunctionalCest
         $I->haveHttpHeader('Authorization', 'Bearer ' . $staffToken);
         $I->amOnRoute('faculty-submission/view', ['id' => $ownedSubmission['submission_uuid']]);
         $I->seeResponseCodeIs(200);
-        $I->sendJsonRequest('PUT', 'faculty-submission/update', [
+        $I->sendJsonRequest('PUT', 'faculty-submission/update', $this->savePayload([], [
             'submission_notes' => 'test-staff-edited-any-submission',
-        ], ['id' => $ownedSubmission['submission_uuid']]);
+        ]), ['id' => $ownedSubmission['submission_uuid']]);
         $I->seeResponseCodeIs(200);
         $this->assertSubmissionNotes(
             $ownedSubmission['submission_id'],
@@ -281,7 +468,16 @@ class SubmissionOwnershipCest extends BaseFunctionalCest
         \PHPUnit\Framework\Assert::assertSame($ownerId, $seededSubmission['shibboleth_user_id']);
 
         $I->haveHttpHeader('Authorization', 'Bearer ' . $ownerToken);
+        $itemId = (int)\Yii::$app->db->createCommand(
+            'SELECT id FROM submission_new_resources WHERE submission_id = :id ORDER BY id LIMIT 1',
+            [':id' => $seededSubmission['submission_id']]
+        )->queryScalar();
         $I->sendJsonRequest('PUT', 'faculty-submission/update', [
+            'format' => 'faculty-save-operations-v1',
+            'operations' => [[
+                'op' => 'change_item', 'kind' => 'new', 'id' => $itemId,
+                'changes' => ['title' => 'Must not be saved'],
+            ]],
             'shibboleth_user_id' => $this->targetId,
             'proxy_shibboleth_user_id' => 'test-ownership-proxy-forged',
             'proxy_display_name' => 'Forged Proxy',
@@ -365,6 +561,42 @@ class SubmissionOwnershipCest extends BaseFunctionalCest
         $submission = $this->findSubmission('employee-proxy');
         \PHPUnit\Framework\Assert::assertSame($this->targetId, $submission['shibboleth_user_id']);
         \PHPUnit\Framework\Assert::assertSame($proxyId, $submission['proxy_shibboleth_user_id']);
+    }
+
+    private function ownershipItemSnapshot($submissionId)
+    {
+        $db = \Yii::$app->db;
+        return [
+            'submission' => $db->createCommand(
+                'SELECT submission_notes, updated_at FROM faculty_submissions WHERE submission_id = :id',
+                [':id' => $submissionId]
+            )->queryOne(),
+            'items' => $db->createCommand(
+                'SELECT * FROM submission_new_resources WHERE submission_id = :id ORDER BY id',
+                [':id' => $submissionId]
+            )->queryAll(),
+            'states' => $db->createCommand(
+                'SELECT * FROM submission_publication_state WHERE submission_id = :id ORDER BY item_kind, item_id',
+                [':id' => $submissionId]
+            )->queryAll(),
+            'events' => $db->createCommand(
+                'SELECT * FROM workflow_events WHERE submission_id = :id ORDER BY id',
+                [':id' => $submissionId]
+            )->queryAll(),
+        ];
+    }
+
+    private function _routePrecedenceCases()
+    {
+        return [
+            'access denial precedes save handling' => [['access']],
+            'course lock preserves the five-field response' => [['course_locked']],
+            'noneditable status preserves the Yii error' => [['noneditable']],
+            'protected fields precede operation parsing' => [['protected_field']],
+            'invalid operations return 422' => [['operation']],
+            'invalid changes beat foreign item lookup' => [['foreign_invalid_operation']],
+            'foreign items return 404' => [['foreign_item']],
+        ];
     }
 
     private function postComplete(
@@ -519,7 +751,9 @@ class SubmissionOwnershipCest extends BaseFunctionalCest
 
     private function findSubmission($suffix)
     {
-        $ownerId = in_array($suffix, ['covered', 'staff-create', 'create-covered', 'employee-proxy'], true)
+        $ownerId = in_array($suffix, [
+            'covered', 'staff-create', 'create-covered', 'employee-proxy', 'proxy-edit',
+        ], true)
             ? $this->targetId
             : $this->actorId;
         return \Yii::$app->db->createCommand(

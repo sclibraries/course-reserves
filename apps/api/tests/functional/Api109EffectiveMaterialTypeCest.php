@@ -4,7 +4,7 @@ require_once __DIR__ . '/../_support/Api109FunctionalCest.php';
 
 use PHPUnit\Framework\Assert;
 use app\models\SubmissionNewResource;
-use app\services\SubmittedSubmissionUpdateService;
+use app\services\FacultySaveService;
 
 class Api109EffectiveMaterialTypeCest extends Api109FunctionalCest
 {
@@ -53,85 +53,63 @@ class Api109EffectiveMaterialTypeCest extends Api109FunctionalCest
         $bookId = $this->materialTypeId('book');
         $this->mapTypesToSameFlow([$bookId]);
 
-        list($displaySubmissionId, $displayItemId) = $this->createBookItem('faculty-display', $bookId);
-        $this->request($I, 'GET', 'workflow-flow/item-flow', [], ['kind' => 'new', 'id' => $displayItemId]);
+        list($submissionId, $itemId) = $this->createBookItem('faculty-folder-title', $bookId, 'Original folder');
+        $folderId = (int)\Yii::$app->db->createCommand(
+            'SELECT folder_id FROM submission_folders WHERE submission_id = :id LIMIT 1',
+            [':id' => $submissionId]
+        )->queryScalar();
+        $this->request($I, 'GET', 'workflow-flow/item-flow', [], ['kind' => 'new', 'id' => $itemId]);
         $I->seeResponseCodeIs(200);
-        $this->claim($I, 'new', $displayItemId);
-        $this->request($I, 'POST', 'workflow-publication/ready', [
-            'reason' => 'Synthetic readiness before faculty display save',
-        ], ['kind' => 'new', 'id' => $displayItemId]);
-        $I->seeResponseCodeIs(200);
-        $displayBefore = $this->revisionRow($displayItemId);
-        $displayUpdate = (new SubmittedSubmissionUpdateService())->update($displaySubmissionId, [
-            'items' => [[
-                'id' => $displayItemId,
-                'resource_data' => ['description' => 'Synthetic faculty display description'],
+        $before = $this->revisionRow($itemId);
+        $oldRun = $this->latestRun('new', $itemId);
+        $actor = ['username' => $this->prefix . 'faculty', 'role' => 'faculty'];
+        $displayUpdate = (new FacultySaveService())->update($submissionId, $actor, [
+            'format' => 'faculty-save-operations-v1',
+            'operations' => [[
+                'op' => 'change_item', 'kind' => 'new', 'id' => $itemId,
+                'changes' => ['assignedPages' => '2-4'],
             ]],
         ]);
         Assert::assertArrayHasKey('submission', $displayUpdate);
-        $displayAfter = $this->revisionRow($displayItemId);
-        $displayRun = $this->latestRun('new', $displayItemId);
-        Assert::assertSame((int)$displayBefore['draft_revision'] + 1, (int)$displayAfter['draft_revision']);
-        Assert::assertSame((int)$displayBefore['workflow_revision'], (int)$displayAfter['workflow_revision']);
-        Assert::assertSame('ready', $displayBefore['state']);
-        Assert::assertNull($displayAfter['readiness_source']);
+        $afterDisplay = $this->revisionRow($itemId);
+        $displayRun = $this->latestRunById($oldRun['id']);
+        Assert::assertSame((int)$before['draft_revision'] + 1, (int)$afterDisplay['draft_revision']);
+        Assert::assertSame((int)$before['workflow_revision'], (int)$afterDisplay['workflow_revision']);
+        Assert::assertSame('2-4', \Yii::$app->db->createCommand(
+            'SELECT assigned_pages FROM submission_new_resources WHERE id = :id', [':id' => $itemId]
+        )->queryScalar());
         Assert::assertNull($displayRun['closed_at']);
-        Assert::assertSame((int)$displayAfter['draft_revision'], (int)$displayRun['draft_revision']);
+        Assert::assertSame((int)$afterDisplay['draft_revision'], (int)$displayRun['draft_revision']);
 
-        list($placementSubmissionId, $placementItemId) = $this->createBookItem(
-            'faculty-folder-rename', $bookId, 'Original folder'
-        );
-        $this->request($I, 'GET', 'workflow-flow/item-flow', [], ['kind' => 'new', 'id' => $placementItemId]);
-        $I->seeResponseCodeIs(200);
-        $this->claim($I, 'new', $placementItemId);
-        $this->request($I, 'POST', 'workflow-publication/ready', [
-            'reason' => 'Synthetic readiness before folder rename',
-        ], ['kind' => 'new', 'id' => $placementItemId]);
-        $I->seeResponseCodeIs(200);
-        $placementBefore = $this->revisionRow($placementItemId);
-        $placementUpdate = (new SubmittedSubmissionUpdateService())->update($placementSubmissionId, [
-            'folders' => [['folder_uuid' => 'renamed-folder', 'folder_name' => 'Renamed folder']],
-            'items' => [[
-                'id' => $placementItemId,
-                'folder_uuid' => 'renamed-folder',
-                'position_in_folder' => 1,
-            ]],
+        $before = $afterDisplay;
+        $result = (new FacultySaveService())->update($submissionId, $actor, [
+            'format' => 'faculty-save-operations-v1',
+            'operations' => [
+                ['op' => 'rename_folder', 'id' => $folderId, 'name' => 'Renamed folder'],
+                ['op' => 'change_item', 'kind' => 'new', 'id' => $itemId, 'changes' => [
+                    'title' => 'Synthetic changed title',
+                ]],
+            ],
         ]);
-        Assert::assertArrayHasKey('submission', $placementUpdate);
-        $placementAfter = $this->revisionRow($placementItemId);
-        Assert::assertSame((int)$placementBefore['draft_revision'] + 1, (int)$placementAfter['draft_revision']);
-        Assert::assertSame((int)$placementBefore['workflow_revision'], (int)$placementAfter['workflow_revision']);
-        Assert::assertSame('ready', $placementAfter['state']);
-        Assert::assertSame('manual', $placementAfter['readiness_source']);
-        Assert::assertSame((int)$placementAfter['draft_revision'], (int)$placementAfter['readiness_revision']);
+        Assert::assertArrayHasKey('submission', $result);
+        $after = $this->revisionRow($itemId);
+        $saved = \Yii::$app->db->createCommand(
+            'SELECT resource_data, folder_name FROM submission_new_resources WHERE id = :id',
+            [':id' => $itemId]
+        )->queryOne();
+        Assert::assertSame('Synthetic changed title', json_decode($saved['resource_data'], true)['title']);
+        Assert::assertSame('Renamed folder', $saved['folder_name']);
+        Assert::assertSame('Renamed folder', \Yii::$app->db->createCommand(
+            'SELECT folder_name FROM submission_folders WHERE folder_id = :id', [':id' => $folderId]
+        )->queryScalar());
+        Assert::assertSame((int)$before['draft_revision'] + 1, (int)$after['draft_revision']);
+        Assert::assertSame((int)$before['workflow_revision'] + 1, (int)$after['workflow_revision']);
+        Assert::assertNull($this->latestRunById($oldRun['id'])['closed_at']);
 
-        list($combinedSubmissionId, $combinedItemId) = $this->createBookItem(
-            'faculty-folder-title', $bookId, 'Combined original folder'
-        );
-        $this->request($I, 'GET', 'workflow-flow/item-flow', [], ['kind' => 'new', 'id' => $combinedItemId]);
+        $this->request($I, 'GET', 'workflow-flow/item-flow', [], ['kind' => 'new', 'id' => $itemId]);
         $I->seeResponseCodeIs(200);
-        $combinedRun = $this->latestRun('new', $combinedItemId);
-        $combinedBefore = $this->revisionRow($combinedItemId);
-        $combinedUpdate = (new SubmittedSubmissionUpdateService())->update($combinedSubmissionId, [
-            'folders' => [['folder_uuid' => 'combined-renamed-folder', 'folder_name' => 'Combined renamed folder']],
-            'items' => [[
-                'id' => $combinedItemId,
-                'folder_uuid' => 'combined-renamed-folder',
-                'position_in_folder' => 1,
-                'title' => 'Synthetic changed title',
-            ]],
-        ]);
-        Assert::assertArrayHasKey('submission', $combinedUpdate);
-        $combinedAfter = $this->revisionRow($combinedItemId);
-        Assert::assertSame((int)$combinedBefore['draft_revision'] + 1, (int)$combinedAfter['draft_revision']);
-        Assert::assertSame((int)$combinedBefore['workflow_revision'] + 1, (int)$combinedAfter['workflow_revision']);
-        Assert::assertNull($combinedAfter['readiness_source']);
-        Assert::assertNull($this->latestRun('new', $combinedItemId)['closed_at']);
-
-        $this->request($I, 'GET', 'workflow-flow/item-flow', [], ['kind' => 'new', 'id' => $combinedItemId]);
-        $I->seeResponseCodeIs(200);
-        Assert::assertSame('superseded', $this->latestRunById($combinedRun['id'])['finish_state']);
-        Assert::assertCount(2, $this->runs('new', $combinedItemId));
+        Assert::assertSame('superseded', $this->latestRunById($oldRun['id'])['finish_state']);
+        Assert::assertCount(2, $this->runs('new', $itemId));
     }
 
     public function effectiveTypeAndCorrectionsInvalidateOnceAndRestartTheSameFlow(FunctionalTester $I)
@@ -202,17 +180,33 @@ class Api109EffectiveMaterialTypeCest extends Api109FunctionalCest
         $I->seeResponseCodeIs(200);
         Assert::assertSame($noOpAuditCount, $this->detailAuditCount('new', $itemId));
 
-        $facultyUpdate = (new SubmittedSubmissionUpdateService())->update($submissionId, [
-            'items' => [['id' => $itemId, 'materialType' => 'article']],
+        $this->request($I, 'POST', 'workflow-publication/ready', [
+            'reason' => 'Synthetic readiness before faculty correction',
+        ], ['kind' => 'new', 'id' => $itemId]);
+        $I->seeResponseCodeIs(200);
+        $before = $this->saveStateSnapshot($submissionId);
+        $result = (new FacultySaveService())->update($submissionId, [
+            'username' => $this->prefix . 'faculty', 'role' => 'faculty',
+        ], [
+            'format' => 'faculty-save-operations-v1',
+            'operations' => [[
+                'op' => 'change_item', 'kind' => 'new', 'id' => $itemId,
+                'changes' => ['material_type' => 'article'],
+            ]],
         ]);
-        Assert::assertArrayHasKey('submission', $facultyUpdate);
+        Assert::assertSame(409, $result['status_code']);
+        Assert::assertSame('item_locked', $result['body']['error_code']);
+        Assert::assertSame([[
+            'kind' => 'new', 'id' => $itemId, 'title' => 'Faculty title',
+            'reason' => 'edit', 'lock' => 'finished',
+        ]], $result['body']['conflicts']);
+        Assert::assertSame([], $result['body']['folder_conflicts']);
+        Assert::assertSame($before, $this->saveStateSnapshot($submissionId));
         $itemJson = SubmissionNewResource::findOne($itemId)->toArray([], ['materialType']);
         Assert::assertSame($bookId, (int)$itemJson['material_type_id']);
         Assert::assertSame('book', $itemJson['resource_data']['materialType']);
-        Assert::assertSame($bookId, (int)$itemJson['resource_data']['material_type_id']);
         Assert::assertArrayNotHasKey('staff_material_type_id', $itemJson);
         Assert::assertArrayNotHasKey('staff_corrections_json', $itemJson);
-        Assert::assertSame($beforeRevision + 1, (int)$this->publicationRevision('new', $itemId));
         $this->assertNoDestination('new', $itemId);
     }
 

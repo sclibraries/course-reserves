@@ -35,6 +35,7 @@ class Api119A2ChecklistCest extends Api116B1ConcurrencyCase
         $this->supervisor->awaitPhase('complete-first', 'locked', 1);
         $this->startChecklistWorker('delete-after', 'faculty_delete', [
             'submission_id' => $completionFirst['submission']['submission_id'],
+            'item_id' => $completionFirst['submission']['item_id'],
             'pause_before_action' => true,
         ]);
         $this->supervisor->awaitPhase('delete-after', 'locked', 1);
@@ -44,12 +45,27 @@ class Api119A2ChecklistCest extends Api116B1ConcurrencyCase
         $deleted = $this->supervisor->complete('delete-after');
         Assert::assertTrue($completed['result']['success']);
         $this->assertLockOrder($completed['queries']);
-        Assert::assertSame(['deleted' => true], $deleted['result']);
-        Assert::assertSame([], $this->rowsForItem($completionFirst['submission']['item_id']));
+        Assert::assertSame(409, $deleted['result']['status_code']);
+        Assert::assertSame('item_locked', $deleted['result']['body']['error_code']);
+        Assert::assertSame([
+            'kind' => 'new',
+            'id' => $completionFirst['submission']['item_id'],
+            'reason' => 'delete',
+            'lock' => 'finished',
+        ], array_intersect_key($deleted['result']['body']['conflicts'][0], array_flip([
+            'kind', 'id', 'reason', 'lock',
+        ])));
+        Assert::assertSame([], $deleted['result']['body']['folder_conflicts']);
+        $completedRow = $this->rowsForItem($completionFirst['submission']['item_id'])[0];
+        Assert::assertSame('completed', $completedRow['item_status']);
+        Assert::assertNotEmpty($completedRow['locked_for_faculty_at']);
+        Assert::assertNotNull($this->checklist($completionFirst['checklist']['id'])['completed_at']);
+        Assert::assertSame(1, (int)$this->task($completionFirst['checklist']['task_ids'][0])['completed']);
 
         $deletionFirst = $this->checkedItem('deletion-first');
         $this->startChecklistWorker('delete-first', 'faculty_delete', [
             'submission_id' => $deletionFirst['submission']['submission_id'],
+            'item_id' => $deletionFirst['submission']['item_id'],
             'pause_after' => 'faculty_item_deleted',
         ]);
         $this->supervisor->awaitPhase('delete-first', 'locked', 1);

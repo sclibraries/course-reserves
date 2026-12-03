@@ -1,129 +1,165 @@
 <?php
 
+require_once __DIR__ . '/../_support/Api116AFixture.php';
+
 use PHPUnit\Framework\Assert;
 
-/** Keeps faculty assigned-page edits pending after materialization. */
+/** Published submissions cannot accept faculty edits to assigned pages. */
 class Api105FacultyPublishedEditCest extends BaseFunctionalCest
 {
+    private $destinationFixtures;
     private $uuid;
-    private $owner = 'test-api105-faculty-edit';
     private $submissionId;
     private $itemId;
+    private $destinationId;
     private $token;
 
     public function _before(FunctionalTester $I)
     {
         parent::_before($I);
         $db = \Yii::$app->db;
-        $this->uuid = $this->uuid();
+        $this->destinationFixtures = new Api116AFixture('test-api105-faculty-edit-');
+        $offeringId = $this->destinationFixtures->createOffering('published-edit');
+        $item = $this->destinationFixtures->createItem('published-edit', $offeringId);
+        $this->uuid = $item['uuid'];
+        $this->submissionId = $item['submission_id'];
+        $this->itemId = $item['id'];
         $materialTypeId = (int)$db->createCommand(
             'SELECT material_type_id FROM material_types WHERE name = "article" LIMIT 1'
         )->queryScalar();
-        $db->createCommand()->insert('faculty_submissions', [
-            'submission_uuid' => $this->uuid,
-            'shibboleth_user_id' => $this->owner,
-            'term_code' => 'Fall 2027',
-            'course_code' => 'TST 105-FACULTY',
-            'section' => '01',
-            'course_title' => 'Synthetic API-105 faculty edit',
-            'status' => 'submitted',
-            'link_state' => 'linked',
-            'faculty_display_name' => 'Synthetic Faculty',
-            'submitted_at' => '2026-10-01 12:00:00',
-        ])->execute();
-        $this->submissionId = (int)$db->getLastInsertID();
-        $db->createCommand()->insert('submission_new_resources', [
-            'submission_id' => $this->submissionId,
+        $db->createCommand()->update('submission_new_resources', [
             'material_type_id' => $materialTypeId,
-            'resource_data' => json_encode([
-                'title' => 'Synthetic article', 'authors' => 'Synthetic Author', 'materialType' => 'article',
-            ]),
-            'display_order' => 1,
-            'item_status' => 'complete',
-            'materialized_resource_id' => 810501,
-            'materialized_course_resource_id' => 810502,
+        ], ['id' => $this->itemId])->execute();
+        $destination = $this->destinationFixtures->createElectronicDestination($offeringId, 'published-edit');
+        $this->destinationFixtures->setMarkers($item, [
+            'materialized_resource_id' => $destination['resource_id'],
+            'materialized_course_resource_id' => $destination['course_resource_id'],
+            'materialized_by_staff_id' => 'test-api105-staff',
             'materialized_at' => '2026-10-01 12:00:00',
-            'materialized_by_staff_id' => 'synthetic-staff',
+        ]);
+
+        $db->createCommand()->insert('publication_destinations', [
+            'destination_kind' => 'electronic',
+            'course_resource_id' => $destination['course_resource_id'],
+            'offering_id' => $offeringId,
+            'origin_offering_id' => $offeringId,
+            'ownership_source' => 'none',
         ])->execute();
-        $this->itemId = (int)$db->getLastInsertID();
-        $db->createCommand()->insert('submission_publication_state', [
+        $this->destinationId = (int)$db->getLastInsertID();
+        $db->createCommand()->insert('publication_attachments', [
+            'destination_id' => $this->destinationId,
             'item_kind' => 'new',
             'item_id' => $this->itemId,
-            'submission_id' => $this->submissionId,
-            'state' => 'published',
-            'draft_revision' => 1,
-            'published_revision' => 1,
-            'pending_changes' => 'none',
-            'reconciliation_status' => 'verified',
+            'attached_snapshot_json' => '{"destination_kind":"electronic","name":"Synthetic published destination"}',
+            'live' => 1,
         ])->execute();
+
+        $staffActor = ['username' => 'test-api105-ready-staff', 'role' => 'staff'];
+        $claim = (new \app\services\ItemClaimService())->claim('new', $this->itemId, $staffActor);
+        Assert::assertSame(200, $claim['status']);
+        $ready = (new \app\services\SubmissionPublicationStateService())->markReady(
+            'new', $this->itemId, $staffActor, 'Synthetic API-105 ready item'
+        );
+        Assert::assertSame(200, $ready['status']);
+        $db->createCommand()->update('submission_publication_state', [
+            'state' => 'published',
+            'published_revision' => 1,
+        ], ['item_kind' => 'new', 'item_id' => $this->itemId])->execute();
+
+        $state = $this->publicationState();
+        Assert::assertSame('published', $state['state']);
+        Assert::assertSame('1', $state['published_revision']);
+        $lockedAt = $db->createCommand(
+            'SELECT locked_for_faculty_at FROM submission_new_resources WHERE id = :id',
+            [':id' => $this->itemId]
+        )->queryScalar();
+        Assert::assertNotEmpty($lockedAt);
+        Assert::assertSame(1, (int)$db->createCommand(
+            'SELECT COUNT(*) FROM publication_attachments WHERE destination_id = :id AND live = 1',
+            [':id' => $this->destinationId]
+        )->queryScalar());
+
+        $owner = 'test-api105-faculty-edit-faculty';
         $this->token = \Firebase\JWT\JWT::encode([
             'iat' => time() - 1,
             'exp' => time() + 3600,
-            'username' => $this->owner,
+            'username' => $owner,
             'role' => 'faculty',
             'id' => 0,
             'full_name' => 'Synthetic Faculty',
-            'email' => $this->owner . '@example.test',
+            'email' => $owner . '@example.test',
             'institution' => 'SM',
             'internal_id' => '999105001',
         ], getenv('JWT_SECRET_KEY'), 'HS256');
     }
 
-    public function assignedPagesEditLeavesPublishedVersionPending(FunctionalTester $I)
+    public function assignedPagesEditIsRefusedForThePublishedItem(FunctionalTester $I)
     {
+        $before = [
+            'item' => $this->destinationFixtures->itemRow(['kind' => 'new', 'id' => $this->itemId]),
+            'state' => $this->publicationState(),
+            'destination' => \Yii::$app->db->createCommand(
+                'SELECT * FROM publication_destinations WHERE id = :id', [':id' => $this->destinationId]
+            )->queryOne(),
+            'attachment' => \Yii::$app->db->createCommand(
+                'SELECT * FROM publication_attachments WHERE destination_id = :id',
+                [':id' => $this->destinationId]
+            )->queryOne(),
+        ];
+        $title = json_decode($before['item']['resource_data'], true)['title'];
         $I->haveHttpHeader('Authorization', 'Bearer ' . $this->token);
         $I->sendJsonRequest('PUT', 'faculty-submission/update', [
-            'items' => [[
-                'item_uuid' => (string)$this->itemId,
-                'title' => 'Synthetic article',
-                'authors' => 'Synthetic Author',
-                'material_type' => 'article',
-                'display_order' => 1,
-                'assignedPages' => '44-46',
+            'format' => 'faculty-save-operations-v1',
+            'operations' => [[
+                'op' => 'change_item',
+                'kind' => 'new',
+                'id' => $this->itemId,
+                'changes' => ['assignedPages' => '44-46'],
             ]],
         ], ['id' => $this->uuid]);
-        $I->seeResponseCodeIs(200);
+        $I->seeResponseCodeIs(409);
+        $body = $I->grabJsonResponse();
+        Assert::assertSame([
+            'error_code' => 'item_locked',
+            'message' => 'Some items can no longer be changed.',
+            'reference' => $body['reference'],
+            'conflicts' => [[
+                'kind' => 'new', 'id' => $this->itemId, 'title' => $title,
+                'reason' => 'edit', 'lock' => 'published',
+            ]],
+            'folder_conflicts' => [],
+        ], $body);
+        Assert::assertSame(1, preg_match('/^[A-HJ-NP-Z2-9]{6}$/', $body['reference']));
+        Assert::assertSame($before['item'], $this->destinationFixtures->itemRow([
+            'kind' => 'new', 'id' => $this->itemId,
+        ]));
+        Assert::assertSame($before['state'], $this->publicationState());
+        Assert::assertSame($before['destination'], \Yii::$app->db->createCommand(
+            'SELECT * FROM publication_destinations WHERE id = :id', [':id' => $this->destinationId]
+        )->queryOne());
+        Assert::assertSame($before['attachment'], \Yii::$app->db->createCommand(
+            'SELECT * FROM publication_attachments WHERE destination_id = :id',
+            [':id' => $this->destinationId]
+        )->queryOne());
 
-        $row = \Yii::$app->db->createCommand(
-            'SELECT assigned_pages, materialized_resource_id, materialized_course_resource_id '
-            . 'FROM submission_new_resources WHERE id = :id',
-            [':id' => $this->itemId]
-        )->queryOne();
-        Assert::assertSame('44-46', $row['assigned_pages']);
-        Assert::assertSame('810501', $row['materialized_resource_id']);
-        Assert::assertSame('810502', $row['materialized_course_resource_id']);
-
-        $state = \Yii::$app->db->createCommand(
-            'SELECT state, draft_revision, published_revision, pending_changes '
-            . 'FROM submission_publication_state WHERE item_kind = "new" AND item_id = :id',
-            [':id' => $this->itemId]
-        )->queryOne();
-        Assert::assertSame('published_with_pending_edits', $state['state']);
-        Assert::assertSame('2', $state['draft_revision']);
-        Assert::assertSame('1', $state['published_revision']);
-        Assert::assertSame('pending', $state['pending_changes']);
-
-        $I->sendJsonRequest('GET', 'workflow-publication/state', [], ['kind' => 'new', 'id' => $this->itemId]);
+        $I->sendJsonRequest('GET', 'workflow-publication/state', [], [
+            'kind' => 'new', 'id' => $this->itemId,
+        ]);
         $I->seeResponseCodeIs(403);
     }
 
     public function _after(FunctionalTester $I)
     {
-        if ($this->submissionId) {
-            \Yii::$app->db->createCommand()->delete('workflow_events', [
-                'submission_id' => $this->submissionId,
-            ])->execute();
-            \Yii::$app->db->createCommand()->delete('faculty_submissions', [
-                'submission_id' => $this->submissionId,
-            ])->execute();
+        if ($this->destinationFixtures) {
+            $this->destinationFixtures->cleanup();
         }
     }
 
-    private function uuid()
+    private function publicationState()
     {
-        $bytes = random_bytes(16);
-        $bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40);
-        $bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80);
-        return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
+        return \Yii::$app->db->createCommand(
+            'SELECT * FROM submission_publication_state WHERE item_kind = "new" AND item_id = :id',
+            [':id' => $this->itemId]
+        )->queryOne();
     }
 }
