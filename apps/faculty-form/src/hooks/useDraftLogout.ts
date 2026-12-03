@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import { getSafeErrorFeedback, notify } from '@/services/notify';
 import { buildSubmissionPayload } from '@/handlers/submissionPayload';
-import { syncDraft } from '@/services/api/facultyDraftApi';
+import { draftServerUuid, syncDraft } from '@/services/api/facultyDraftApi';
 import { useDraftStore } from '@/store/draftStore';
 import { hasUnsavedSubmittedEdits } from '@/store/reserve/submittedEditSession';
 import { useReserveStore } from '@/store/useReserveStore';
@@ -20,8 +20,7 @@ export function useDraftLogout(onLogout: () => void) {
       for (const reserveId of reserveIds) {
         const reserve = useReserveStore.getState().getReserveById(reserveId);
         if (!reserve) continue;
-        const targetUuid = reserve.submissionUuid
-          || (!reserve.id.startsWith('reserve-') ? reserve.id : undefined);
+        const targetUuid = draftServerUuid(reserve);
         const submitted = targetUuid && useReserveStore.getState().reserves.find((candidate) => (
           candidate.status !== 'draft'
           && (candidate.id === targetUuid || candidate.submissionUuid === targetUuid)

@@ -12,7 +12,10 @@ import { adoptSubmittedServerReserve } from '@/store/reserve/submittedEditSessio
 import type { CourseReserve } from '@/store/reserve/types';
 
 const api = vi.hoisted(() => ({ syncDraft: vi.fn() }));
-vi.mock('@/services/api/facultyDraftApi', () => api);
+vi.mock('@/services/api/facultyDraftApi', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/services/api/facultyDraftApi')>(),
+  syncDraft: api.syncDraft,
+}));
 vi.mock('@/handlers/submissionPayload', () => ({ buildSubmissionPayload: vi.fn(() => ({})) }));
 vi.mock('@/services/notify', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/notify')>();
