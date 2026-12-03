@@ -58,8 +58,9 @@ export const createSubmissionHandlers = (
           useAddedMaterialsVisitStore.getState().clear(reserve.id);
           useDraftStore.getState().deleteDraft(reserve.id);
           navigate(`/submission/${reserve.id}?refresh=true`);
-        } catch {
-          // A local cleanup failure cannot undo the acknowledged server save.
+        } catch (error) {
+          // The server save is acknowledged and its toast shown; only local cleanup failed.
+          console.error('Local cleanup failed after a saved submission:', error);
         }
         return { success: true };
       }
