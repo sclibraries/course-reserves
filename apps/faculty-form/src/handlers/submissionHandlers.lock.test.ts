@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSubmissionHandlers } from './submissionHandlers';
 import { useReserveStore } from '@/store/useReserveStore';
 import { useDraftStore } from '@/store/draftStore';
-import { useEditorUIStore } from '@/store/useEditorUIStore';
+import { adoptSubmittedServerReserve } from '@/store/reserve/submittedEditSession';
+import type { CourseReserve } from '@/store/reserve/types';
 
 const notifyError = vi.fn();
 vi.mock('@/services/notify', async (importOriginal) => {
@@ -32,11 +33,21 @@ vi.hoisted(() => {
   });
 });
 
-const reserve = {
+const reserveBeforeEdit = {
   id: 'sub-1', courseCode: 'ENG 101', courseTitle: 'Intro', section: '01',
-  instructors: 'Prof', term: 'Fall 2026', status: 'submitted',
-  items: [], folders: [], isLocked: false, canEdit: true, lastUpdated: '',
-} as unknown as Parameters<typeof createSubmissionHandlers>[1];
+  instructors: 'Prof', term: 'Fall 2026', status: 'submitted', submissionUuid: 'sub-1',
+  items: [{
+    id: 'material-new-1', backendItemId: '1', backendKind: 'new', title: 'Original title',
+    materialType: 'book', status: 'pending',
+  }],
+  folders: [], layout: [{ kind: 'item', id: 'material-new-1' }],
+  isLocked: false, canEdit: true, lastUpdated: '',
+} as unknown as CourseReserve;
+
+const reserve = {
+  ...adoptSubmittedServerReserve(reserveBeforeEdit),
+  items: reserveBeforeEdit.items.map((item) => ({ ...item, title: 'Edited title' })),
+};
 
 const organized = { folders: [], ungroupedItems: [], mixedContent: [] };
 
@@ -49,7 +60,10 @@ describe('confirmSubmit on 423', () => {
       { status: 423, headers: { 'Content-Type': 'application/json' } }
     )));
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
 
   it('applies lock state, toasts once, and does not navigate', async () => {
     const navigate = vi.fn();
@@ -67,6 +81,7 @@ describe('confirmSubmit on 423', () => {
 
   it('clears the persisted draft on a 423 lock conflict', async () => {
     useDraftStore.getState().setDraft('sub-1', { uuid: 'sub-1' } as never);
+    const deleteDraft = vi.spyOn(useDraftStore.getState(), 'deleteDraft');
     const navigate = vi.fn();
     const handlers = createSubmissionHandlers(navigate, reserve, organized, vi.fn());
     handlers.confirmSubmit(false);
@@ -75,38 +90,7 @@ describe('confirmSubmit on 423', () => {
       expect(r.isLocked).toBe(true);
     });
     expect(useDraftStore.getState().getDraft('sub-1')).toBeUndefined();
+    expect(deleteDraft).toHaveBeenCalledTimes(1);
   });
 
-  it('opens correction state for API-033 and keeps the proposed draft', async () => {
-    const detail = {
-      success: false,
-      error_code: 'materialized_item_correction_required',
-      message: 'Processed course-reserve items must be corrected by library staff.',
-      submission_uuid: 'sub-1',
-      item_ids: [259],
-    };
-    useDraftStore.getState().setDraft('sub-1', { uuid: 'sub-1', items: ['proposed change'] } as never);
-    useEditorUIStore.setState({ correctionRequiredDialogOpen: false, correctionRequiredDetail: null });
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(detail), {
-      status: 409,
-      headers: { 'Content-Type': 'application/json' },
-    })));
-
-    const navigate = vi.fn();
-    const handlers = createSubmissionHandlers(navigate, reserve, organized, vi.fn());
-    handlers.confirmSubmit(false);
-
-    await vi.waitFor(() => {
-      expect(useEditorUIStore.getState().correctionRequiredDialogOpen).toBe(true);
-    });
-
-    expect(useEditorUIStore.getState().correctionRequiredDetail).toMatchObject({
-      submissionUuid: 'sub-1',
-      itemIds: [259],
-      attemptedUpdate: { items: [] },
-    });
-    expect(useDraftStore.getState().getDraft('sub-1')).toBeDefined();
-    expect(notifyError).toHaveBeenCalledWith("Couldn't submit this reserve request", { reference: undefined });
-    expect(navigate).not.toHaveBeenCalled();
-  });
 });

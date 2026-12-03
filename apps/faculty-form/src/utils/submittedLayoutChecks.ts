@@ -4,7 +4,7 @@ import { canEditItem } from './submittedEditCapabilities';
 import { findFolderByName } from './folderNames';
 
 export const REQUEST_EDIT_ERROR = 'This request can no longer be edited.';
-const AMBIGUOUS_FOLDER_ERROR = 'The library needs to tidy this folder. To change it, send a message.';
+export const AMBIGUOUS_FOLDER_ERROR = 'The library needs to tidy this folder. To change it, send a message.';
 
 export interface ItemControlState {
   canDrag: boolean;

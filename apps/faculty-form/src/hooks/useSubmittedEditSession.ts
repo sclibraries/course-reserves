@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useReserveStore } from '@/store/useReserveStore';
-import { getSubmittedEditStatus } from '@/store/reserve/submittedEditSession';
+import { getSubmittedEditStatus, hasUnsavedSubmittedEdits } from '@/store/reserve/submittedEditSession';
 import type { CourseReserve } from '@/store/courseReservesStore';
 
 type LoadPhase = 'loading' | 'failed' | 'loaded';
 type LoadState = { id: string; phase: LoadPhase } | undefined;
 
 export function useSubmittedEditSession(id: string | undefined, reserve: CourseReserve | undefined) {
-  const isServerSubmission = !!reserve && reserve.status !== 'draft';
-  const editStatus = isServerSubmission ? getSubmittedEditStatus(reserve) : null;
+  const editStatus = reserve ? getSubmittedEditStatus(reserve) : null;
+  const isServerSubmission = editStatus !== null && editStatus.kind !== 'draft';
   const needsServerCopy = editStatus?.kind === 'untracked';
   const [loadState, setLoadState] = useState<LoadState>();
   const requestedIdRef = useRef<string>();
@@ -37,7 +37,7 @@ export function useSubmittedEditSession(id: string | undefined, reserve: CourseR
 
   return {
     isServerSubmission,
-    isDirty: editStatus?.kind === 'tracked' && editStatus.isDirty,
+    isDirty: !!reserve && !!editStatus && hasUnsavedSubmittedEdits(reserve, editStatus),
     isReadOnly: needsServerCopy,
     hasOldCopyNotice: editStatus?.kind === 'tracked' && phase === 'loaded',
     loadError: needsServerCopy && phase === 'failed',

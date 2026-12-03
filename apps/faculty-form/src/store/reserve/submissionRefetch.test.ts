@@ -172,6 +172,80 @@ describe('submission refocus refresh', () => {
     expect(refreshed?.submittedBaseline?.items[0].title).toBe('Server title');
   });
 
+  it.each(['details-present', 'details-omitted', 'index'] as const)(
+    'keeps an acknowledged reserve across a stale %s read and applies a later one',
+    async (readKind) => {
+      const isDetailsRead = readKind !== 'index';
+      const local = adoptSubmittedServerReserve(mapSubmissionDetailItem(backendSubmission({
+        course_title: 'Before save',
+        unfoldered_items: [backendMaterial(22, 'Before save')],
+      })));
+      store.setState({ reserves: isDetailsRead ? [local] : [] });
+      const staleRead = deferred<Response>();
+      const freshRead = deferred<Response>();
+      const fetchMock = vi.fn();
+      if (isDetailsRead) {
+        fetchMock.mockReturnValueOnce(staleRead.promise).mockReturnValueOnce(freshRead.promise);
+      } else {
+        fetchMock
+          .mockReturnValueOnce(staleRead.promise)
+          .mockResolvedValueOnce(backendResponse({ course_title: 'Before save' }))
+          .mockResolvedValueOnce(backendResponse({
+            submission_uuid: 'submission-2', course_code: 'CHEM 102', course_title: 'Before second save',
+            unfoldered_items: [backendMaterial(23, 'Before second save')],
+          }))
+          .mockReturnValueOnce(freshRead.promise);
+      }
+      vi.stubGlobal('fetch', fetchMock);
+      const startRead = () => isDetailsRead
+        ? store.getState().fetchSubmissionDetails('submission-1', true)
+        : store.getState().fetchSubmissions(true).then(() => store.getState().getReserveById('submission-1'));
+
+      const readStartedBeforeSave = startRead();
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      if (readKind === 'index') {
+        await store.getState().fetchSubmissionDetails('submission-1', true);
+        await store.getState().fetchSubmissionDetails('submission-2', true);
+      }
+      store.getState().adoptSavedSubmission('submission-1', backendSubmission({
+        course_title: 'Acknowledged save',
+        unfoldered_items: [backendMaterial(22, 'Acknowledged save')],
+      }));
+      if (readKind === 'index') {
+        store.getState().adoptSavedSubmission('submission-2', backendSubmission({
+          submission_uuid: 'submission-2',
+          course_code: 'CHEM 102',
+          course_title: 'Acknowledged second save',
+          unfoldered_items: [backendMaterial(23, 'Acknowledged second save')],
+        }));
+      }
+      staleRead.resolve(readKind === 'details-omitted'
+        ? backendResponse({ submission_uuid: 'another-submission', course_title: 'Stale response' })
+        : backendResponse({
+          submission_uuid: 'submission-1',
+          course_title: 'Stale response',
+          unfoldered_items: [backendMaterial(22, 'Stale response')],
+        }));
+      const staleResult = await readStartedBeforeSave;
+
+      expect(store.getState().getReserveById('submission-1')?.courseTitle).toBe('Acknowledged save');
+      expect(staleResult?.courseTitle).toBe('Acknowledged save');
+      if (readKind === 'index') {
+        expect(store.getState().getReserveById('submission-2')?.courseTitle).toBe('Acknowledged second save');
+      }
+
+      const readStartedAfterSave = startRead();
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(isDetailsRead ? 2 : 4));
+      freshRead.resolve(backendResponse({
+        course_title: 'Later response',
+        unfoldered_items: [backendMaterial(22, 'Later response')],
+      }));
+      await readStartedAfterSave;
+
+      expect(store.getState().getReserveById('submission-1')?.courseTitle).toBe('Later response');
+    },
+  );
+
   it('does not fetch or replace local-only drafts', async () => {
     const localDraft = buildReserve({ id: 'reserve-local' });
     store.setState({ reserves: [localDraft] });
@@ -245,6 +319,12 @@ function backendResponse(overrides: Partial<BackendSubmission> = {}): Response {
       items: [backendSubmission(overrides)],
     }),
   } as Response;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((resolvePromise) => { resolve = resolvePromise; });
+  return { promise, resolve };
 }
 
 function makeLocalStorageMock() {

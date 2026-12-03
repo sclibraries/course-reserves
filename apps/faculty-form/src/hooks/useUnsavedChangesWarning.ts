@@ -1,5 +1,7 @@
 import { useEffect, useCallback } from 'react';
 import { useDraftStore } from '@/store/draftStore';
+import { useReserveStore } from '@/store/useReserveStore';
+import { hasUnsavedSubmittedEdits } from '@/store/reserve/submittedEditSession';
 
 /**
  * Hook to warn users about unsaved changes before leaving the page
@@ -37,7 +39,7 @@ export function useUnsavedChangesWarning(
  */
 export function useHasAnyUnsavedChanges(): boolean {
   const draftStore = useDraftStore();
-  
-  // Check if any reserve has unsaved changes
-  return Object.values(draftStore.hasUnsavedChanges).some(changed => changed === true);
+  const reserves = useReserveStore((state) => state.reserves);
+  return Object.values(draftStore.hasUnsavedChanges).some((changed) => changed === true)
+    || reserves.some((reserve) => hasUnsavedSubmittedEdits(reserve));
 }

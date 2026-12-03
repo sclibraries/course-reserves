@@ -36,6 +36,7 @@ export interface SubmissionEditorContextValue {
   dragHandlers: AnyHandlers;
   submissionHandlers: AnyHandlers;
   submitButtonRef: RefObject<HTMLButtonElement>;
+  backButtonRef: RefObject<HTMLButtonElement>;
   // Wrapped actions that trigger markChanged
   markChanged: () => void;
   removeItemFromFolder: (reserveId: string, itemId: string) => boolean;

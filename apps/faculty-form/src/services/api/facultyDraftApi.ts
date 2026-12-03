@@ -39,11 +39,17 @@ export const saveDraft = async (
   return response.data as DraftSaveResponse;
 };
 
+export const draftServerUuid = (
+  reserve: Pick<CourseReserve, 'id' | 'submissionUuid'> | null | undefined,
+): string | undefined => (
+  reserve?.submissionUuid || (reserve && !reserve.id.startsWith('reserve-') ? reserve.id : undefined)
+);
+
 export const syncDraft = async (
   reserve: Pick<CourseReserve, 'id' | 'submissionUuid' | 'draftVersion'>,
   payload: SubmissionPayload,
 ): Promise<DraftSyncResponse> => {
-  const uuid = reserve.submissionUuid || (!reserve.id.startsWith('reserve-') ? reserve.id : undefined);
+  const uuid = draftServerUuid(reserve);
   if (!uuid) return createDraft(payload);
   const response = await saveDraft(uuid, payload, reserve.draftVersion || 1);
   return { submission_uuid: uuid, status: 'draft', draft_version: response.draft_version };

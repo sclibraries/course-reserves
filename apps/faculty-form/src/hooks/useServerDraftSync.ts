@@ -10,6 +10,7 @@ import {
   isRetryableSaveError,
   syncDraft,
   submitDraft as submitServerDraft,
+  draftServerUuid,
 } from '@/services/api/facultyDraftApi';
 
 export type DraftSaveStatus = 'idle' | 'saving' | 'saved' | 'retrying' | 'conflict' | 'error';
@@ -155,19 +156,19 @@ export function useServerDraftSync(
 
   const ensureServerUuid = useCallback(async (): Promise<string | undefined> => {
     let current = useReserveStore.getState().getReserveById(reserveId || '') || reserveRef.current;
-    const uuid = serverUuid(current);
+    const uuid = draftServerUuid(current);
     if (uuid) return uuid;
     if (!reserveId || !autoSaveEnabled || current?.status !== 'draft') return undefined;
 
     markChanged();
     if (!(await saveDraft())) return undefined;
     current = useReserveStore.getState().getReserveById(reserveId) || reserveRef.current;
-    return serverUuid(current);
+    return draftServerUuid(current);
   }, [autoSaveEnabled, markChanged, reserveId, saveDraft]);
 
   const loadLatestVersion = useCallback(async () => {
     const current = reserveRef.current;
-    const uuid = serverUuid(current);
+    const uuid = draftServerUuid(current);
     if (!reserveId || !uuid) return false;
 
     try {
@@ -201,7 +202,7 @@ export function useServerDraftSync(
     }
 
     current = useReserveStore.getState().getReserveById(reserveId || '') || reserveRef.current;
-    const uuid = serverUuid(current);
+    const uuid = draftServerUuid(current);
     if (!uuid) return null;
     await submitServerDraft(uuid);
     return uuid;
@@ -243,9 +244,6 @@ export function useServerDraftSync(
   };
 }
 
-function serverUuid(reserve: CourseReserve | null | undefined): string | undefined {
-  return reserve?.submissionUuid || (reserve && !reserve.id.startsWith('reserve-') ? reserve.id : undefined);
-}
 
 function updateDraftIdentity(reserveId: string, submissionUuid: string, draftVersion: number) {
   const current = useReserveStore.getState().getReserveById(reserveId);

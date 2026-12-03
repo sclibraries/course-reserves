@@ -16,7 +16,7 @@ use app\models\SubmissionMetadata;
 use app\models\MaterialTypes;
 use app\models\Course;
 use app\models\CourseOffering;
-use app\services\{FacultyTokenClaims, SubmissionOwnershipPolicy, SubmissionPayloadService, SubmittedSubmissionUpdateValidator};
+use app\services\{FacultyTokenClaims, SubmissionOwnershipPolicy, SubmissionPayloadService};
 use \Firebase\JWT\JWT;
 use \Firebase\JWT\Key;
 use yii\helpers\ArrayHelper;
@@ -395,7 +395,7 @@ class FacultySubmissionController extends BaseRestController
         (new \app\services\SubmissionPayloadService())->validate($courseInfo, $resources);
     }
 
-    /** Update a submitted faculty request through the shared locked item writer. */
+    /** Update a submitted faculty request through the full-save service. */
     public function actionUpdate($id)
     {
         $facultyUser = $this->getFacultyUser();
@@ -408,27 +408,18 @@ class FacultySubmissionController extends BaseRestController
                 Yii::$app->request->getBodyParams()
             );
         }
-        if ($submission->isLocked()) {
-            Yii::$app->response->statusCode = 423;
-            return [
-                'success' => false,
-                'error' => 'This submission is locked for processing and cannot be edited',
-                'locked_at' => $submission->locked_at,
-                'locked_by' => $submission->locked_by_staff_id,
-                'lock_reason' => $submission->lock_reason,
-            ];
-        }
-        if (!$submission->canEdit()) {
-            throw new BadRequestHttpException('Submission cannot be modified in current status: ' . $submission->status);
-        }
-
-        $data = (new SubmittedSubmissionUpdateValidator())->validate(
-            $submission, Yii::$app->request->getBodyParams()
-        );
-        $result = (new \app\services\SubmittedSubmissionUpdateService())->update(
-            $submission->submission_id, $data
+        $result = (new \app\services\FacultySaveService())->update(
+            $submission->submission_id,
+            ['username' => $facultyUser['user_id'], 'role' => $facultyUser['role']],
+            Yii::$app->request->getBodyParams()
         );
         if (isset($result['status_code'])) {
+            if ($result['status_code'] === 400 && strpos(
+                $result['body']['error'],
+                \app\services\FacultySaveService::NONEDITABLE_MESSAGE_PREFIX
+            ) === 0) {
+                throw new BadRequestHttpException($result['body']['error']);
+            }
             Yii::$app->response->statusCode = $result['status_code'];
             return $result['body'];
         }

@@ -116,8 +116,8 @@ export async function saveSubmittedOperations(reserve: CourseReserve): Promise<S
       body: JSON.stringify(payload),
     });
     if (!response.ok) {
-      await handleSubmittedOperationError(response, reserve);
-      return { success: false, message: 'Submitted changes were not saved.' };
+      const message = await handleSubmittedOperationError(response, reserve);
+      return { success: false, message };
     }
 
     let body: unknown;

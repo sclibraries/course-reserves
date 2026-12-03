@@ -20,7 +20,6 @@ import { createDragHandlers } from '@/handlers/dragHandlers';
 import { createSubmissionHandlers } from '@/handlers/submissionHandlers';
 import { ItemModal } from '@/components/ItemModal';
 import { CourseModal } from '@/components/CourseModal';
-import CorrectionRequiredDialog from '@/components/Communications/CorrectionRequiredDialog';
 import SubmissionEditorContext from './SubmissionEditorContext';
 import StickyStack from './StickyStack';
 import ContentList from './ContentList';
@@ -33,6 +32,7 @@ const SubmissionEditor = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const submitButtonRef = React.useRef<HTMLButtonElement>(null);
+  const backButtonRef = React.useRef<HTMLButtonElement>(null);
   const isAddMaterialsPage = location.pathname.includes('/edit/add');
   const {
     id, reserve, user,
@@ -70,7 +70,7 @@ const SubmissionEditor = () => {
   }, [id, submittedEdit.isServerSubmission]);
   const { isReadOnly: isLockedReadOnly, lockInfo } = useSubmissionLock(reserve, { onRefocus: refetchSubmission });
   const isReadOnly = isLockedReadOnly || submittedEdit.isReadOnly;
-  const submitted = reserve?.status === 'submitted';
+  const submitted = submittedEdit.isServerSubmission;
   const requestCanEdit = !isReadOnly;
   const handleItemMessage = useItemMessage(reserve?.submissionUuid ?? id);
 
@@ -136,7 +136,7 @@ const SubmissionEditor = () => {
     retrySubmittedEditLoad: submittedEdit.retry,
     saveDraft, ensureServerUuid, isSaving, hasUnsavedChanges, lastSaveTime, saveError,
     saveStatus, sendItemMessage: handleItemMessage,
-    itemHandlers, folderHandlers, courseHandlers, dragHandlers, submissionHandlers, submitButtonRef,
+    itemHandlers, folderHandlers, courseHandlers, dragHandlers, submissionHandlers, submitButtonRef, backButtonRef,
     markChanged,
     removeItemFromFolder: editorActions.wrappedRemoveItemFromFolder,
     moveItemInFolder: editorActions.wrappedMoveItemInFolder,
@@ -199,7 +199,6 @@ const SubmissionEditor = () => {
         <ItemModal open={modalOpen} onOpenChange={setModalOpen} onSave={handleSaveItem} initialData={editingItem} showSuccessToast={!isAddMaterialsPage} submitted={submitted} />
         <SubmitDialog showSubmitDialog={showSubmitDialog} setShowSubmitDialog={setShowSubmitDialog} emailConfirmation={emailConfirmation} setEmailConfirmation={setEmailConfirmation} />
         <CourseModal open={courseModalOpen} onOpenChange={setCourseModalOpen} onSave={courseHandlers.handleSaveCourse} initialData={{ courseCode: reserve.courseCode, courseTitle: reserve.courseTitle, section: reserve.section, instructors: reserve.instructors, term: reserve.term }} isEditing={true} submitted={submitted} />
-        <CorrectionRequiredDialog />
       </div>
     </SubmissionEditorContext.Provider>
   );

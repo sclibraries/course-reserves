@@ -1,7 +1,6 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useEditorUIStore } from '@/store/useEditorUIStore';
 import { mapSubmissionDetailItem } from '@/store/reserve/submissionMapping';
 import { adoptSubmittedServerReserve } from '@/store/reserve/submittedEditSession';
 
@@ -99,7 +98,6 @@ describe('SubmissionEditor lock state', () => {
     mocks.hasUnsavedChanges = false;
     mocks.reserve = undefined;
     mocks.fetchSubmissionDetails.mockReset();
-    useEditorUIStore.getState().closeCorrectionRequiredDialog();
     actingForMocks.selectedFaculty = null;
     actingForMocks.canEdit = null;
     actingForMocks.clearSelection.mockReset();
@@ -112,7 +110,6 @@ describe('SubmissionEditor lock state', () => {
   });
   afterEach(() => {
     act(() => root?.unmount());
-    useEditorUIStore.getState().closeCorrectionRequiredDialog();
     actingForMocks.selectedFaculty = null;
     container?.remove();
     container = null; root = null;
@@ -204,14 +201,4 @@ describe('SubmissionEditor lock state', () => {
     );
   });
 
-  it('mounts the correction dialog in the editor and displays its store detail', () => {
-    act(() => useEditorUIStore.getState().openCorrectionRequiredDialog({
-      submissionUuid: 'sub-1',
-      itemIds: [259],
-      attemptedUpdate: { items: [{ item_uuid: '259', title: 'Climate and Society' }] },
-    }));
-
-    expect(document.body.textContent).toContain('must be corrected by library staff');
-    expect(document.body.textContent).toContain('Climate and Society');
-  });
 });

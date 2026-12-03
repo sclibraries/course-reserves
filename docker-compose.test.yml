@@ -39,6 +39,7 @@ services:
       - ./docker/test/app.env
     volumes:
       - ${COURSE_RESERVES_TEST_SOURCE:-.}/apps/api:/app:ro
+      - ${COURSE_RESERVES_TEST_SOURCE:-.}/apps/faculty-form/src/test:/faculty-form/src/test:ro
       # Reuse installed dependencies read-only, including when reviewing a worktree.
       - ./apps/api/vendor:/app/vendor:ro
       - ./docker/test/app.env:/app/.env:ro

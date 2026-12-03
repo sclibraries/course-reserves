@@ -121,22 +121,54 @@ class FacultySubmissionCest extends BaseFunctionalCest
 
     // ── Test 2 ────────────────────────────────────────────────────────────────
 
-    /**
-     * PUT /faculty-submission/{uuid} with a valid payload returns 200.
-     *
-     * Updates submission_notes — a safe, non-critical field — to verify the
-     * write path works end-to-end.  The submission has status 'submitted'
-     * which FacultySubmission::canEdit() permits.
-     */
-    public function putWithValidPayloadReturns200(FunctionalTester $I)
+    /** The submitted route no longer accepts the old full-list payload. */
+    public function putWithLegacyFullListReturns422WithoutWriting(FunctionalTester $I)
     {
+        $itemId = (int)\Yii::$app->db->createCommand(
+            'SELECT id FROM submission_new_resources WHERE submission_id = :id ORDER BY id LIMIT 1',
+            [':id' => $this->submissionId]
+        )->queryScalar();
+        $before = $this->submissionRows();
         $I->haveHttpHeader('Authorization', 'Bearer ' . $this->token);
-        $I->sendAjaxRequest(
+        $I->sendJsonRequest(
             'PUT',
-            '/faculty-submission/' . $this->uuid,
-            ['submission_notes' => 'smoke-test update — safe to ignore']
+            'faculty-submission/update',
+            [
+                'submission_notes' => 'legacy full-list update must be rejected',
+                'folders' => [],
+                'items' => [[
+                    'item_uuid' => (string)$itemId,
+                    'title' => 'Legacy writer must not save this title',
+                    'authors' => 'Synthetic Author',
+                    'material_type' => 'article',
+                    'display_order' => 1,
+                    'folder_uuid' => null,
+                    'position_in_folder' => null,
+                    'faculty_notes' => '',
+                ]],
+            ],
+            ['id' => $this->uuid]
         );
-        $I->seeResponseCodeIs(200);
+        $this->assertPayloadFormatError($I);
+        \PHPUnit\Framework\Assert::assertSame($before, $this->submissionRows());
+    }
+
+    private function submissionRows()
+    {
+        return [
+            'submission' => \Yii::$app->db->createCommand(
+                'SELECT submission_notes, updated_at FROM faculty_submissions WHERE submission_id = :id',
+                [':id' => $this->submissionId]
+            )->queryOne(),
+            'folders' => \Yii::$app->db->createCommand(
+                'SELECT * FROM submission_folders WHERE submission_id = :id ORDER BY folder_id',
+                [':id' => $this->submissionId]
+            )->queryAll(),
+            'items' => \Yii::$app->db->createCommand(
+                'SELECT * FROM submission_new_resources WHERE submission_id = :id ORDER BY id',
+                [':id' => $this->submissionId]
+            )->queryAll(),
+        ];
     }
 
     // ── Test 3 ────────────────────────────────────────────────────────────────

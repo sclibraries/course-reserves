@@ -11,6 +11,7 @@ interface AddedMaterialsVisitState {
   itemsByReserve: Record<string, AddedMaterialVisitItem[]>;
   add: (reserveId: string, item: AddedMaterialVisitItem) => void;
   remove: (reserveId: string, itemId: string) => void;
+  clear: (reserveId: string) => void;
 }
 
 export const useAddedMaterialsVisitStore = create<AddedMaterialsVisitState>((set) => ({
@@ -27,4 +28,9 @@ export const useAddedMaterialsVisitStore = create<AddedMaterialsVisitState>((set
       [reserveId]: (state.itemsByReserve[reserveId] || []).filter((item) => item.id !== itemId),
     },
   })),
+  clear: (reserveId) => set((state) => {
+    const itemsByReserve = { ...state.itemsByReserve };
+    delete itemsByReserve[reserveId];
+    return { itemsByReserve };
+  }),
 }));

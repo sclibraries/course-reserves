@@ -71,7 +71,6 @@ vi.mock('./SubmitDialog', () => ({
 }));
 vi.mock('@/components/ItemModal', () => ({ ItemModal: () => null }));
 vi.mock('@/components/CourseModal', () => ({ CourseModal: () => null }));
-vi.mock('@/components/Communications/CorrectionRequiredDialog', () => ({ default: () => null }));
 
 import SubmissionEditor from './index';
 import { useDraftStore } from '@/store/draftStore';
