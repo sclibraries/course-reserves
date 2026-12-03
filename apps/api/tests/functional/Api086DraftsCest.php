@@ -303,8 +303,7 @@ class Api086DraftsCest extends BaseFunctionalCest
 
         $I->haveHttpHeader('Authorization', 'Bearer ' . $this->token);
         $I->sendJsonRequest('PUT', 'faculty-submission/update', $payload, ['id' => $uuid]);
-        $I->seeResponseCodeIs(422);
-        Assert::assertSame('payload_format', $this->response($I)['error_code']);
+        $this->assertPayloadFormatError($I, $this->response($I));
         Assert::assertSame($beforeItem, \Yii::$app->db->createCommand(
             'SELECT * FROM submission_new_resources WHERE id = :id', [':id' => $itemId]
         )->queryOne());

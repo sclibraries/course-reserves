@@ -408,17 +408,17 @@ class FacultySubmissionController extends BaseRestController
                 Yii::$app->request->getBodyParams()
             );
         }
-        $wasEditable = $submission->canEdit();
         $result = (new \app\services\FacultySaveService())->update(
             $submission->submission_id,
             ['username' => $facultyUser['user_id'], 'role' => $facultyUser['role']],
             Yii::$app->request->getBodyParams()
         );
         if (isset($result['status_code'])) {
-            if ($result['status_code'] === 400 && !$wasEditable) {
-                throw new BadRequestHttpException(
-                    'Submission cannot be modified in current status: ' . $submission->status
-                );
+            if ($result['status_code'] === 400 && strpos(
+                $result['body']['error'],
+                \app\services\FacultySaveService::NONEDITABLE_MESSAGE_PREFIX
+            ) === 0) {
+                throw new BadRequestHttpException($result['body']['error']);
             }
             Yii::$app->response->statusCode = $result['status_code'];
             return $result['body'];

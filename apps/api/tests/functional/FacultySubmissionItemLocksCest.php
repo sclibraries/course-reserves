@@ -60,7 +60,9 @@ class FacultySubmissionItemLocksCest extends Api109FunctionalCest
             $submissionId,
             $this->facultyToken,
             [['op' => 'delete_item', 'kind' => 'new', 'id' => $itemId]],
-            [['kind' => 'new', 'id' => $itemId, 'title' => 'Processed title', 'reason' => 'delete', 'lock' => 'finished']]
+            [['kind' => 'new', 'id' => $itemId, 'title' => 'Processed title', 'reason' => 'delete', 'lock' => 'finished']],
+            [],
+            ['submission_notes' => 'Refused header change must not save']
         );
     }
 
@@ -168,26 +170,18 @@ class FacultySubmissionItemLocksCest extends Api109FunctionalCest
         )->queryScalar();
     }
 
-    private function savePayload(array $operations, ?array $submission = null)
-    {
-        $payload = ['format' => 'faculty-save-operations-v1', 'operations' => $operations];
-        if ($submission !== null) {
-            $payload['submission'] = $submission;
-        }
-        return $payload;
-    }
-
     private function assertLockedRefusal(
         FunctionalTester $I,
         $submissionId,
         $token,
         array $operations,
         array $conflicts,
-        array $folderConflicts = []
+        array $folderConflicts = [],
+        ?array $submission = null
     ) {
         $before = $this->saveStateSnapshot($submissionId);
         $I->haveHttpHeader('Authorization', 'Bearer ' . $token);
-        $I->sendJsonRequest('PUT', 'faculty-submission/update', $this->savePayload($operations), [
+        $I->sendJsonRequest('PUT', 'faculty-submission/update', $this->savePayload($operations, $submission), [
             'id' => $this->submissionUuid($submissionId),
         ]);
         $I->seeResponseCodeIs(409);

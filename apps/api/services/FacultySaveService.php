@@ -7,6 +7,8 @@ use app\models\FacultySubmission;
 /** Coordinates one submitted faculty save inside the retrying transaction. */
 class FacultySaveService
 {
+    public const NONEDITABLE_MESSAGE_PREFIX = 'Submission cannot be modified in current status: ';
+
     private const PLACEMENT_FIELDS = ['folder_name', 'display_order', 'position_in_folder'];
     private const ERRORS = [
         'payload_format' => [422, 'The save request is invalid.'],
@@ -65,7 +67,7 @@ class FacultySaveService
                 }
                 if (!$submission->canEdit()) {
                     $this->reject(400, [
-                        'error' => 'Submission cannot be modified in current status: ' . $submission->status,
+                        'error' => self::NONEDITABLE_MESSAGE_PREFIX . $submission->status,
                     ]);
                 }
 

@@ -354,8 +354,7 @@ class Api113PhysicalIdentityCest extends Api109FunctionalCest
                 ]],
             ]],
         ], ['id' => $submissionUuid]);
-        $I->seeResponseCodeIs(422);
-        Assert::assertSame('payload_format', $this->response($I)['error_code']);
+        $this->assertPayloadFormatError($I, $this->response($I));
         Assert::assertSame($beforeItem, $db->createCommand(
             'SELECT * FROM submission_new_resources WHERE id = :id', [':id' => $itemId]
         )->queryOne());

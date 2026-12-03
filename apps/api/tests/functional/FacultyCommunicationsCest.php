@@ -114,13 +114,11 @@ class FacultyCommunicationsCest extends BaseFunctionalCest
         $this->insertCommunication('test-api030-update-private', 'all_staff');
 
         $I->haveHttpHeader('Authorization', 'Bearer ' . $this->facultyToken);
-        $this->sendRequest($I, 'PUT', 'faculty-submission/update', [
-            'id' => $this->submissionUuid,
-        ], [
+        $I->sendJsonRequest('PUT', 'faculty-submission/update', [
             'format' => 'faculty-save-operations-v1',
             'operations' => [],
             'submission' => ['submission_notes' => 'test-api030 safe update'],
-        ]);
+        ], ['id' => $this->submissionUuid]);
         $I->seeResponseCodeIs(200);
         $response = json_decode($I->grabPageSource(), true);
         \PHPUnit\Framework\Assert::assertNotFalse($response);
@@ -185,25 +183,27 @@ class FacultyCommunicationsCest extends BaseFunctionalCest
         $messageId = $this->insertCommunication('test-api030-hidden-action', 'all_staff');
         $publicMessageId = $this->insertCommunication('test-api030-public-read', 'faculty_visible');
         $I->haveHttpHeader('Authorization', 'Bearer ' . $this->facultyToken);
-        $this->sendRequest($I, 'POST', 'faculty-submission/mark-communication-read', [
+        $I->sendJsonRequest('POST', 'faculty-submission/mark-communication-read', [], [
             'id' => $this->submissionUuid,
             'messageId' => $publicMessageId,
         ]);
         $I->seeResponseCodeIs(200);
 
-        $this->sendRequest($I, 'POST', 'faculty-submission/mark-communication-read', [
+        $I->sendJsonRequest('POST', 'faculty-submission/mark-communication-read', [], [
             'id' => $this->submissionUuid,
             'messageId' => $messageId,
         ]);
         $I->seeResponseCodeIs(404);
 
-        $this->sendRequest($I, 'PUT', 'faculty-submission/update-communication', [
+        $I->sendJsonRequest('PUT', 'faculty-submission/update-communication', [
+            'message' => 'test-api030 attempt edit',
+        ], [
             'id' => $this->submissionUuid,
             'messageId' => $messageId,
-        ], ['message' => 'test-api030 attempt edit']);
+        ]);
         $I->seeResponseCodeIs(404);
 
-        $this->sendRequest($I, 'DELETE', 'faculty-submission/delete-communication', [
+        $I->sendJsonRequest('DELETE', 'faculty-submission/delete-communication', [], [
             'id' => $this->submissionUuid,
             'messageId' => $messageId,
         ]);
@@ -215,11 +215,9 @@ class FacultyCommunicationsCest extends BaseFunctionalCest
         $parentId = $this->insertCommunication('test-api030-assigned-parent', 'assigned_only');
         $I->haveHttpHeader('Authorization', 'Bearer ' . $this->staffToken);
 
-        $this->sendRequest($I, 'POST', 'submission-workflow/create-communication', [
-            'id' => $this->submissionId,
-        ], [
+        $I->sendJsonRequest('POST', 'submission-workflow/create-communication', [
             'message' => 'test-api030-default-root',
-        ]);
+        ], ['id' => $this->submissionId]);
         $I->seeResponseCodeIs(200);
         $createResponse = json_decode($I->grabPageSource(), true);
         \PHPUnit\Framework\Assert::assertSame(
@@ -230,12 +228,10 @@ class FacultyCommunicationsCest extends BaseFunctionalCest
         $defaultRow = $this->communicationByMessage('test-api030-default-root');
         \PHPUnit\Framework\Assert::assertSame('staff_only', $defaultRow['visibility']);
 
-        $this->sendRequest($I, 'POST', 'submission-workflow/create-communication', [
-            'id' => $this->submissionId,
-        ], [
+        $I->sendJsonRequest('POST', 'submission-workflow/create-communication', [
             'message' => 'test-api030-inherited-reply',
             'parent_message_id' => $parentId,
-        ]);
+        ], ['id' => $this->submissionId]);
         $I->seeResponseCodeIs(200);
         $replyRow = $this->communicationByMessage('test-api030-inherited-reply');
         \PHPUnit\Framework\Assert::assertSame('assigned_only', $replyRow['visibility']);
@@ -262,11 +258,6 @@ class FacultyCommunicationsCest extends BaseFunctionalCest
             'SELECT visibility FROM submission_communications WHERE message = :message',
             [':message' => $message]
         )->queryOne();
-    }
-
-    private function sendRequest(FunctionalTester $I, $method, $route, array $routeParams = [], array $payload = [])
-    {
-        $I->sendJsonRequest($method, $route, $payload, $routeParams);
     }
 
     private function assertFacultyThreadOnlyContainsVisibleMessages(array $messages)

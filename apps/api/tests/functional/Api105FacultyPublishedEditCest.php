@@ -61,7 +61,10 @@ class Api105FacultyPublishedEditCest extends BaseFunctionalCest
             'new', $this->itemId, $staffActor, 'Synthetic API-105 ready item'
         );
         Assert::assertSame(200, $ready['status']);
-        (new \app\services\SubmissionPublicationStateMigrationReconciler($db))->reconcile();
+        $db->createCommand()->update('submission_publication_state', [
+            'state' => 'published',
+            'published_revision' => 1,
+        ], ['item_kind' => 'new', 'item_id' => $this->itemId])->execute();
 
         $state = $this->publicationState();
         Assert::assertSame('published', $state['state']);

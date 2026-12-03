@@ -149,8 +149,7 @@ class FacultySubmissionCest extends BaseFunctionalCest
             ],
             ['id' => $this->uuid]
         );
-        $I->seeResponseCodeIs(422);
-        \PHPUnit\Framework\Assert::assertSame('payload_format', $I->grabJsonResponse()['error_code']);
+        $this->assertPayloadFormatError($I);
         \PHPUnit\Framework\Assert::assertSame($before, $this->submissionRows());
     }
 

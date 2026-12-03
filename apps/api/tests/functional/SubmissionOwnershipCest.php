@@ -317,13 +317,16 @@ class SubmissionOwnershipCest extends BaseFunctionalCest
 
         if ($case === 'access') {
             $token = $this->mockLoginAs('T est-route-unrostered', 'test-route-unrostered', '999000107');
-        } elseif ($case === 'course_locked') {
+        }
+        if (in_array($case, ['access', 'course_locked'], true)) {
             \Yii::$app->db->createCommand()->update('faculty_submissions', [
                 'is_locked' => 1,
                 'locked_at' => '2026-12-01 12:00:00',
                 'locked_by_staff_id' => 'test-route-lock-staff',
                 'lock_reason' => 'Synthetic route lock',
             ], ['submission_id' => $submissionId])->execute();
+        }
+        if ($case === 'course_locked') {
             $payload['shibboleth_user_id'] = $this->targetId;
         } elseif ($case === 'noneditable') {
             \Yii::$app->db->createCommand()->update('faculty_submissions', [
@@ -336,7 +339,7 @@ class SubmissionOwnershipCest extends BaseFunctionalCest
                 'changes' => ['title' => 'Protected request must not save'],
             ]]);
             $payload['shibboleth_user_id'] = $this->targetId;
-        } elseif ($case === 'foreign_item') {
+        } elseif (in_array($case, ['foreign_item', 'foreign_invalid_operation'], true)) {
             $foreignSubmissionId = TestSubmissionFixture::create(
                 '77000000-0000-4000-8000-000000000098',
                 $this->targetId,
@@ -348,7 +351,9 @@ class SubmissionOwnershipCest extends BaseFunctionalCest
             )->queryScalar();
             $payload = $this->savePayload([[
                 'op' => 'change_item', 'kind' => 'new', 'id' => $foreignItemId,
-                'changes' => ['title' => 'Foreign item must not change'],
+                'changes' => $case === 'foreign_item'
+                    ? ['title' => 'Foreign item must not change']
+                    : ['not_a_save_field' => 'Invalid change must be rejected first'],
             ]]);
         }
 
@@ -362,6 +367,10 @@ class SubmissionOwnershipCest extends BaseFunctionalCest
 
         if ($case === 'access') {
             $I->seeResponseCodeIs(403);
+            \PHPUnit\Framework\Assert::assertSame('Access denied to this submission', $body['message']);
+            \PHPUnit\Framework\Assert::assertArrayNotHasKey('locked_at', $body);
+            \PHPUnit\Framework\Assert::assertArrayNotHasKey('locked_by', $body);
+            \PHPUnit\Framework\Assert::assertArrayNotHasKey('lock_reason', $body);
         } elseif ($case === 'course_locked') {
             $I->seeResponseCodeIs(423);
             \PHPUnit\Framework\Assert::assertSame([
@@ -385,9 +394,8 @@ class SubmissionOwnershipCest extends BaseFunctionalCest
                 'Ownership and course identity fields cannot be changed through update.',
                 $body['error']
             );
-        } elseif ($case === 'operation') {
-            $I->seeResponseCodeIs(422);
-            \PHPUnit\Framework\Assert::assertSame('payload_format', $body['error_code']);
+        } elseif ($case === 'operation' || $case === 'foreign_invalid_operation') {
+            $this->assertPayloadFormatError($I, $body);
         } else {
             $I->seeResponseCodeIs(404);
             \PHPUnit\Framework\Assert::assertSame('item_not_found', $body['error_code']);
@@ -471,6 +479,13 @@ class SubmissionOwnershipCest extends BaseFunctionalCest
                 'changes' => ['title' => 'Must not be saved'],
             ]],
             'shibboleth_user_id' => $this->targetId,
+            'proxy_shibboleth_user_id' => 'test-ownership-proxy-forged',
+            'proxy_display_name' => 'Forged Proxy',
+            'acting_for_faculty_id' => $this->targetId,
+            'term_code' => 'test-term-ownership-forged',
+            'course_code' => 'test-course-ownership-forged',
+            'section' => 'test-2',
+            'folio_course_listing_id' => 'test-ownership-listing-forged',
         ], ['id' => $uuid]);
         $I->seeResponseCodeIs(400);
 
@@ -548,15 +563,6 @@ class SubmissionOwnershipCest extends BaseFunctionalCest
         \PHPUnit\Framework\Assert::assertSame($proxyId, $submission['proxy_shibboleth_user_id']);
     }
 
-    private function savePayload(array $operations, ?array $submission = null)
-    {
-        $payload = ['format' => 'faculty-save-operations-v1', 'operations' => $operations];
-        if ($submission !== null) {
-            $payload['submission'] = $submission;
-        }
-        return $payload;
-    }
-
     private function ownershipItemSnapshot($submissionId)
     {
         $db = \Yii::$app->db;
@@ -588,6 +594,7 @@ class SubmissionOwnershipCest extends BaseFunctionalCest
             'noneditable status preserves the Yii error' => [['noneditable']],
             'protected fields precede operation parsing' => [['protected_field']],
             'invalid operations return 422' => [['operation']],
+            'invalid changes beat foreign item lookup' => [['foreign_invalid_operation']],
             'foreign items return 404' => [['foreign_item']],
         ];
     }
