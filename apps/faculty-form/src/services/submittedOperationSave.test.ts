@@ -59,7 +59,6 @@ const savedSubmission = {
   submission_uuid: 'submission-1',
   course_code: 'BIO 101',
   course_title: 'Ecology updated',
-  faculty_display_name: 'Synthetic Faculty',
   term_code: '2026FA',
   status: 'submitted',
   updated_at: '2026-12-03T12:00:00Z',

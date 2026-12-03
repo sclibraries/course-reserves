@@ -71,7 +71,6 @@ function isSavedSubmission(value: unknown): value is BackendSubmission {
   return typeof submission.submission_uuid === 'string'
     && typeof submission.course_code === 'string'
     && typeof submission.course_title === 'string'
-    && typeof submission.faculty_display_name === 'string'
     && typeof submission.term_code === 'string'
     && typeof submission.status === 'string'
     && typeof submission.updated_at === 'string'
