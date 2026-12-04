@@ -179,6 +179,7 @@ describe('ReuseTab', () => {
     await flushUi();
     expect(reuseMocks.fetchCourseResources).toHaveBeenCalledWith('listing-bio-fall2099');
     expect(container!.textContent).toContain('Synthetic reading');
+    expect(container!.textContent).not.toContain('Faculty note');
     expect(container!.textContent).toContain('In your list ✓');
     expect(container!.textContent).toContain('Folder: Week 1');
   });
@@ -205,7 +206,7 @@ describe('ReuseTab', () => {
       .toEqual(['Synthetic reading', 'Synthetic reserve book', 'Synthetic chapter']);
     expect(reuseMocks.addItem.mock.calls.map(([, item]) => item.folderId))
       .toEqual(['target-week-1', 'target-week-1', 'target-week-2']);
-    expect(reuseMocks.addItem.mock.calls[0][1].notes).toBe('Description Faculty note');
+    expect(reuseMocks.addItem.mock.calls[0][1].notes).toBe('Description');
     expect(reuseMocks.addItem.mock.calls[0][1].notes).not.toContain('Staff-only note');
   });
 
