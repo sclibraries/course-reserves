@@ -45,7 +45,27 @@ class PublicResourceFields
         'links',
     ];
 
+    private const OFFERING_FIELDS = ['assigned_pages'];
+
     private const STAFF_FIELDS = ['internal_note'];
+
+    private const PHYSICAL_FIELDS = [
+        'reference_id',
+        'external_resource_id',
+        'resource_type',
+        'display_name',
+        'offering_id',
+        'folder_id',
+        'order',
+        'created_at',
+        'updated_at',
+        'external_note',
+        'assigned_pages',
+        'use_resource_visibility',
+        'start_visibility',
+        'end_visibility',
+        'folio_instance_id',
+    ];
 
     private const METADATA_FIELDS = [
         'metadata_id',
@@ -69,7 +89,7 @@ class PublicResourceFields
         'use_link_visibility',
     ];
 
-    public static function serialize($resource, $identity)
+    public static function serialize($resource, $identity, $includeOfferingFields = false)
     {
         if ($resource instanceof Arrayable) {
             $resource = $resource->toArray();
@@ -78,7 +98,7 @@ class PublicResourceFields
             return $resource;
         }
 
-        $allowed = self::allowedFields($identity);
+        $allowed = self::allowedFields($identity, $includeOfferingFields);
 
         $serialized = [];
         foreach ($resource as $field => $value) {
@@ -96,11 +116,34 @@ class PublicResourceFields
         return $serialized;
     }
 
-    public static function serializeMany(array $resources, $identity)
+    public static function serializeMany(array $resources, $identity, $includeOfferingFields = false)
     {
         $serialized = [];
         foreach ($resources as $key => $resource) {
-            $serialized[$key] = self::serialize($resource, $identity);
+            $serialized[$key] = self::serialize($resource, $identity, $includeOfferingFields);
+        }
+
+        return $serialized;
+    }
+
+    public static function serializePhysical(array $reference)
+    {
+        $serialized = [];
+        foreach (self::PHYSICAL_FIELDS as $field) {
+            if ($field === 'external_note') {
+                $serialized[$field] = $reference['public_note'] ?? null;
+            } elseif ($field === 'use_resource_visibility') {
+                $serialized[$field] = $reference['use_visibility'] ?? null;
+            } elseif ($field === 'folio_instance_id') {
+                if (($reference['identity_status'] ?? null) === 'verified'
+                    && isset($reference['folio_instance_id'])
+                    && trim((string)$reference['folio_instance_id']) !== ''
+                ) {
+                    $serialized[$field] = $reference[$field];
+                }
+            } elseif (array_key_exists($field, $reference)) {
+                $serialized[$field] = $reference[$field];
+            }
         }
 
         return $serialized;
@@ -120,9 +163,12 @@ class PublicResourceFields
         return $filtered;
     }
 
-    private static function allowedFields($identity)
+    private static function allowedFields($identity, $includeOfferingFields = false)
     {
         $fields = self::PUBLIC_FIELDS;
+        if ($includeOfferingFields) {
+            $fields = array_merge($fields, self::OFFERING_FIELDS);
+        }
         if (Roles::isStaff($identity->role ?? null)) {
             $fields = array_merge($fields, self::STAFF_FIELDS);
         }

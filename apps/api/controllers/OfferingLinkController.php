@@ -307,17 +307,22 @@ class OfferingLinkController extends ActiveController
         }
     
         $sql = "
-            SELECT r.resource_id, r.name, r.item_url, r.description, r.external_note, r.internal_note, 
-                   r.start_visibility, r.end_visibility, r.use_proxy, r.folder_id,
+            SELECT r.resource_id, r.name, r.item_url, r.description, r.external_note, r.internal_note,
+                   r.assigned_pages,
+                   CASE WHEN cr.start_visibility IS NULL AND cr.end_visibility IS NULL
+                        THEN r.start_visibility ELSE cr.start_visibility END AS start_visibility,
+                   CASE WHEN cr.start_visibility IS NULL AND cr.end_visibility IS NULL
+                        THEN r.end_visibility ELSE cr.end_visibility END AS end_visibility,
+                   cr.use_resource_visibility,
+                   r.use_proxy,
                    mt.name AS material_type_name,
                    rm.field_name, rm.field_value,
-                   cr.course_resource_id, cr.order,
-                   f.folder_id, f.name as folder_name
+                   cr.course_resource_id, cr.order, f.folder_id, f.name as folder_name
             FROM course_resources cr
             JOIN resources r ON cr.resource_id = r.resource_id
             LEFT JOIN material_types mt ON r.material_type_id = mt.material_type_id
             LEFT JOIN resource_metadata rm ON r.resource_id = rm.resource_id
-            LEFT JOIN folders f ON r.folder_id = f.folder_id
+            LEFT JOIN folders f ON COALESCE(cr.folder_id, r.folder_id) = f.folder_id
             WHERE cr.offering_id = :linked_offering_id
             ORDER BY cr.order ASC
         ";
@@ -338,8 +343,10 @@ class OfferingLinkController extends ActiveController
                     'description' => $row['description'],
                     'external_note' => $row['external_note'],
                     'internal_note' => $row['internal_note'],
+                    'assigned_pages' => $row['assigned_pages'],
                     'start_visibility' => $row['start_visibility'],
                     'end_visibility' => $row['end_visibility'],
+                    'use_resource_visibility' => $row['use_resource_visibility'],
                     'use_proxy' => $row['use_proxy'],
                     'folder_id' => $row['folder_id'],
                     'folder_name' => $row['folder_name'],
@@ -359,7 +366,7 @@ class OfferingLinkController extends ActiveController
         }
         
         // Re-index the array to return a list rather than an associative array keyed by resource_id.
-        $resources = PublicResourceFields::serializeMany(array_values($resources), Yii::$app->user->identity);
+        $resources = PublicResourceFields::serializeMany(array_values($resources), Yii::$app->user->identity, true);
     
         return [
             'course' => $course,

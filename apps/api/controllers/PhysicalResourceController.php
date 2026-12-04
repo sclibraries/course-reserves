@@ -9,6 +9,7 @@ use app\filters\RoleAccessFilter;
 use app\models\CourseOfferings;
 use app\models\PhysicalResourceReferences;
 use app\services\PhysicalResourceReferenceIdentity;
+use app\services\PublicResourceFields;
 use yii\filters\Cors;
 use yii\filters\auth\HttpBearerAuth;
 use yii\rest\Controller;
@@ -298,23 +299,7 @@ class PhysicalResourceController extends Controller
 
     private function publicReference(PhysicalResourceReferences $reference)
     {
-        $data = array_intersect_key($reference->getAttributes(), array_flip($this->referenceFields));
-        if ($this->hasVerifiedIdentity($reference)) {
-            $data['folio_instance_id'] = $reference->folio_instance_id;
-        }
-        return $data;
+        return PublicResourceFields::serializePhysical($reference->getAttributes());
     }
 
-    private function hasVerifiedIdentity(PhysicalResourceReferences $reference)
-    {
-        return $reference->hasAttribute('identity_status')
-            && $reference->identity_status === 'verified'
-            && $reference->hasAttribute('folio_instance_id')
-            && $this->hasValue($reference->folio_instance_id);
-    }
-
-    private function hasValue($value)
-    {
-        return $value !== null && trim((string)$value) !== '';
-    }
 }

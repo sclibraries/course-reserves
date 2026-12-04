@@ -36,7 +36,8 @@ class PublicationDestinationSnapshot
         }
         $resource = $this->db->createCommand(
             'SELECT resource_id, legacy_resource_id, name, item_url, use_proxy, folder_id, description, '
-            . 'external_note, institution, material_type_id, created_at FROM resources WHERE resource_id = :id' . $share,
+            . 'external_note, assigned_pages, institution, material_type_id, created_at '
+            . 'FROM resources WHERE resource_id = :id' . $share,
             [':id' => (int)$courseResource['resource_id']]
         )->queryOne();
         if (!$resource) {
@@ -64,7 +65,7 @@ class PublicationDestinationSnapshot
             [':id' => (int)$resource['resource_id']]
         )->queryAll();
 
-        $snapshot = PublicResourceFields::serialize($row, null);
+        $snapshot = PublicResourceFields::serialize($row, null, true);
         $snapshot['destination_kind'] = 'electronic';
         $snapshot['offering_id'] = (int)$row['offering_id'];
         $snapshot['course_resource_id'] = (int)$row['course_resource_id'];
@@ -82,25 +83,13 @@ class PublicationDestinationSnapshot
             return null;
         }
 
-        $snapshot = [
-            'reference_id' => $reference['reference_id'],
-            'external_resource_id' => $reference['external_resource_id'],
-            'resource_type' => $reference['resource_type'],
-            'display_name' => $reference['display_name'],
-            'offering_id' => (int)$reference['offering_id'],
-            'folder_id' => $reference['folder_id'],
-            'order' => $reference['order'],
-            'created_at' => $reference['created_at'],
-            'updated_at' => $reference['updated_at'],
-            'public_note' => $reference['public_note'],
-            'assigned_pages' => $reference['assigned_pages'],
+        $snapshot = PublicResourceFields::serializePhysical($reference);
+        $snapshot['offering_id'] = (int)$reference['offering_id'];
+        $snapshot = array_merge($snapshot, [
             'external_id' => $reference['external_resource_id'],
             'destination_kind' => 'physical',
             'physical_reference_id' => (int)$reference['reference_id'],
-        ];
-        if ($this->verified($reference)) {
-            $snapshot['folio_instance_id'] = $reference['folio_instance_id'];
-        }
+        ]);
         return [
             'row' => $reference,
             'snapshot' => $snapshot,

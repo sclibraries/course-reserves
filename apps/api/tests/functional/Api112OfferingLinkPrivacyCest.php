@@ -18,20 +18,21 @@ class Api112OfferingLinkPrivacyCest extends BaseFunctionalCest
     private $suffix;
     private $resourceIds = [];
     private $folderId;
+    private $associationFolderId;
     private $materialTypeId;
+    private $originalUrlManager;
     private $staffNote = 'API-112 synthetic internal note';
     private $facultyToken;
     private $staffToken;
     private $adminToken;
     private $invalidToken = 'garbage.jwt.token';
     private $expiredToken;
-    private $originalUrlManager;
 
     public function _before(FunctionalTester $I)
     {
         parent::_before($I);
         $this->resourceIds = [];
-        $this->loadProductionRouter();
+        $this->originalUrlManager = $this->useProductionRouter();
         $this->db = \Yii::$app->db;
 
         $this->suffix = bin2hex(random_bytes(6));
@@ -46,6 +47,10 @@ class Api112OfferingLinkPrivacyCest extends BaseFunctionalCest
             'name' => 'API-112 synthetic folder ' . $this->suffix,
         ])->execute();
         $this->folderId = (int)$this->db->getLastInsertID();
+        $this->db->createCommand()->insert('folders', [
+            'name' => 'test-api112 association folder ' . $this->suffix,
+        ])->execute();
+        $this->associationFolderId = (int)$this->db->getLastInsertID();
         $this->db->createCommand()->insert('material_types', [
             'name' => 'API-112 synthetic type ' . $this->suffix,
         ])->execute();
@@ -55,19 +60,17 @@ class Api112OfferingLinkPrivacyCest extends BaseFunctionalCest
         $this->insertResource($this->suffix, 'second', 'API-112 synthetic second note', 8);
 
         $issuedAt = time();
-        $this->facultyToken = $this->token('faculty', $issuedAt, $issuedAt + 3600);
-        $this->staffToken = $this->token('staff', $issuedAt, $issuedAt + 3600);
-        $this->adminToken = $this->token('admin', $issuedAt, $issuedAt + 3600);
-        $this->expiredToken = $this->token('staff', $issuedAt - 3600, $issuedAt - 1);
+        $this->facultyToken = $this->syntheticToken('faculty', $issuedAt, $issuedAt + 3600, 'test-api112-', 999000112);
+        $this->staffToken = $this->syntheticToken('staff', $issuedAt, $issuedAt + 3600, 'test-api112-', 999000112);
+        $this->adminToken = $this->syntheticToken('admin', $issuedAt, $issuedAt + 3600, 'test-api112-', 999000112);
+        $this->expiredToken = $this->syntheticToken('staff', $issuedAt - 3600, $issuedAt - 1, 'test-api112-', 999000112);
     }
 
     public function _after(FunctionalTester $I)
     {
         $this->cleanup();
-        if ($this->originalUrlManager !== null) {
-            \Yii::$app->set('urlManager', $this->originalUrlManager);
-            $this->originalUrlManager = null;
-        }
+        $this->restoreProductionRouter($this->originalUrlManager);
+        $this->originalUrlManager = null;
     }
 
     public function linkedCoursePageKeepsItsEnvelopeAndOnlyExposesStaffNotesToStaff(FunctionalTester $I)
@@ -102,6 +105,36 @@ class Api112OfferingLinkPrivacyCest extends BaseFunctionalCest
                 Assert::assertFalse($this->containsKey($response, $field), $role . ' must not receive ' . $field . '.');
             }
         }
+    }
+
+    public function linkedVisibilityDatesFallBackAsAPairOnlyForLegacyAssociations(FunctionalTester $I)
+    {
+        $resourceId = $this->resourceIds[0];
+        $this->db->createCommand()->update('course_resources', [
+            'start_visibility' => null,
+            'end_visibility' => null,
+        ], ['offering_id' => $this->targetOfferingId, 'resource_id' => $resourceId])->execute();
+        list($status, $response) = $this->request(
+            $I,
+            '/offering-link/get-linked-resources?courseListingId=' . $this->courseListingId,
+            null
+        );
+        Assert::assertSame(200, $status);
+        Assert::assertSame('2026-01-01', $response['resources'][0]['start_visibility']);
+        Assert::assertSame('2026-12-31', $response['resources'][0]['end_visibility']);
+
+        $this->db->createCommand()->update('course_resources', [
+            'start_visibility' => '2028-03-04',
+            'end_visibility' => null,
+        ], ['offering_id' => $this->targetOfferingId, 'resource_id' => $resourceId])->execute();
+        list($status, $response) = $this->request(
+            $I,
+            '/offering-link/get-linked-resources?courseListingId=' . $this->courseListingId,
+            null
+        );
+        Assert::assertSame(200, $status);
+        Assert::assertSame('2028-03-04', $response['resources'][0]['start_visibility']);
+        Assert::assertNull($response['resources'][0]['end_visibility']);
     }
 
     public function internalOfferingLookupsRequireStaffAndSerializeResources(FunctionalTester $I)
@@ -166,13 +199,19 @@ class Api112OfferingLinkPrivacyCest extends BaseFunctionalCest
 
         $resource = $response['resources'][0];
         foreach ([
-            'resource_id', 'name', 'item_url', 'description', 'external_note', 'start_visibility',
-            'end_visibility', 'use_proxy', 'folder_id', 'folder_name', 'material_type_name',
+            'resource_id', 'name', 'item_url', 'description', 'external_note', 'assigned_pages',
+            'start_visibility', 'end_visibility', 'use_resource_visibility', 'use_proxy', 'folder_id',
+            'folder_name', 'material_type_name',
             'course_resource_id', 'order', 'metadata',
         ] as $field) {
             Assert::assertArrayHasKey($field, $resource, 'Linked public resources must preserve ' . $field . '.');
         }
-        Assert::assertSame('API-112 synthetic folder ' . $this->suffix, $resource['folder_name']);
+        Assert::assertSame('test-api112 association folder ' . $this->suffix, $resource['folder_name']);
+        Assert::assertSame($this->associationFolderId, (int)$resource['folder_id']);
+        Assert::assertSame('2027-03-04', $resource['start_visibility']);
+        Assert::assertSame('2027-04-05', $resource['end_visibility']);
+        Assert::assertSame('1', (string)$resource['use_resource_visibility']);
+        Assert::assertSame('test-api112 assigned pages first', $resource['assigned_pages']);
         Assert::assertSame('API-112 synthetic type ' . $this->suffix, $resource['material_type_name']);
         Assert::assertEquals(4, $resource['order']);
         Assert::assertCount(2, $resource['metadata']);
@@ -240,7 +279,7 @@ class Api112OfferingLinkPrivacyCest extends BaseFunctionalCest
         }
 
         $this->db->createCommand()->insert('courses', [
-            'permanent_course_uuid' => $this->uuid(),
+            'permanent_course_uuid' => $this->syntheticUuid(),
             'course_name' => 'API-112 synthetic ' . $label . ' course',
             'course_number' => 'API112-' . strtoupper($label) . '-' . $suffix,
         ])->execute();
@@ -252,7 +291,7 @@ class Api112OfferingLinkPrivacyCest extends BaseFunctionalCest
         }
 
         $this->db->createCommand()->insert('course_offerings', [
-            'offering_uuid' => $this->uuid(),
+            'offering_uuid' => $this->syntheticUuid(),
             'course_id' => $courseId,
             'folio_course_id' => $courseListingId,
             'term_id' => 'api112-term-' . $label . '-' . $suffix,
@@ -277,6 +316,7 @@ class Api112OfferingLinkPrivacyCest extends BaseFunctionalCest
             'description' => 'API-112 synthetic description ' . $label,
             'internal_note' => $note,
             'external_note' => 'API-112 synthetic public note ' . $label,
+            'assigned_pages' => 'test-api112 assigned pages ' . $label,
             'start_visibility' => '2026-01-01',
             'end_visibility' => '2026-12-31',
             'material_type_id' => $this->materialTypeId,
@@ -288,6 +328,10 @@ class Api112OfferingLinkPrivacyCest extends BaseFunctionalCest
             'offering_id' => $this->targetOfferingId,
             'resource_id' => $resourceId,
             'order' => $order,
+            'folder_id' => $this->associationFolderId,
+            'start_visibility' => '2027-03-04',
+            'end_visibility' => '2027-04-05',
+            'use_resource_visibility' => 1,
         ])->execute();
 
         $metadata = $label === 'first'
@@ -300,16 +344,6 @@ class Api112OfferingLinkPrivacyCest extends BaseFunctionalCest
                 'field_value' => $field[1],
             ])->execute();
         }
-    }
-
-    private function loadProductionRouter()
-    {
-        $this->originalUrlManager = \Yii::$app->get('urlManager');
-        $webConfig = require codecept_root_dir('config/web.php');
-        $urlManagerConfig = $webConfig['components']['urlManager'];
-        $urlManagerConfig['class'] = \yii\web\UrlManager::class;
-        \Yii::$app->set('urlManager', $urlManagerConfig);
-        \Yii::$app->urlManager->showScriptName = false;
     }
 
     private function cleanup()
@@ -335,31 +369,13 @@ class Api112OfferingLinkPrivacyCest extends BaseFunctionalCest
             $this->db->createCommand()->delete('course_offerings', ['course_id' => $courseIds])->execute();
             $this->db->createCommand()->delete('courses', ['course_id' => $courseIds])->execute();
         }
-        if ($this->folderId) {
-            $this->db->createCommand()->delete('folders', ['folder_id' => $this->folderId])->execute();
+        $folderIds = array_filter([$this->folderId, $this->associationFolderId]);
+        if ($folderIds) {
+            $this->db->createCommand()->delete('folders', ['folder_id' => $folderIds])->execute();
         }
         if ($this->materialTypeId) {
             $this->db->createCommand()->delete('material_types', ['material_type_id' => $this->materialTypeId])->execute();
         }
     }
 
-    private function token($role, $issuedAt, $expiresAt)
-    {
-        return \Firebase\JWT\JWT::encode([
-            'iat' => $issuedAt,
-            'exp' => $expiresAt,
-            'username' => 'test-api112-' . $role,
-            'role' => $role,
-            'id' => 999000112,
-        ], getenv('JWT_SECRET_KEY'), 'HS256');
-    }
-
-    private function uuid()
-    {
-        $bytes = random_bytes(16);
-        $bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40);
-        $bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80);
-
-        return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
-    }
 }
