@@ -5,6 +5,7 @@ require_once __DIR__ . '/../_support/Api116B1CommittedConnection.php';
 
 use PHPUnit\Framework\Assert;
 use app\services\FacultyItemEvidenceReader;
+use app\services\PublicationItemStatusReader;
 
 class Api119EItemEvidenceCest extends Api116ADestinationRegistryTestBase
 {
@@ -213,7 +214,9 @@ class Api119EItemEvidenceCest extends Api116ADestinationRegistryTestBase
         $db = \Yii::$app->db;
         $transaction = null;
         $observer = null;
+        $observerTransaction = null;
         $reader = new FacultyItemEvidenceReader();
+        $publicationReader = new PublicationItemStatusReader();
         $idsByKind = [
             'new' => array_column([
                 $this->snapshotItems['run'],
@@ -231,6 +234,7 @@ class Api119EItemEvidenceCest extends Api116ADestinationRegistryTestBase
         try {
             $transaction = $db->beginTransaction();
             $before = $reader->forItems($idsByKind);
+            Assert::assertNull($publicationReader->forItem('new', $this->snapshotItems['attachment']['id']));
             Assert::assertSame([
                 'new' => array_fill_keys($idsByKind['new'], $empty),
                 'reuse' => [$this->snapshotItems['owner']['id'] => $empty],
@@ -242,6 +246,7 @@ class Api119EItemEvidenceCest extends Api116ADestinationRegistryTestBase
                 $observer->createCommand('SELECT CONNECTION_ID()')->queryScalar()
             );
             \Yii::$app->set('db', $observer);
+            $observerTransaction = $observer->beginTransaction();
             try {
                 $observer->createCommand()->update('item_flow_runs', [
                     'started_at' => date('Y-m-d H:i:s', time() - 600), 'closed_at' => null,
@@ -274,8 +279,12 @@ class Api119EItemEvidenceCest extends Api116ADestinationRegistryTestBase
                     'flagged_at' => date('Y-m-d H:i:s', time() - 300),
                     'reviewed_at' => null,
                 ])->execute();
+                $observerTransaction->commit();
             } finally {
                 \Yii::$app->set('db', $db);
+                if ($observerTransaction !== null && $observerTransaction->isActive) {
+                    $observerTransaction->rollBack();
+                }
             }
 
             $expected = ['new' => array_fill_keys($idsByKind['new'], $empty), 'reuse' => [$this->snapshotItems['owner']['id'] => $empty]];
@@ -287,6 +296,8 @@ class Api119EItemEvidenceCest extends Api116ADestinationRegistryTestBase
             $expected['reuse'][$this->snapshotItems['owner']['id']]['published'] = true;
             Assert::assertSame($expected, $reader->forItems($idsByKind, true));
             Assert::assertSame($before, $reader->forItems($idsByKind));
+            Assert::assertTrue($publicationReader->isAttached('new', $this->snapshotItems['attachment']['id']));
+            Assert::assertNull($publicationReader->forItem('new', $this->snapshotItems['attachment']['id']));
         } finally {
             if ($transaction !== null && $transaction->isActive) {
                 $transaction->rollBack();

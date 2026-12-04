@@ -6,15 +6,17 @@ class PublicationPolicyTest extends \Codeception\Test\Unit
 {
     public function testAttachedPresentationOverridesPublicationWithoutChangingOwnRevisions()
     {
+        $policy = new PublicationPolicy();
+        $item = ['claimed_by' => 'test-staff', 'material_type_id' => 999000007, 'access_path' => 'online'];
         $state = [
             'state' => 'ready',
             'draft_revision' => 4,
-            'published_revision' => null,
+            'published_revision' => 3,
             'pending_changes' => 'pending',
             'readiness_source' => 'manual',
             'readiness_reason' => 'Synthetic reason',
             'readiness_revision' => 4,
-            'readiness_context_json' => '{}',
+            'readiness_context_json' => json_encode($policy->context($item), JSON_UNESCAPED_SLASHES),
             'published_destination_json' => null,
             'reconciliation_status' => 'not_reconciled',
             'reconciliation_reason' => null,
@@ -25,8 +27,11 @@ class PublicationPolicyTest extends \Codeception\Test\Unit
             'owner_item' => null,
             'snapshot' => ['destination_kind' => 'electronic', 'name' => 'Synthetic live title'],
         ];
-        $publication = (new \app\services\PublicationPolicy())->present(
-            ['claimed_by' => 'test-staff'],
+        $ordinary = $policy->present($item, $state, ['username' => 'test-staff'], null);
+        $this->assertSame('ready', $ordinary['state']);
+        $this->assertTrue($ordinary['pending_edits_publishable']);
+        $publication = $policy->present(
+            $item,
             $state,
             ['username' => 'test-staff'],
             null,
@@ -41,7 +46,7 @@ class PublicationPolicyTest extends \Codeception\Test\Unit
         $this->assertFalse($publication['has_pending_edits']);
         $this->assertFalse($publication['pending_edits_publishable']);
         $this->assertSame(['source' => null, 'reason' => null, 'revision' => null, 'context' => null], $publication['readiness']);
-        $this->assertSame(['draft' => 4, 'published' => null], $publication['revision']);
+        $this->assertSame(['draft' => 4, 'published' => 3], $publication['revision']);
         $this->assertSame($attachedStatus['snapshot'], $publication['published_destination']);
         $this->assertSame([
             'destination_id' => 999000001,
@@ -56,13 +61,12 @@ class PublicationPolicyTest extends \Codeception\Test\Unit
         $this->assertContains('publication_not_available_yet', $publication['actions']['blockers']);
         $this->assertNotContains('not_ready', $publication['actions']['blockers']);
 
-        $policy = new \app\services\PublicationPolicy();
         $owned = $policy->present(
-            ['claimed_by' => 'test-staff'], $state, ['username' => 'test-staff'], null, null, null,
+            $item, $state, ['username' => 'test-staff'], null, null, null,
             ['mode' => 'owned']
         );
         $neither = $policy->present(
-            ['claimed_by' => 'test-staff'], $state, ['username' => 'test-staff'], null, null, null
+            $item, $state, ['username' => 'test-staff'], null, null, null
         );
         $this->assertSame('owned', $owned['publication_mode']);
         $this->assertSame($neither['state'], $owned['state']);
@@ -72,7 +76,7 @@ class PublicationPolicyTest extends \Codeception\Test\Unit
         $this->assertArrayNotHasKey('duplicate_notice', $neither);
 
         $physical = $policy->present(
-            ['claimed_by' => 'test-staff'],
+            $item,
             $state,
             ['username' => 'test-staff'],
             null,

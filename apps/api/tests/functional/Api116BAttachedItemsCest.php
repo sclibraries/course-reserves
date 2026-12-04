@@ -2,6 +2,7 @@
 
 require_once __DIR__ . '/../_support/Api116ADestinationRegistryTestBase.php';
 
+use app\services\FlowRunner;
 use app\services\ItemChangeClass;
 use app\services\ItemWriteLock;
 use app\services\PublicationItemStatusReader;
@@ -16,29 +17,30 @@ class Api116BAttachedItemsCest extends Api116ADestinationRegistryTestBase
     {
         list($case) = $example[0];
         $item = $this->attached;
-        $pointer = $this->fixtures->createElectronicDestination($this->offering, 'reader-' . $case);
+        $isPhysical = in_array($case, ['physical_owned_destination', 'physical_attached_destination'], true);
+        $pointer = $isPhysical
+            ? $this->fixtures->createPhysicalDestination($this->offering, 'reader-' . $case, '999116001')
+            : $this->fixtures->createElectronicDestination($this->offering, 'reader-' . $case);
+        $ownerCases = ['owned_destination', 'inactive_owner', 'retired_owner', 'physical_owned_destination'];
         $values = [];
-        if ($case === 'owned_destination') {
+        if (in_array($case, $ownerCases, true)) {
             $values = [
                 'owner_item_kind' => $this->owner['kind'],
                 'owner_item_id' => $this->owner['id'],
-                'owner_live' => 1,
-                'ownership_source' => 'published',
-            ];
-        } elseif ($case === 'retired_destination') {
-            $values['retired_at'] = '2026-11-01 12:00:00';
-        } elseif ($case === 'missing_pointer') {
-            $values['course_resource_id'] = null;
-        } elseif ($case === 'inactive_owner') {
-            $values = [
-                'owner_item_kind' => $this->owner['kind'],
-                'owner_item_id' => $this->owner['id'],
-                'owner_live' => 0,
-                'ownership_source' => 'released',
+                'owner_live' => $case === 'inactive_owner' ? 0 : 1,
+                'ownership_source' => $case === 'inactive_owner' ? 'released' : 'published',
             ];
         }
+        if (in_array($case, ['retired_destination', 'retired_owner'], true)) {
+            $values['retired_at'] = '2026-11-01 12:00:00';
+        }
+        if ($case === 'missing_pointer') {
+            $values['course_resource_id'] = null;
+        }
         $destinationId = $this->insertDestination($pointer, $values);
-        $this->insertAttachment($destinationId, $item);
+        if ($case !== 'physical_owned_destination') {
+            $this->insertAttachment($destinationId, $item);
+        }
         if ($case === 'inactive_attachment') {
             \Yii::$app->db->createCommand()->update('publication_attachments', ['live' => 0], [
                 'destination_id' => $destinationId,
@@ -49,26 +51,36 @@ class Api116BAttachedItemsCest extends Api116ADestinationRegistryTestBase
             $this->insertAttachment($destinationId, ['kind' => 'reuse', 'id' => $item['id']]);
         }
 
-        $statuses = (new PublicationItemStatusReader())->forItems([
-            ['kind' => 'new', 'id' => $item['id']],
-            ['kind' => 'reuse', 'id' => $item['id']],
-        ]);
-        $status = $statuses['new:' . $item['id']] ?? null;
-        if (in_array($case, ['inactive_attachment', 'retired_destination', 'missing_pointer'], true)) {
-            Assert::assertNull($status, 'An inactive registry row is not a current publication status.');
-        } else {
-            Assert::assertSame('attached', $status['mode']);
-            Assert::assertSame($destinationId, $status['destination_id']);
-            Assert::assertSame(
-                $case === 'owned_destination' ? ['kind' => $this->owner['kind'], 'id' => $this->owner['id']] : null,
-                $status['owner_item']
-            );
+        $references = [['kind' => $item['kind'], 'id' => $item['id']]];
+        if (in_array($case, $ownerCases, true)) {
+            $references[] = ['kind' => $this->owner['kind'], 'id' => $this->owner['id']];
+        }
+        $statuses = (new PublicationItemStatusReader())->forItems($references);
+        $expected = [];
+        if (in_array($case, ['owned_destination', 'physical_owned_destination'], true)) {
+            $expected[$this->owner['kind'] . ':' . $this->owner['id']] = ['mode' => 'owned'];
+        }
+        if (in_array($case, [
+            'unowned_destination', 'owned_destination', 'inactive_owner', 'physical_attached_destination',
+        ], true)) {
+            $expected['new:' . $item['id']] = [
+                'mode' => 'attached',
+                'destination_id' => $destinationId,
+                'owner_item' => $case === 'owned_destination'
+                    ? ['kind' => $this->owner['kind'], 'id' => $this->owner['id']]
+                    : null,
+                'snapshot' => ['destination_kind' => 'electronic', 'name' => 'Synthetic prior snapshot'],
+            ];
         }
         if ($case === 'same_id_different_kind') {
-            Assert::assertSame('attached', $statuses['reuse:' . $item['id']]['mode']);
-        } else {
-            Assert::assertArrayNotHasKey('reuse:' . $item['id'], $statuses);
+            $expected['new:' . $item['id']] = [
+                'mode' => 'attached',
+                'destination_id' => $destinationId,
+                'owner_item' => null,
+                'snapshot' => ['destination_kind' => 'electronic', 'name' => 'Synthetic prior snapshot'],
+            ];
         }
+        Assert::assertSame($expected, $statuses);
     }
 
     public function attachedPresentationMatchesSingleAndBatchContracts(FunctionalTester $I)
@@ -128,7 +140,6 @@ class Api116BAttachedItemsCest extends Api116ADestinationRegistryTestBase
         $this->attachItem($this->attached, $this->fixtures->createElectronicDestination(
             $this->offering, 'mark-ready'
         ));
-        $this->insertPublicationState($this->attached);
         $params = ['kind' => 'new', 'id' => $this->attached['id']];
 
         $this->request($I, 'POST', 'workflow-publication/ready', [
@@ -137,6 +148,11 @@ class Api116BAttachedItemsCest extends Api116ADestinationRegistryTestBase
         $I->seeResponseCodeIs(409);
         Assert::assertSame('not_claimed_by_you', $this->response($I)['error_code']);
         $this->claim($I, 'new', $this->attached['id']);
+        $lastActivityAt = date('Y-m-d H:i:s', time() - 60);
+        \Yii::$app->db->createCommand()->update('submission_new_resources', [
+            'last_activity_at' => $lastActivityAt,
+        ], ['id' => $this->attached['id']])->execute();
+        Assert::assertNull($this->stateRow($this->attached));
 
         $this->request($I, 'POST', 'workflow-publication/ready', [], $params);
         $I->seeResponseCodeIs(400);
@@ -146,14 +162,16 @@ class Api116BAttachedItemsCest extends Api116ADestinationRegistryTestBase
         ], $params);
         $I->seeResponseCodeIs(400);
         Assert::assertSame('reason_too_long', $this->response($I)['error_code']);
-        $before = $this->stateRow($this->attached);
-
         $this->request($I, 'POST', 'workflow-publication/ready', [
             'reason' => 'Synthetic attached readiness reason',
         ], $params);
         $I->seeResponseCodeIs(409);
         Assert::assertSame('item_attached', $this->response($I)['error_code']);
-        Assert::assertSame($before, $this->stateRow($this->attached));
+        Assert::assertNull($this->stateRow($this->attached));
+        Assert::assertSame($lastActivityAt, \Yii::$app->db->createCommand(
+            'SELECT last_activity_at FROM submission_new_resources WHERE id = :id',
+            [':id' => $this->attached['id']]
+        )->queryScalar());
         Assert::assertSame(0, (int)\Yii::$app->db->createCommand(
             'SELECT COUNT(*) FROM workflow_events WHERE item_kind = :kind AND item_id = :id '
             . 'AND event_type = "item_marked_ready"', [':kind' => 'new', ':id' => $this->attached['id']]
@@ -265,15 +283,40 @@ class Api116BAttachedItemsCest extends Api116ADestinationRegistryTestBase
         $afterFlow = $this->stateRow($this->attached);
         Assert::assertNotSame('ready', $afterFlow['state']);
         Assert::assertNull($afterFlow['readiness_source']);
+
+        $db->createCommand()->update('submission_publication_state', [
+            'state' => 'published',
+            'draft_revision' => 9,
+            'published_revision' => 5,
+            'pending_changes' => 'none',
+        ], ['item_kind' => 'new', 'item_id' => $this->attached['id']])->execute();
+        $published = $this->stateRow($this->attached);
+        Assert::assertGreaterThan((int)$published['published_revision'], (int)$published['draft_revision']);
+        $this->claim($I, 'new', $this->attached['id']);
+        $flowId = (int)$db->createCommand(
+            'SELECT flow_id FROM item_flow_runs WHERE id = :id', [':id' => $runId]
+        )->queryScalar();
+        $result = (new FlowRunner())->switchFlow('new', $this->attached['id'], [
+            'username' => $this->prefix . 'staff', 'role' => 'staff',
+        ], [
+            'flow_id' => $flowId,
+            'reason' => 'Synthetic attached flow switch',
+        ]);
+        Assert::assertSame(200, $result['status']);
+        Assert::assertSame($published, $this->stateRow($this->attached));
     }
 
     public function copyRefreshRejectsAttachmentsBeforeChangingTheFrozenSnapshot(FunctionalTester $I)
     {
-        $this->attachItem($this->attached, $this->fixtures->createElectronicDestination(
-            $this->offering, 'copy-refresh'
-        ));
+        $pointer = $this->fixtures->createElectronicDestination($this->offering, 'copy-refresh');
+        $this->attachItem($this->attached, $pointer);
         $snapshot = '{"version":1,"title":"Synthetic preserved attachment snapshot"}';
+        $articleId = (int)\Yii::$app->db->createCommand(
+            'SELECT material_type_id FROM material_types WHERE name = "article" LIMIT 1'
+        )->queryScalar();
         \Yii::$app->db->createCommand()->update('submission_new_resources', [
+            'material_type_id' => $articleId,
+            'source_resource_id' => (string)$pointer['resource_id'],
             'source_snapshot_json' => $snapshot,
         ], ['id' => $this->attached['id']])->execute();
         $this->claim($I, 'new', $this->attached['id']);
@@ -311,7 +354,10 @@ class Api116BAttachedItemsCest extends Api116ADestinationRegistryTestBase
             'live unowned destination' => [['unowned_destination']],
             'live owned destination' => [['owned_destination']],
             'released owner is not reported' => [['inactive_owner']],
-            'new and reuse ids remain distinct' => [['same_id_different_kind']],
+            'retired owner is not reported' => [['retired_owner']],
+            'physical-only pointer supports an owner' => [['physical_owned_destination']],
+            'physical-only pointer supports an attachment' => [['physical_attached_destination']],
+            'same id in the unrequested kind is not returned' => [['same_id_different_kind']],
         ];
     }
 }

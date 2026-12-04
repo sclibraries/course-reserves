@@ -30,8 +30,7 @@ class SubmissionCopyInputRefreshService
             if (!$this->claims->claimActorMatches($item, $actor)) {
                 return $this->result(409, ['error_code' => 'not_claimed_by_you']);
             }
-            $publicationItemStatus = $this->publicationItems->forItem($kind, $itemId, true);
-            if (($publicationItemStatus['mode'] ?? null) === 'attached') {
+            if ($this->publicationItems->isAttached($kind, $itemId)) {
                 return $this->result(409, ['error_code' => 'item_attached']);
             }
             $resourceId = $item['source_resource_id'] ?? null;

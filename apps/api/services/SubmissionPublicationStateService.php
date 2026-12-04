@@ -38,17 +38,10 @@ class SubmissionPublicationStateService
             $mapping = $run ? null : $this->mappingReads->materialTypeFlow(EffectiveMaterialType::id($item));
             $lastEvent = $this->states->lastClaimEvent($kind, $itemId);
             $publicationItemStatus = $this->publicationItems->forItem($kind, $itemId);
-            return $this->result(200, [
-                'publication' => $this->policy->present(
-                    $item,
-                    $state,
-                    $actor,
-                    $run,
-                    $lastEvent,
-                    $mapping,
-                    $publicationItemStatus
-                ),
-            ]);
+            $publication = $this->policy->present(
+                $item, $state, $actor, $run, $lastEvent, $mapping, $publicationItemStatus
+            );
+            return $this->result(200, ['publication' => $publication]);
         });
     }
 
@@ -70,12 +63,7 @@ class SubmissionPublicationStateService
             $materialTypeId = (int)EffectiveMaterialType::id($item);
             $mapping = $run ? null : ($mappings[$materialTypeId] ?? null);
             $contracts[$key] = $this->policy->present(
-                $item,
-                $state,
-                $actor,
-                $run,
-                $lastEvents[$key] ?? null,
-                $mapping,
+                $item, $state, $actor, $run, $lastEvents[$key] ?? null, $mapping,
                 $publicationStatuses[$key] ?? null
             );
         }
@@ -107,8 +95,8 @@ class SubmissionPublicationStateService
             if (strlen($reason) > 65535) {
                 return $this->result(400, ['error_code' => 'reason_too_long']);
             }
-            $publicationItemStatus = $this->publicationItems->forItem($kind, $itemId, true);
-            if (($publicationItemStatus['mode'] ?? null) === 'attached') {
+            $publicationItemStatus = null;
+            if ($this->publicationItems->isAttached($kind, $itemId, $publicationItemStatus)) {
                 return $this->result(409, ['error_code' => 'item_attached']);
             }
             $state = $this->states->lock($kind, $itemId, $item['submission_id']);
@@ -136,25 +124,17 @@ class SubmissionPublicationStateService
             $updated = $this->itemProjection->reread($kind, $itemId, $item['submission_id']);
             $saved = $this->states->find($kind, $itemId);
             $lastEvent = $this->states->lastClaimEvent($kind, $itemId);
-            return $this->result(200, [
-                'publication' => $this->policy->present(
-                    $updated,
-                    $saved,
-                    $actor,
-                    $run,
-                    $lastEvent,
-                    $mapping,
-                    $publicationItemStatus
-                ),
-            ]);
+            $publication = $this->policy->present(
+                $updated, $saved, $actor, $run, $lastEvent, $mapping, $publicationItemStatus
+            );
+            return $this->result(200, ['publication' => $publication]);
         });
     }
 
     public function recordChange($kind, $itemId, $submissionId, $class)
     {
-        $publicationItemStatus = $class === ItemChangeClass::PLACEMENT
-            ? $this->publicationItems->forItem($kind, $itemId, true)
-            : null;
+        $attached = $class === ItemChangeClass::PLACEMENT
+            && $this->publicationItems->isAttached($kind, $itemId);
         $state = $this->lockForWrite($kind, $itemId, $submissionId);
         $draftRevision = (int)$state['draft_revision'] + 1;
         $hasPublished = $state['published_revision'] !== null;
@@ -162,25 +142,18 @@ class SubmissionPublicationStateService
             'draft_revision' => $draftRevision,
             'pending_changes' => $hasPublished ? 'pending' : 'none',
         ];
+        $clearReadiness = $class !== ItemChangeClass::PLACEMENT;
         if ($class === ItemChangeClass::IDENTITY) {
             $values['workflow_revision'] = (int)$state['workflow_revision'] + 1;
-            $values = array_merge($values, $this->clearReadiness(), [
-                'state' => $this->stateWithoutReadiness(array_merge($state, ['draft_revision' => $draftRevision])),
-            ]);
         } elseif ($class === ItemChangeClass::DISPLAY_ONLY) {
             $run = $this->flows->openRun($kind, $itemId, true);
             if ($run && (int)$run['draft_revision'] === (int)$state['draft_revision']
                 && (int)$run['workflow_revision'] === (int)$state['workflow_revision']) {
                 $this->flows->updateRun($run['id'], ['draft_revision' => $draftRevision]);
             }
-            $values = array_merge($values, $this->clearReadiness(), [
-                'state' => $this->stateWithoutReadiness(array_merge($state, ['draft_revision' => $draftRevision])),
-            ]);
         } elseif ($class === ItemChangeClass::PLACEMENT) {
-            if (($publicationItemStatus['mode'] ?? null) === 'attached') {
-                $values = array_merge($values, $this->clearReadiness(), [
-                    'state' => $this->stateWithoutReadiness(array_merge($state, ['draft_revision' => $draftRevision])),
-                ]);
+            if ($attached) {
+                $clearReadiness = true;
             } else {
                 $run = $this->flows->latestRun($kind, $itemId, true);
                 $item = $this->itemProjection->reread($kind, $itemId, $submissionId);
@@ -202,21 +175,23 @@ class SubmissionPublicationStateService
                 } elseif ($manualReady) {
                     $values['readiness_revision'] = $draftRevision;
                 } else {
-                    $values = array_merge($values, $this->clearReadiness(), [
-                        'state' => $this->stateWithoutReadiness(array_merge($state, ['draft_revision' => $draftRevision])),
-                    ]);
+                    $clearReadiness = true;
                 }
             }
         } else {
             throw new \InvalidArgumentException('Unknown item change class.');
+        }
+        if ($clearReadiness) {
+            $values = array_merge($values, $this->clearReadiness(), [
+                'state' => $this->stateWithoutReadiness(array_merge($state, ['draft_revision' => $draftRevision])),
+            ]);
         }
         $this->states->save($kind, $itemId, $values);
     }
 
     public function invalidateDraft($kind, $itemId, $submissionId)
     {
-        $publicationItemStatus = $this->publicationItems->forItem($kind, $itemId, true);
-        if (($publicationItemStatus['mode'] ?? null) === 'attached') {
+        if ($this->publicationItems->isAttached($kind, $itemId)) {
             return;
         }
         $this->recordChange($kind, $itemId, $submissionId, ItemChangeClass::IDENTITY);
@@ -224,8 +199,7 @@ class SubmissionPublicationStateService
 
     public function invalidateContext($kind, $itemId, $submissionId)
     {
-        $publicationItemStatus = $this->publicationItems->forItem($kind, $itemId, true);
-        if (($publicationItemStatus['mode'] ?? null) === 'attached') {
+        if ($this->publicationItems->isAttached($kind, $itemId)) {
             return;
         }
         $state = $this->lockForWrite($kind, $itemId, $submissionId);
@@ -236,13 +210,15 @@ class SubmissionPublicationStateService
 
     public function syncFlowReadiness($kind, $itemId, array $item, ?array $run = null)
     {
-        $publicationItemStatus = $this->publicationItems->forItem($kind, $itemId, true);
+        if ($this->publicationItems->isAttached($kind, $itemId)) {
+            return;
+        }
         $state = $this->lockForWrite($kind, $itemId, $item['submission_id']);
         $ready = PublicationPolicy::runMatchesDraft($run, $state);
         $values = array_merge($this->clearReadiness(), [
             'state' => $this->stateWithoutReadiness($state),
         ]);
-        if ($ready && ($publicationItemStatus['mode'] ?? null) !== 'attached') {
+        if ($ready) {
             $values = array_merge($values, [
                 'state' => 'ready',
                 'readiness_source' => 'flow',
