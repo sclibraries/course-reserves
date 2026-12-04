@@ -2,7 +2,7 @@
 
 use PHPUnit\Framework\Assert;
 
-require_once __DIR__ . '/BaseFunctionalCest.php';
+require_once __DIR__ . '/../functional/BaseFunctionalCest.php';
 
 class Api115APublicFieldsFixture extends BaseFunctionalCest
 {
