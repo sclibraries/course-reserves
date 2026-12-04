@@ -34,19 +34,7 @@ class PublicationDestinationRegistryLifecycle extends PublicationDestinationRegi
             if ($destination['retired_at'] !== null) {
                 return $this->success(['destination' => $destination]);
             }
-            $values = [
-                'course_resource_id' => null,
-                'physical_reference_id' => null,
-                'owner_live' => null,
-                'retired_at' => new Expression('CURRENT_TIMESTAMP'),
-            ];
-            if ($destination['owner_item_kind'] !== null && $destination['owner_item_id'] !== null) {
-                $values['ownership_source'] = 'released';
-            }
-            $this->db->createCommand()->update('publication_destinations', $values, ['id' => $destination['id']])
-                ->execute();
-            $this->detachWhere(['destination_id' => $destination['id']]);
-            return $this->success(['destination' => $this->destination($destination['id'])]);
+            return $this->success(['destination' => $this->retireRow($destination)]);
         }, $this->probe);
     }
 
@@ -63,13 +51,9 @@ class PublicationDestinationRegistryLifecycle extends PublicationDestinationRegi
 
         return PublicationDestinationTransaction::run(function ($attempt) use ($ids) {
             $params = [];
-            $slots = [];
-            foreach ($ids as $index => $id) {
-                $slots[] = ':id' . $index;
-                $params[':id' . $index] = $id;
-            }
+            $slots = SqlInList::placeholders($ids, 'id', $params);
             $offeringIds = $this->db->createCommand(
-                'SELECT DISTINCT offering_id FROM publication_destinations WHERE id IN (' . implode(',', $slots) . ') '
+                'SELECT DISTINCT offering_id FROM publication_destinations WHERE id IN (' . $slots . ') '
                 . 'AND offering_id IS NOT NULL ORDER BY offering_id',
                 $params
             )->queryColumn();
@@ -78,7 +62,7 @@ class PublicationDestinationRegistryLifecycle extends PublicationDestinationRegi
             $this->probe->checkpoint('locked', $attempt);
 
             $rows = $this->db->createCommand(
-                'SELECT * FROM publication_destinations WHERE id IN (' . implode(',', $slots) . ') '
+                'SELECT * FROM publication_destinations WHERE id IN (' . $slots . ') '
                 . 'ORDER BY id FOR UPDATE',
                 $params
             )->queryAll();
@@ -88,7 +72,6 @@ class PublicationDestinationRegistryLifecycle extends PublicationDestinationRegi
                 if ($destination['retired_at'] !== null) {
                     continue;
                 }
-                $retiredIds[] = (int)$destination['id'];
                 $owner = $this->ownerKey($destination);
                 if ($owner) {
                     $items[$owner['kind'] . ':' . $owner['id']] = $owner;
@@ -97,25 +80,8 @@ class PublicationDestinationRegistryLifecycle extends PublicationDestinationRegi
                     $key = ['kind' => $attachment['item_kind'], 'id' => (int)$attachment['item_id']];
                     $items[$key['kind'] . ':' . $key['id']] = $key;
                 }
-            }
-
-            foreach ($rows as $destination) {
-                if (!in_array((int)$destination['id'], $retiredIds, true)) {
-                    continue;
-                }
-                $values = [
-                    'course_resource_id' => null,
-                    'physical_reference_id' => null,
-                    'owner_live' => null,
-                    'retired_at' => new Expression('CURRENT_TIMESTAMP'),
-                ];
-                if ($destination['owner_item_kind'] !== null && $destination['owner_item_id'] !== null) {
-                    $values['ownership_source'] = 'released';
-                }
-                $this->db->createCommand()->update('publication_destinations', $values, [
-                    'id' => (int)$destination['id'],
-                ])->execute();
-                $this->detachWhere(['destination_id' => (int)$destination['id']]);
+                $retiredIds[] = (int)$destination['id'];
+                $this->retireRow($destination);
             }
 
             return $this->success([
@@ -123,6 +89,24 @@ class PublicationDestinationRegistryLifecycle extends PublicationDestinationRegi
                 'items' => array_values($items),
             ]);
         }, $this->probe);
+    }
+
+    private function retireRow(array $destination)
+    {
+        $values = [
+            'course_resource_id' => null,
+            'physical_reference_id' => null,
+            'owner_live' => null,
+            'retired_at' => new Expression('CURRENT_TIMESTAMP'),
+        ];
+        if ($destination['owner_item_kind'] !== null && $destination['owner_item_id'] !== null) {
+            $values['ownership_source'] = 'released';
+        }
+        $this->db->createCommand()->update('publication_destinations', $values, [
+            'id' => (int)$destination['id'],
+        ])->execute();
+        $this->detachWhere(['destination_id' => (int)$destination['id']]);
+        return $this->destination($destination['id']);
     }
 
     public function detach(array $item)

@@ -86,6 +86,36 @@ class Api119A3SharedRowWritersCest extends Api116B1ConcurrencyCase
         Assert::assertSame(0, $attachments);
     }
 
+    public function resourceDeletionInvalidatesACommittedDependantOnce(ConcurrencyTester $I)
+    {
+        $pointer = $this->electronic('late-source-dependant');
+        $this->startOperation('a3-late-delete', 'shared_resource_delete', [
+            'resource_id' => $pointer['resource_id'],
+            'actor' => ['username' => $this->prefix . 'staff', 'role' => 'staff'],
+            'pause_after' => 'offerings_discovered',
+        ]);
+        $discovered = $this->supervisor->awaitPhase('a3-late-delete', 'discovered', 1);
+        Assert::assertRegExp('/FROM course_resources/', $discovered['context']['sql']);
+
+        $lateItem = $this->item('late-source-dependant');
+        $this->tracker->fixture()->setMarkers($lateItem, [
+            'source_resource_id' => (string)$pointer['resource_id'],
+        ]);
+        $this->tracker->insertPublicationState($lateItem);
+        $stateBefore = $this->stateRow($lateItem);
+        $this->supervisor->release('a3-late-delete', 'discovered', 1);
+        $deleted = $this->supervisor->complete('a3-late-delete');
+
+        Assert::assertTrue($deleted['ok'], json_encode($deleted));
+        Assert::assertTrue($deleted['result']);
+        Assert::assertSame(0, (int)\Yii::$app->db->createCommand(
+            'SELECT COUNT(*) FROM resources WHERE resource_id = :id', [':id' => $pointer['resource_id']]
+        )->queryScalar());
+        $stateAfter = $this->stateRow($lateItem);
+        Assert::assertSame((int)$stateBefore['draft_revision'] + 1, (int)$stateAfter['draft_revision']);
+        Assert::assertSame((int)$stateBefore['workflow_revision'] + 1, (int)$stateAfter['workflow_revision']);
+    }
+
     public function flowVersionCreationAndSwitchResolveTheirActual1213Race(ConcurrencyTester $I)
     {
         $item = $this->item('flow-version-switch-race');

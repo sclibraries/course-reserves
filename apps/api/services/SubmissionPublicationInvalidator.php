@@ -24,8 +24,8 @@ class SubmissionPublicationInvalidator
             return;
         }
         $params = [];
-        $newHolders = $this->inList($ids, 'new_type_', $params);
-        $reuseHolders = $this->inList($ids, 'reuse_type_', $params);
+        $newHolders = SqlInList::placeholders($ids, 'new_type_', $params);
+        $reuseHolders = SqlInList::placeholders($ids, 'reuse_type_', $params);
         $newSourceId = SourceResourceId::sqlValue('item.source_resource_id');
         $newType = EffectiveMaterialType::sql('item', 'source');
         $reuseType = EffectiveMaterialType::sql('item', 'source');
@@ -48,8 +48,8 @@ class SubmissionPublicationInvalidator
             return;
         }
         $params = [];
-        $newHolders = $this->inList($paths, 'new_path_', $params);
-        $reuseHolders = $this->inList($paths, 'reuse_path_', $params);
+        $newHolders = SqlInList::placeholders($paths, 'new_path_', $params);
+        $reuseHolders = SqlInList::placeholders($paths, 'reuse_path_', $params);
         $rows = Yii::$app->db->createCommand(
             'SELECT "new" AS kind, id, submission_id FROM submission_new_resources '
             . 'WHERE access_path IN (' . $newHolders . ') UNION ALL '
@@ -104,7 +104,48 @@ class SubmissionPublicationInvalidator
         });
     }
 
-    private function invalidateRows(array $rows, $draft = false, $publishingItem = null, array $excludedItems = [])
+    public function sourceResourceCurrent($resourceId, array $excludedItems = [])
+    {
+        $resourceId = SourceResourceId::canonical($resourceId);
+        if ($resourceId === null) {
+            return;
+        }
+        Transactional::run(function () use ($resourceId, $excludedItems) {
+            $newRows = Yii::$app->db->createCommand(
+                'SELECT item.id, item.submission_id FROM faculty_submissions s STRAIGHT_JOIN '
+                . 'submission_new_resources item ON item.submission_id = s.submission_id '
+                . 'WHERE item.source_resource_id = :new_id '
+                . 'AND BINARY item.source_resource_id = BINARY :new_id_exact '
+                . 'ORDER BY s.submission_id, item.id FOR UPDATE',
+                [':new_id' => (string)$resourceId, ':new_id_exact' => (string)$resourceId]
+            )->queryAll();
+            $reuseRows = Yii::$app->db->createCommand(
+                'SELECT item.id, item.submission_id FROM faculty_submissions s STRAIGHT_JOIN '
+                . 'submission_reuse_resources item ON item.submission_id = s.submission_id '
+                . 'WHERE item.source_resource_id = :reuse_id '
+                . 'ORDER BY s.submission_id, item.id FOR UPDATE',
+                [':reuse_id' => (int)$resourceId]
+            )->queryAll();
+            $rows = [];
+            foreach (['new' => $newRows, 'reuse' => $reuseRows] as $kind => $items) {
+                foreach ($items as $row) {
+                    $rows[] = [
+                        'kind' => $kind, 'id' => (int)$row['id'],
+                        'submission_id' => (int)$row['submission_id'],
+                    ];
+                }
+            }
+            $this->invalidateRows($rows, true, null, $excludedItems, true);
+        });
+    }
+
+    private function invalidateRows(
+        array $rows,
+        $draft = false,
+        $publishingItem = null,
+        array $excludedItems = [],
+        $currentRows = false
+    )
     {
         $excluded = [];
         foreach ($excludedItems as $item) {
@@ -121,7 +162,9 @@ class SubmissionPublicationInvalidator
             if (isset($excluded[$row['kind'] . ':' . (int)$row['id']])) {
                 continue;
             }
-            $locked = $this->itemLock->lock($row['kind'], $row['id']);
+            $locked = $currentRows
+                ? $this->itemLock->lockDiscovered($row['kind'], $row['id'], $row['submission_id'])
+                : $this->itemLock->lock($row['kind'], $row['id']);
             if ($locked['missing'] !== null) {
                 continue;
             }
@@ -134,14 +177,4 @@ class SubmissionPublicationInvalidator
         }
     }
 
-    private function inList(array $values, $prefix, array &$params)
-    {
-        $placeholders = [];
-        foreach ($values as $index => $value) {
-            $placeholder = ':' . $prefix . $index;
-            $placeholders[] = $placeholder;
-            $params[$placeholder] = $value;
-        }
-        return implode(', ', $placeholders);
-    }
 }

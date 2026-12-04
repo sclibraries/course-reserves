@@ -1260,8 +1260,7 @@ class CourseController extends ActiveController
 
     public function actionDelete($id)
     {
-        $actor = SubmissionWorkflowController::claimActor(Yii::$app->user->identity);
-        if (!Yii::$container->get(CourseResourceRemovalService::class)->deleteCourse($id, $actor)) {
+        if (!Yii::$container->get(CourseResourceRemovalService::class)->deleteCourse($id)) {
             Yii::$app->response->statusCode = 409;
             return ['error_code' => 'items_published'];
         }

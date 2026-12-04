@@ -5,16 +5,19 @@ namespace app\services;
 use Yii;
 use app\models\CourseResources;
 use app\models\Courses;
+use app\models\Resources;
+use yii\web\BadRequestHttpException;
 use yii\web\NotFoundHttpException;
 use yii\web\ServerErrorHttpException;
 
-/** Coordinates staff unlink and course deletion with publication destinations. */
+/** Coordinates staff resource unlink, resource deletion and course deletion with publication destinations. */
 class CourseResourceRemovalService
 {
     private $registry;
     private $reset;
     private $locks;
     private $probe;
+    private $coordinator;
 
     public function __construct($registry = null, $reset = null, $locks = null, $probe = null)
     {
@@ -22,10 +25,12 @@ class CourseResourceRemovalService
         $this->reset = $reset ?: new PublicationRemovalReset();
         $this->locks = $locks ?: new PublicationDestinationLock();
         $this->probe = $probe ?: new NullPublicationDestinationProbe();
+        $this->coordinator = new PublicationRemovalCoordinator($this->registry, $this->reset);
     }
 
     public function unlink($courseResourceId, array $actor)
     {
+        $courseResourceId = $this->positiveId($courseResourceId);
         $attempt = 0;
         return Transactional::retrying(function () use ($courseResourceId, $actor, &$attempt) {
             $attempt++;
@@ -55,8 +60,9 @@ class CourseResourceRemovalService
                 'SELECT id FROM publication_destinations WHERE course_resource_id = :id ORDER BY id FOR UPDATE',
                 [':id' => (int)$courseResourceId]
             )->queryColumn();
-            $items = $this->retire($destinationIds);
-            $this->reset->reset($items, $actor);
+            $this->coordinator->retireAndReset(
+                $destinationIds, $actor, 'Could not retire publication destinations.'
+            );
             if (!$link->delete()) {
                 throw new ServerErrorHttpException('Failed to unlink resource from course.');
             }
@@ -67,14 +73,19 @@ class CourseResourceRemovalService
         });
     }
 
-    public function deleteCourse($courseId, array $actor)
+    public function deleteCourse($courseId)
     {
-        return Transactional::retrying(function () use ($courseId, $actor) {
+        $attempt = 0;
+        return Transactional::retrying(function () use ($courseId, &$attempt) {
+            $attempt++;
+            $this->probe->checkpoint('attempt_started', $attempt);
             $offeringIds = Yii::$app->db->createCommand(
                 'SELECT offering_id FROM course_offerings WHERE course_id = :id ORDER BY offering_id',
                 [':id' => (int)$courseId]
             )->queryColumn();
+            $this->probe->checkpoint('discovered', $attempt);
             $this->locks->lock(['offering_ids' => $offeringIds]);
+            $this->probe->checkpoint('locked', $attempt);
             $course = Courses::findBySql(
                 'SELECT * FROM courses WHERE course_id = :id FOR UPDATE', [':id' => (int)$courseId]
             )->one();
@@ -88,13 +99,65 @@ class CourseResourceRemovalService
             )->queryColumn();
             $this->requireDiscovered($currentOfferingIds, $offeringIds);
             $this->lockEntryChildren($currentOfferingIds);
-            $destinationIds = $this->destinationsForOfferings($currentOfferingIds);
-            if ($destinationIds && $this->hasLivePublication($destinationIds)) {
+            $destinations = $this->destinationsForOfferings($currentOfferingIds);
+            if ($destinations && $this->hasLivePublication($destinations)) {
                 return false;
             }
-            $this->reset->reset($this->retire($destinationIds), $actor);
+            $this->coordinator->retireMany(
+                $this->destinationIds($destinations), 'Could not retire course destinations.'
+            );
             if (!$course->delete()) {
                 throw new ServerErrorHttpException('Failed to delete course.');
+            }
+            return true;
+        });
+    }
+
+    public function deleteResource($id, array $actor)
+    {
+        return Transactional::retrying(function () use ($id, $actor) {
+            $offeringIds = Yii::$app->db->createCommand(
+                'SELECT offering_id FROM course_resources WHERE resource_id = :id ORDER BY offering_id',
+                [':id' => (int)$id]
+            )->queryColumn();
+            $this->locks->lock(['offering_ids' => $offeringIds]);
+            if (!$this->lockResource($id)) {
+                throw new NotFoundHttpException('Resource not found');
+            }
+            $resource = Resources::findOne($id);
+            if (!$resource) {
+                throw new NotFoundHttpException('Resource not found');
+            }
+            $courseResources = Yii::$app->db->createCommand(
+                'SELECT course_resource_id, offering_id FROM course_resources WHERE resource_id = :id '
+                . 'ORDER BY offering_id, course_resource_id FOR UPDATE',
+                [':id' => (int)$id]
+            )->queryAll();
+            $knownOfferings = array_map('intval', $offeringIds);
+            $courseResourceIds = [];
+            foreach ($courseResources as $courseResource) {
+                if (!in_array((int)$courseResource['offering_id'], $knownOfferings, true)) {
+                    throw new ItemAssociationChanged('The resource offerings changed during removal.');
+                }
+                $courseResourceIds[] = (int)$courseResource['course_resource_id'];
+            }
+            $destinationIds = [];
+            if ($courseResourceIds) {
+                $params = [];
+                $slots = SqlInList::placeholders($courseResourceIds, 'course_resource', $params);
+                $destinationIds = Yii::$app->db->createCommand(
+                    'SELECT id FROM publication_destinations WHERE course_resource_id IN (' . $slots . ') '
+                    . 'ORDER BY id FOR UPDATE',
+                    $params
+                )->queryColumn();
+            }
+            $items = $this->coordinator->retireAndReset(
+                $destinationIds, $actor, 'Could not retire resource publication destinations.'
+            );
+            $resource->sourceInvalidationUsesCurrentRows = true;
+            $resource->skipSourceInvalidationItems = $items;
+            if (!$resource->delete()) {
+                throw new BadRequestHttpException('Failed to delete resource.');
             }
             return true;
         });
@@ -105,11 +168,13 @@ class CourseResourceRemovalService
         if (!$offeringIds) {
             return [];
         }
-        list($slots, $params) = $this->inList($offeringIds, 'offering');
+        $params = [];
+        $slots = SqlInList::placeholders($offeringIds, 'offering', $params);
         return Yii::$app->db->createCommand(
-            'SELECT id FROM publication_destinations WHERE offering_id IN (' . $slots . ') ORDER BY id FOR UPDATE',
+            'SELECT id, owner_live FROM publication_destinations WHERE offering_id IN (' . $slots . ') '
+            . 'ORDER BY id FOR UPDATE',
             $params
-        )->queryColumn();
+        )->queryAll();
     }
 
     private function lockEntryChildren(array $offeringIds)
@@ -117,8 +182,13 @@ class CourseResourceRemovalService
         if (!$offeringIds) {
             return;
         }
-        list($slots, $params) = $this->inList($offeringIds, 'offering');
-        foreach (['course_resources' => 'course_resource_id', 'physical_resource_references' => 'reference_id'] as $table => $key) {
+        $params = [];
+        $slots = SqlInList::placeholders($offeringIds, 'offering', $params);
+        $tables = [
+            'course_resources' => 'course_resource_id',
+            'physical_resource_references' => 'reference_id',
+        ];
+        foreach ($tables as $table => $key) {
             Yii::$app->db->createCommand(
                 'SELECT `' . $key . '` FROM `' . $table . '` WHERE offering_id IN (' . $slots . ') '
                 . 'ORDER BY `' . $key . '` FOR UPDATE',
@@ -127,16 +197,16 @@ class CourseResourceRemovalService
         }
     }
 
-    private function hasLivePublication(array $destinationIds)
+    private function hasLivePublication(array $destinations)
     {
-        list($slots, $params) = $this->inList($destinationIds, 'destination');
-        $owner = Yii::$app->db->createCommand(
-            'SELECT COUNT(*) FROM publication_destinations WHERE id IN (' . $slots . ') AND owner_live = 1',
-            $params
-        )->queryScalar();
-        if ((int)$owner > 0) {
-            return true;
+        $destinationIds = $this->destinationIds($destinations);
+        foreach ($destinations as $destination) {
+            if ((int)$destination['owner_live'] === 1) {
+                return true;
+            }
         }
+        $params = [];
+        $slots = SqlInList::placeholders($destinationIds, 'destination', $params);
         $attachments = Yii::$app->db->createCommand(
             'SELECT id FROM publication_attachments WHERE destination_id IN (' . $slots . ') AND live = 1 '
             . 'ORDER BY id FOR UPDATE',
@@ -145,13 +215,13 @@ class CourseResourceRemovalService
         return (bool)$attachments;
     }
 
-    private function retire(array $destinationIds)
+    private function destinationIds(array $destinations)
     {
-        $result = $this->registry->retireMany($destinationIds);
-        if (($result['status'] ?? null) !== 200) {
-            throw new \RuntimeException('Could not retire publication destinations.');
+        $ids = [];
+        foreach ($destinations as $destination) {
+            $ids[] = (int)$destination['id'];
         }
-        return $result['body']['items'];
+        return $ids;
     }
 
     private function requireDiscovered(array $current, array $discovered)
@@ -164,15 +234,25 @@ class CourseResourceRemovalService
         }
     }
 
-    private function inList(array $values, $prefix)
+    private function lockResource($resourceId)
     {
-        $slots = [];
-        $params = [];
-        foreach (array_values($values) as $index => $value) {
-            $slot = ':' . $prefix . $index;
-            $slots[] = $slot;
-            $params[$slot] = (int)$value;
+        return Yii::$app->db->createCommand(
+            'SELECT resource_id FROM resources WHERE resource_id = :id FOR UPDATE',
+            [':id' => (int)$resourceId]
+        )->queryScalar();
+    }
+
+    private function positiveId($value)
+    {
+        if ((!is_int($value) && !is_string($value))
+            || (is_string($value) && !preg_match('/^[0-9]+$/', $value))) {
+            throw new NotFoundHttpException('Link not found.');
         }
-        return [implode(', ', $slots), $params];
+        $normalized = is_string($value) ? ltrim($value, '0') : $value;
+        $id = filter_var($normalized, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($id === false) {
+            throw new NotFoundHttpException('Link not found.');
+        }
+        return (int)$id;
     }
 }

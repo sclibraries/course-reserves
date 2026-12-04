@@ -140,6 +140,76 @@ class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
         Assert::assertNotNull($this->destinationRow($attachedDestinationId)['retired_at']);
     }
 
+    public function testUnlinkRejectsMalformedIdsBeforeChangingEntryOrPublication(FunctionalTester $I)
+    {
+        $item = $this->newItem('unlink-invalid-id', $this->offering, 'new');
+        $pointer = $this->fixtures->createElectronicDestination($this->offering, 'unlink-invalid-id');
+        $destinationId = $this->registerRemovalOwner($item, $pointer);
+        $this->seedState($item);
+        $entryBefore = Yii::$app->db->createCommand(
+            'SELECT * FROM course_resources WHERE course_resource_id = :id',
+            [':id' => $pointer['course_resource_id']]
+        )->queryOne();
+        $destinationBefore = $this->destinationRow($destinationId);
+        $stateBefore = $this->stateRow($item);
+
+        foreach ([[$pointer['course_resource_id']], 1.5, ''] as $badId) {
+            $this->request($I, 'POST', 'course/unlink-resource', ['courseResourceId' => $badId]);
+            $I->seeResponseCodeIs(404);
+            Assert::assertSame($entryBefore, \Yii::$app->db->createCommand(
+                'SELECT * FROM course_resources WHERE course_resource_id = :id',
+                [':id' => $pointer['course_resource_id']]
+            )->queryOne());
+            Assert::assertSame($destinationBefore, $this->destinationRow($destinationId));
+            Assert::assertSame($stateBefore, $this->stateRow($item));
+            Assert::assertSame(0, $this->workflowEventCount($item));
+        }
+    }
+
+    public function testRetireManyAndCourseDeleteHandleForeignKeyNulledPointers(FunctionalTester $I)
+    {
+        $retiredItem = $this->newItem('fk-nulled-retire', $this->offering, 'new');
+        $retiredPointer = $this->fixtures->createElectronicDestination($this->offering, 'fk-nulled-retire');
+        $retiredId = $this->registerRemovalOwner($retiredItem, $retiredPointer);
+        $retiredState = $this->seedState($retiredItem);
+        \Yii::$app->db->createCommand()->delete('course_resources', [
+            'course_resource_id' => $retiredPointer['course_resource_id'],
+        ])->execute();
+        $retiredDestination = $this->destinationRow($retiredId);
+        Assert::assertNull($retiredDestination['course_resource_id']);
+
+        $result = (new PublicationDestinationRegistry())->retireMany([$retiredId]);
+        $this->assertSuccess($result);
+        Assert::assertSame([
+            ['kind' => $retiredItem['kind'], 'id' => $retiredItem['id']],
+        ], $result['body']['items']);
+        $finalDestination = $this->destinationRow($retiredId);
+        Assert::assertNotNull($finalDestination['retired_at']);
+        Assert::assertNull($finalDestination['course_resource_id']);
+        Assert::assertNull($finalDestination['physical_reference_id']);
+        Assert::assertNull($finalDestination['owner_live']);
+        Assert::assertSame($retiredState, $this->stateRow($retiredItem));
+        Assert::assertSame(0, $this->workflowEventCount($retiredItem));
+        Assert::assertSame([], (new PublicationDestinationRegistry())->retireMany([$retiredId])['body']['items']);
+
+        $blockedItem = $this->newItem('fk-nulled-course-block', $this->offering, 'reuse');
+        $blockedPointer = $this->fixtures->createElectronicDestination($this->offering, 'fk-nulled-course-block');
+        $blockedId = $this->registerRemovalOwner($blockedItem, $blockedPointer);
+        $blockedState = $this->seedState($blockedItem);
+        \Yii::$app->db->createCommand()->delete('course_resources', [
+            'course_resource_id' => $blockedPointer['course_resource_id'],
+        ])->execute();
+        $courseId = (int)\Yii::$app->db->createCommand(
+            'SELECT course_id FROM course_offerings WHERE offering_id = :id', [':id' => $this->offering]
+        )->queryScalar();
+        $this->request($I, 'DELETE', 'course/delete', [], ['id' => $courseId]);
+        $I->seeResponseCodeIs(409);
+        Assert::assertSame('items_published', $this->response($I)['error_code']);
+        Assert::assertSame('1', (string)$this->destinationRow($blockedId)['owner_live']);
+        Assert::assertNull($this->destinationRow($blockedId)['retired_at']);
+        Assert::assertSame($blockedState, $this->stateRow($blockedItem));
+    }
+
     public function testResourceDeleteResetsOverlapOnceAndInvalidatesOrdinaryDependants(FunctionalTester $I)
     {
         $pointer = $this->fixtures->createElectronicDestination($this->offering, 'shared-resource');

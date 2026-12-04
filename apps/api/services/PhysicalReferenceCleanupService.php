@@ -11,12 +11,16 @@ class PhysicalReferenceCleanupService
     private $locks;
     private $registry;
     private $reset;
+    private $probe;
+    private $coordinator;
 
-    public function __construct($locks = null, $registry = null, $reset = null)
+    public function __construct($locks = null, $registry = null, $reset = null, $probe = null)
     {
         $this->locks = $locks ?: new PublicationDestinationLock();
         $this->registry = $registry ?: new PublicationDestinationRegistry();
         $this->reset = $reset ?: new PublicationRemovalReset();
+        $this->probe = $probe ?: new NullPublicationDestinationProbe();
+        $this->coordinator = new PublicationRemovalCoordinator($this->registry, $this->reset);
     }
 
     public function cleanup($offeringId, array $folioResourceIds, array $actor)
@@ -37,32 +41,41 @@ class PhysicalReferenceCleanupService
             return 0;
         }
 
-        return Transactional::retrying(function () use ($offeringId, $ids, $actor) {
+        $attempt = 0;
+        return Transactional::retrying(function () use ($offeringId, $ids, $actor, &$attempt) {
+            $attempt++;
+            $this->probe->checkpoint('attempt_started', $attempt);
             $matchingOfferings = $this->matchingOfferings($ids, false);
             if (!$this->eligibleOffering($matchingOfferings, $offeringId)) {
                 return 0;
             }
+            $this->probe->checkpoint('discovered', $attempt);
             $this->locks->lock(['offering_ids' => $matchingOfferings]);
+            $this->probe->checkpoint('locked', $attempt);
             $matchingOfferings = $this->matchingOfferings($ids, true);
             if (!$this->eligibleOffering($matchingOfferings, $offeringId)) {
                 return 0;
             }
 
-            $referenceIds = $this->orphanedReferences($offeringId, $ids);
+            $referenceIds = $this->candidateReferences($offeringId, $ids);
             if (!$referenceIds) {
                 return 0;
             }
-            list($slots, $params) = $this->inList($referenceIds, 'reference');
+            $protectedIds = $this->protectedReferences($referenceIds);
+            $referenceIds = array_values(array_diff($referenceIds, $protectedIds));
+            if (!$referenceIds) {
+                return 0;
+            }
+            $params = [];
+            $slots = SqlInList::placeholders($referenceIds, 'reference', $params);
             $destinationIds = Yii::$app->db->createCommand(
                 'SELECT id FROM publication_destinations WHERE physical_reference_id IN (' . $slots . ') '
                 . 'ORDER BY id FOR UPDATE',
                 $params
             )->queryColumn();
-            $retired = $this->registry->retireMany($destinationIds);
-            if (($retired['status'] ?? null) !== 200) {
-                throw new \RuntimeException('Could not retire physical publication destinations.');
-            }
-            $this->reset->reset($retired['body']['items'], $actor);
+            $this->coordinator->retireAndReset(
+                $destinationIds, $actor, 'Could not retire physical publication destinations.'
+            );
             return Yii::$app->db->createCommand()->delete(
                 'physical_resource_references', ['reference_id' => $referenceIds]
             )->execute();
@@ -71,7 +84,8 @@ class PhysicalReferenceCleanupService
 
     private function matchingOfferings(array $ids, $forUpdate)
     {
-        list($slots, $params) = $this->inList($ids, 'folio');
+        $params = [];
+        $slots = SqlInList::placeholders($ids, 'folio', $params);
         return Yii::$app->db->createCommand(
             'SELECT offering_id FROM physical_resource_references WHERE external_resource_id IN (' . $slots . ') '
             . 'ORDER BY offering_id' . ($forUpdate ? ' FOR UPDATE' : ''),
@@ -92,37 +106,54 @@ class PhysicalReferenceCleanupService
         return true;
     }
 
-    private function orphanedReferences($offeringId, array $ids)
+    private function candidateReferences($offeringId, array $ids)
     {
-        list($slots, $params) = $this->inList($ids, 'resource');
+        $params = [];
+        $slots = SqlInList::placeholders($ids, 'resource', $params);
         $params[':offering'] = (int)$offeringId;
-        $sql = 'SELECT pr.reference_id FROM physical_resource_references pr '
+        return Yii::$app->db->createCommand(
+            'SELECT pr.reference_id FROM physical_resource_references pr '
             . 'WHERE pr.offering_id = :offering AND pr.identity_status = "verified" '
             . 'AND pr.external_resource_id NOT IN (' . $slots . ') '
-            . 'AND NOT EXISTS (SELECT 1 FROM submission_publication_state ps '
-            . 'WHERE (JSON_UNQUOTE(JSON_EXTRACT(ps.published_destination_json, "$.kind")) = "physical" '
-            . 'AND JSON_UNQUOTE(JSON_EXTRACT(ps.published_destination_json, "$.physical_reference_id")) '
-            . '= CAST(pr.reference_id AS CHAR)) OR '
-            . '(JSON_UNQUOTE(JSON_EXTRACT(ps.published_snapshot, "$.kind")) = "physical" '
-            . 'AND JSON_UNQUOTE(JSON_EXTRACT(ps.published_snapshot, "$.reference.reference_id")) '
-            . '= CAST(pr.reference_id AS CHAR))) '
-            . 'AND NOT EXISTS (SELECT 1 FROM submission_new_resources n '
-            . 'WHERE n.materialized_physical_reference_id = pr.reference_id) '
-            . 'AND NOT EXISTS (SELECT 1 FROM submission_reuse_resources r '
-            . 'WHERE r.materialized_physical_reference_id = pr.reference_id) '
-            . 'ORDER BY pr.reference_id FOR UPDATE';
-        return Yii::$app->db->createCommand($sql, $params)->queryColumn();
+            . 'ORDER BY pr.reference_id FOR UPDATE',
+            $params
+        )->queryColumn();
     }
 
-    private function inList(array $values, $prefix)
+    private function protectedReferences(array $referenceIds)
     {
-        $slots = [];
-        $params = [];
-        foreach (array_values($values) as $index => $value) {
-            $slot = ':' . $prefix . $index;
-            $slots[] = $slot;
-            $params[$slot] = $value;
+        $protected = [];
+        foreach ([
+            ['published_destination_json', '$.physical_reference_id'],
+            ['published_snapshot', '$.reference.reference_id'],
+        ] as $path) {
+            $params = [];
+            $slots = SqlInList::placeholders(array_map('strval', $referenceIds), 'reference', $params);
+            $rows = Yii::$app->db->createCommand(
+                'SELECT JSON_UNQUOTE(JSON_EXTRACT(' . $path[0] . ', "' . $path[1] . '")) AS reference_id '
+                . 'FROM submission_publication_state WHERE JSON_UNQUOTE(JSON_EXTRACT(' . $path[0] . ', "$.kind")) '
+                . '= "physical" AND JSON_UNQUOTE(JSON_EXTRACT(' . $path[0] . ', "' . $path[1] . '")) '
+                . 'IN (' . $slots . ') FOR UPDATE',
+                $params
+            )->queryAll();
+            foreach ($rows as $row) {
+                $protected[] = (int)$row['reference_id'];
+            }
         }
-        return [implode(', ', $slots), $params];
+
+        foreach (['submission_new_resources', 'submission_reuse_resources'] as $table) {
+            $params = [];
+            $slots = SqlInList::placeholders($referenceIds, 'reference', $params);
+            $rows = Yii::$app->db->createCommand(
+                'SELECT id, materialized_physical_reference_id FROM ' . $table
+                . ' WHERE materialized_physical_reference_id IN (' . $slots . ') FOR UPDATE',
+                $params
+            )->queryAll();
+            foreach ($rows as $row) {
+                $protected[] = (int)$row['materialized_physical_reference_id'];
+            }
+        }
+        return array_values(array_unique($protected));
     }
+
 }

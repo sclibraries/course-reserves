@@ -275,6 +275,14 @@ function runConcurrencyOperation($operation, array $request, $db, &$attempt)
             return (new \app\services\CourseResourceRemovalService($registry, null, null, $probe))
                 ->unlink((int)$request['course_resource_id'], $request['actor']);
         },
+        'delete_course' => function () use ($registry, $probe, $request) {
+            return (new \app\services\CourseResourceRemovalService($registry, null, null, $probe))
+                ->deleteCourse((int)$request['course_id']);
+        },
+        'physical_cleanup' => function () use ($registry, $probe, $request) {
+            return (new \app\services\PhysicalReferenceCleanupService(null, $registry, null, $probe))
+                ->cleanup($request['offering_id'], $request['folio_resource_ids'], $request['actor']);
+        },
         'detach' => function () use ($registry, $item) {
             return $registry->detach($item);
         },

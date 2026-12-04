@@ -61,15 +61,10 @@ class PublicationDestinationLock
     private function lockRows($table, $column, array $ids)
     {
         $params = [];
-        $slots = [];
-        foreach ($ids as $index => $id) {
-            $slot = ':id' . $index;
-            $slots[] = $slot;
-            $params[$slot] = $id;
-        }
+        $slots = SqlInList::placeholders($ids, 'id', $params);
         Yii::$app->db->createCommand(
             'SELECT `' . $column . '` FROM `' . $table . '` WHERE `' . $column . '` IN ('
-            . implode(',', $slots) . ') ORDER BY `' . $column . '` FOR UPDATE',
+            . $slots . ') ORDER BY `' . $column . '` FOR UPDATE',
             $params
         )->queryColumn();
     }

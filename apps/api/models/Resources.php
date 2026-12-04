@@ -36,6 +36,7 @@ class Resources extends \yii\db\ActiveRecord
     public $order; // Add order property to hold the join table's order value
     public $suppressSourceInvalidation = false;
     public $skipSourceInvalidationItems = [];
+    public $sourceInvalidationUsesCurrentRows = false;
     
     /**
      * {@inheritdoc}
@@ -126,9 +127,12 @@ class Resources extends \yii\db\ActiveRecord
     public function afterDelete()
     {
         parent::afterDelete();
-        (new \app\services\SubmissionPublicationInvalidator())->sourceResource(
-            $this->resource_id, null, $this->skipSourceInvalidationItems
-        );
+        $invalidator = new \app\services\SubmissionPublicationInvalidator();
+        if ($this->sourceInvalidationUsesCurrentRows) {
+            $invalidator->sourceResourceCurrent($this->resource_id, $this->skipSourceInvalidationItems);
+        } else {
+            $invalidator->sourceResource($this->resource_id, null, $this->skipSourceInvalidationItems);
+        }
     }
 
     private function loadDynamicFields()
