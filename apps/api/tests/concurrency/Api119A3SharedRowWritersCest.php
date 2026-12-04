@@ -49,6 +49,7 @@ class Api119A3SharedRowWritersCest extends Api116B1ConcurrencyCase
 
         $this->startOperation('a3-delete', 'shared_resource_delete', [
             'resource_id' => $pointer['resource_id'],
+            'actor' => ['username' => $this->prefix . 'staff', 'role' => 'staff'],
             'pause_after' => 'resource_locked',
         ]);
         $locked = $this->supervisor->awaitPhase('a3-delete', 'locked', 1);

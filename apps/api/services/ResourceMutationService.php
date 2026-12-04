@@ -125,9 +125,9 @@ class ResourceMutationService
         });
     }
 
-    public function delete($id)
+    public function delete($id, array $actor)
     {
-        return Transactional::retrying(function () use ($id) {
+        return Transactional::retrying(function () use ($id, $actor) {
             $offeringIds = Yii::$app->db->createCommand(
                 'SELECT offering_id FROM course_resources WHERE resource_id = :id ORDER BY offering_id',
                 [':id' => (int)$id]
@@ -166,7 +166,7 @@ class ResourceMutationService
             if (($retired['status'] ?? null) !== 200) {
                 throw new \RuntimeException('Could not retire resource publication destinations.');
             }
-            $items = $this->removalReset->reset($retired['body']['items'], $this->staffActor());
+            $items = $this->removalReset->reset($retired['body']['items'], $actor);
             $resource->skipSourceInvalidationItems = $items;
             if (!$resource->delete()) {
                 throw new BadRequestHttpException('Failed to delete resource.');
@@ -181,15 +181,6 @@ class ResourceMutationService
             'SELECT resource_id FROM resources WHERE resource_id = :id FOR UPDATE',
             [':id' => (int)$resourceId]
         )->queryScalar();
-    }
-
-    private function staffActor()
-    {
-        $identity = Yii::$app->user->identity;
-        return [
-            'username' => (string)($identity->username ?? $identity->id ?? ''),
-            'role' => (string)($identity->role ?? 'staff'),
-        ];
     }
 
     private function inList(array $values, $prefix)

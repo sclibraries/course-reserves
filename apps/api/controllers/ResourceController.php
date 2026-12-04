@@ -123,7 +123,8 @@ class ResourceController extends ActiveController
 
     public function actionDelete($id)
     {
-        Yii::$container->get(\app\services\ResourceMutationService::class)->delete($id);
+        $actor = SubmissionWorkflowController::claimActor(Yii::$app->user->identity);
+        Yii::$container->get(\app\services\ResourceMutationService::class)->delete($id, $actor);
         Yii::$app->response->statusCode = 204;
         return null;
     }

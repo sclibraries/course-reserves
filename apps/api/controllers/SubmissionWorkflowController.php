@@ -247,7 +247,7 @@ class SubmissionWorkflowController extends Controller
         $this->assertClaimActor($currentUser);
         $result = Yii::$container->get(\app\services\LegacySubmissionItemUpdateService::class)->update(
             $itemId,
-            $this->claimActor($currentUser),
+            self::claimActor($currentUser),
             Yii::$app->request->getBodyParams()
         );
         Yii::$app->response->statusCode = $result['status'];
@@ -265,7 +265,7 @@ class SubmissionWorkflowController extends Controller
         $item = SubmissionNewResource::findOne($itemId);
         if (!$item) throw new NotFoundHttpException('Item not found');
         if ($blocked = SubmissionLinkGuard::errorResponse($item->submission)) return $blocked;
-        $result = Yii::$container->get(ItemClaimService::class)->claim('new', $itemId, $this->claimActor($currentUser));
+        $result = Yii::$container->get(ItemClaimService::class)->claim('new', $itemId, self::claimActor($currentUser));
         if ($result['status'] !== 200) {
             Yii::$app->response->statusCode = $result['status'];
             return $result['body'];
@@ -309,7 +309,7 @@ class SubmissionWorkflowController extends Controller
         }
     }
 
-    private function claimActor($identity)
+    public static function claimActor($identity)
     {
         return [
             'username' => $identity->username ?? (string)$identity->id,

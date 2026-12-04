@@ -1252,18 +1252,16 @@ class CourseController extends ActiveController
 
     public function actionUnlinkResource()
     {
-        $identity = Yii::$app->user->identity;
         return Yii::$container->get(CourseResourceRemovalService::class)->unlink(
-            Yii::$app->request->post('courseResourceId'), [
-                'username' => (string)($identity->username ?? $identity->id ?? ''),
-                'role' => (string)($identity->role ?? 'staff'),
-            ]
+            Yii::$app->request->post('courseResourceId'),
+            SubmissionWorkflowController::claimActor(Yii::$app->user->identity)
         );
     }
 
     public function actionDelete($id)
     {
-        if (!Yii::$container->get(CourseResourceRemovalService::class)->deleteCourse($id)) {
+        $actor = SubmissionWorkflowController::claimActor(Yii::$app->user->identity);
+        if (!Yii::$container->get(CourseResourceRemovalService::class)->deleteCourse($id, $actor)) {
             Yii::$app->response->statusCode = 409;
             return ['error_code' => 'items_published'];
         }

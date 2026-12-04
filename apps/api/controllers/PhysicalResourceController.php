@@ -166,12 +166,9 @@ class PhysicalResourceController extends Controller
         }
 
         try {
-            $identity = Yii::$app->user->identity;
             $deletedCount = Yii::$container->get(PhysicalReferenceCleanupService::class)->cleanup(
-                $data['offering_id'], $data['folio_resource_ids'], [
-                    'username' => (string)$identity->username,
-                    'role' => (string)$identity->role,
-                ]
+                $data['offering_id'], $data['folio_resource_ids'],
+                SubmissionWorkflowController::claimActor(Yii::$app->user->identity)
             );
             return [
                 'success' => true,

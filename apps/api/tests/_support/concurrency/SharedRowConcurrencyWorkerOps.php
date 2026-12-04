@@ -20,7 +20,8 @@ class SharedRowConcurrencyWorkerOps
         });
         try {
             if ($operation === 'shared_resource_delete') {
-                return (new \app\services\ResourceMutationService())->delete($request['resource_id']);
+                return (new \app\services\ResourceMutationService())
+                    ->delete($request['resource_id'], $request['actor']);
             }
             if ($operation === 'shared_attach') {
                 $registry = new \app\services\PublicationDestinationRegistry($db);

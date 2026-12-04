@@ -67,9 +67,9 @@ class CourseResourceRemovalService
         });
     }
 
-    public function deleteCourse($courseId)
+    public function deleteCourse($courseId, array $actor)
     {
-        return Transactional::retrying(function () use ($courseId) {
+        return Transactional::retrying(function () use ($courseId, $actor) {
             $offeringIds = Yii::$app->db->createCommand(
                 'SELECT offering_id FROM course_offerings WHERE course_id = :id ORDER BY offering_id',
                 [':id' => (int)$courseId]
@@ -92,7 +92,7 @@ class CourseResourceRemovalService
             if ($destinationIds && $this->hasLivePublication($destinationIds)) {
                 return false;
             }
-            $this->reset->reset($this->retire($destinationIds), $this->staffActor());
+            $this->reset->reset($this->retire($destinationIds), $actor);
             if (!$course->delete()) {
                 throw new ServerErrorHttpException('Failed to delete course.');
             }
@@ -152,15 +152,6 @@ class CourseResourceRemovalService
             throw new \RuntimeException('Could not retire publication destinations.');
         }
         return $result['body']['items'];
-    }
-
-    private function staffActor()
-    {
-        $identity = Yii::$app->user->identity;
-        return [
-            'username' => (string)($identity->username ?? $identity->id ?? ''),
-            'role' => (string)($identity->role ?? 'staff'),
-        ];
     }
 
     private function requireDiscovered(array $current, array $discovered)

@@ -22,7 +22,7 @@ class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
                 $suffix = $path . '-' . $kind;
                 $item = $this->newItem($suffix, $this->offering, $kind);
                 $pointer = $this->fixtures->createElectronicDestination($this->offering, $suffix);
-                $destinationId = $this->registerOwner($item, $pointer);
+                $destinationId = $this->registerRemovalOwner($item, $pointer);
                 $before = $this->seedState($item);
                 $itemBefore = $this->fixtures->itemRow($item);
                 $runId = $this->fixtures->createFinishedRun($item, $suffix);
@@ -64,7 +64,7 @@ class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
             $present = $this->fixtures->createPhysicalDestination(
                 $this->offering, $suffix . '-present', '99999999-9999-4999-8999-999999991169'
             );
-            $destinationId = $this->registerOwner($item, $pointer);
+            $destinationId = $this->registerRemovalOwner($item, $pointer);
             $before = $this->seedState($item);
             $itemBefore = $this->fixtures->itemRow($item);
             $runId = $this->fixtures->createFinishedRun($item, $suffix);
@@ -109,7 +109,7 @@ class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
         $secondOffering = (int)\Yii::$app->db->getLastInsertID();
         $owner = $this->newItem('course-delete-owner', $secondOffering, 'new');
         $ownerPointer = $this->fixtures->createElectronicDestination($secondOffering, 'course-delete-owner');
-        $ownerDestinationId = $this->registerOwner($owner, $ownerPointer);
+        $ownerDestinationId = $this->registerRemovalOwner($owner, $ownerPointer);
         $this->request($I, 'DELETE', 'course/' . $courseId, []);
         $I->seeResponseCodeIs(409);
         Assert::assertSame('items_published', $this->response($I)['error_code']);
@@ -159,7 +159,7 @@ class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
                 'source_resource_id' => (string)$pointer['resource_id'],
             ], ['id' => $item['id']])->execute();
         }
-        $ownerIds = [$this->registerOwner($items[0], $pointer), $this->registerOwner($items[1], $secondPointer)];
+        $ownerIds = [$this->registerRemovalOwner($items[0], $pointer), $this->registerRemovalOwner($items[1], $secondPointer)];
         $beforeStates = [];
         $beforeItems = [];
         foreach ($items as $item) {
@@ -183,7 +183,7 @@ class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
         $owner = $this->newItem('rollback-owner', $this->offering, 'new');
         $attached = $this->newItem('rollback-attached', $this->offering, 'reuse');
         $pointer = $this->fixtures->createElectronicDestination($this->offering, 'rollback-removal');
-        $destinationId = $this->registerOwner($owner, $pointer);
+        $destinationId = $this->registerRemovalOwner($owner, $pointer);
         $this->assertSuccess((new PublicationDestinationRegistry())->attach($attached, $destinationId));
         $ownerState = $this->seedState($owner);
         $attachedState = $this->seedState($attached);
@@ -220,7 +220,7 @@ class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
         return $this->fixtures->createItem($suffix, $offering, $kind === 'reuse' ? 'legacy_reuse' : 'new');
     }
 
-    private function registerOwner(array $item, array $pointer)
+    private function registerRemovalOwner(array $item, array $pointer)
     {
         $this->assertSuccess((new PublicationDestinationRegistry())->registerOwned($item, $pointer));
         $column = $pointer['destination_kind'] === 'electronic' ? 'course_resource_id' : 'physical_reference_id';
