@@ -105,6 +105,11 @@ class Api115BFolderOrderCest extends BaseFunctionalCest
         }
         Assert::assertArrayNotHasKey($rollbackFolderId, (new CourseFolderOrder())->forOffering($this->offering));
 
+        $outer = \Yii::$app->db->getTransaction();
+        if ($outer !== null && $outer->isActive) {
+            $outer->commit();
+        }
+
         try {
             (new CourseFolderOrder())->place($this->offering, $rollbackFolderId, 18);
             Assert::fail('place must require its caller transaction.');
