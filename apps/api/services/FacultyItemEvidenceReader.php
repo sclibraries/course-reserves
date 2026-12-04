@@ -2,7 +2,6 @@
 
 namespace app\services;
 
-use Yii;
 use yii\db\Query;
 
 /**
@@ -13,7 +12,7 @@ class FacultyItemEvidenceReader
     public function forItems(array $idsByKind, $current = false)
     {
         if ($current) {
-            $this->requireTransaction();
+            PublicationItemStatusReader::requireTransaction();
         }
 
         $newIds = $idsByKind['new'] ?? [];
@@ -38,7 +37,7 @@ class FacultyItemEvidenceReader
             ['item_kind' => 'new', 'item_id' => $newIds],
             ['item_kind' => 'reuse', 'item_id' => $reuseIds],
         ];
-        $openRuns = $this->command((new Query())
+        $openRuns = PublicationItemStatusReader::command((new Query())
             ->select(['item_kind', 'item_id'])
             ->from('item_flow_runs')
             ->where(['and', ['closed_at' => null], $itemCondition]), $current)->queryAll();
@@ -46,7 +45,7 @@ class FacultyItemEvidenceReader
             $evidence[$row['item_kind']][$row['item_id']]['open_run'] = true;
         }
 
-        $attachments = $this->command((new Query())
+        $attachments = PublicationItemStatusReader::command((new Query())
             ->select([
                 'item_kind' => 'a.item_kind',
                 'item_id' => 'a.item_id',
@@ -63,12 +62,12 @@ class FacultyItemEvidenceReader
             ]), $current)->queryAll();
         foreach ($attachments as $row) {
             $evidence[$row['item_kind']][$row['item_id']]['publication_history'] = true;
-            if ((int)$row['live'] === 1 && self::hasCurrentPointer($row)) {
+            if ((int)$row['live'] === 1 && PublicationItemStatusReader::hasCurrentPointer($row)) {
                 $evidence[$row['item_kind']][$row['item_id']]['published'] = true;
             }
         }
 
-        $owners = $this->command((new Query())
+        $owners = PublicationItemStatusReader::command((new Query())
             ->select([
                 'owner_item_kind', 'owner_item_id', 'owner_live', 'retired_at',
                 'course_resource_id', 'physical_reference_id',
@@ -80,12 +79,12 @@ class FacultyItemEvidenceReader
             ]), $current)->queryAll();
         foreach ($owners as $row) {
             $evidence[$row['owner_item_kind']][$row['owner_item_id']]['publication_history'] = true;
-            if ((int)$row['owner_live'] === 1 && self::hasCurrentPointer($row)) {
+            if ((int)$row['owner_live'] === 1 && PublicationItemStatusReader::hasCurrentPointer($row)) {
                 $evidence[$row['owner_item_kind']][$row['owner_item_id']]['published'] = true;
             }
         }
 
-        $openReviews = $this->command((new Query())
+        $openReviews = PublicationItemStatusReader::command((new Query())
             ->select('item_id')
             ->from('item_history_review')
             ->where(['and', ['item_id' => $newIds], ['reviewed_at' => null]]), $current)->queryColumn();
@@ -94,30 +93,5 @@ class FacultyItemEvidenceReader
         }
 
         return $evidence;
-    }
-
-    private static function hasCurrentPointer(array $row)
-    {
-        return $row['retired_at'] === null
-            && ($row['course_resource_id'] !== null || $row['physical_reference_id'] !== null);
-    }
-
-    private function command(Query $query, $current)
-    {
-        $command = $query->createCommand();
-        if ($current) {
-            $params = $command->params;
-            $command->setSql($command->getSql() . ' FOR UPDATE');
-            $command->bindValues($params);
-        }
-        return $command;
-    }
-
-    private function requireTransaction()
-    {
-        $transaction = Yii::$app->db->getTransaction();
-        if ($transaction === null || !$transaction->isActive) {
-            throw new \LogicException('Current faculty evidence reads require an active transaction.');
-        }
     }
 }

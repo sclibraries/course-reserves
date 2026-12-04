@@ -38,6 +38,13 @@ class Api105FacultyPublishedEditCest extends BaseFunctionalCest
             'materialized_at' => '2026-10-01 12:00:00',
         ]);
 
+        $staffActor = ['username' => 'test-api105-ready-staff', 'role' => 'staff'];
+        $claim = (new \app\services\ItemClaimService())->claim('new', $this->itemId, $staffActor);
+        Assert::assertSame(200, $claim['status']);
+        $ready = (new \app\services\SubmissionPublicationStateService())->markReady(
+            'new', $this->itemId, $staffActor, 'Synthetic API-105 ready item'
+        );
+        Assert::assertSame(200, $ready['status']);
         $db->createCommand()->insert('publication_destinations', [
             'destination_kind' => 'electronic',
             'course_resource_id' => $destination['course_resource_id'],
@@ -53,14 +60,6 @@ class Api105FacultyPublishedEditCest extends BaseFunctionalCest
             'attached_snapshot_json' => '{"destination_kind":"electronic","name":"Synthetic published destination"}',
             'live' => 1,
         ])->execute();
-
-        $staffActor = ['username' => 'test-api105-ready-staff', 'role' => 'staff'];
-        $claim = (new \app\services\ItemClaimService())->claim('new', $this->itemId, $staffActor);
-        Assert::assertSame(200, $claim['status']);
-        $ready = (new \app\services\SubmissionPublicationStateService())->markReady(
-            'new', $this->itemId, $staffActor, 'Synthetic API-105 ready item'
-        );
-        Assert::assertSame(200, $ready['status']);
         $db->createCommand()->update('submission_publication_state', [
             'state' => 'published',
             'published_revision' => 1,

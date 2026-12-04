@@ -16,6 +16,7 @@ class SubmissionPublicationStateService
     private $policy;
     private $mappingReads;
     private $itemProjection;
+    private $publicationItems;
 
     public function __construct($states = null, $claims = null, $items = null, $flows = null, $events = null, $policy = null)
     {
@@ -26,6 +27,7 @@ class SubmissionPublicationStateService
         $this->policy = $policy ?: new PublicationPolicy();
         $this->mappingReads = new FlowMappingReadRepository();
         $this->itemProjection = new ItemWriteLockProjection();
+        $this->publicationItems = new PublicationItemStatusReader();
     }
 
     public function contract($kind, $itemId, array $actor)
@@ -35,16 +37,11 @@ class SubmissionPublicationStateService
             $run = $this->flows->latestRun($kind, $itemId, true);
             $mapping = $run ? null : $this->mappingReads->materialTypeFlow(EffectiveMaterialType::id($item));
             $lastEvent = $this->states->lastClaimEvent($kind, $itemId);
-            return $this->result(200, [
-                'publication' => $this->policy->present(
-                    $item,
-                    $state,
-                    $actor,
-                    $run,
-                    $lastEvent,
-                    $mapping
-                ),
-            ]);
+            $publicationItemStatus = $this->publicationItems->forItem($kind, $itemId);
+            $publication = $this->policy->present(
+                $item, $state, $actor, $run, $lastEvent, $mapping, $publicationItemStatus
+            );
+            return $this->result(200, ['publication' => $publication]);
         });
     }
 
@@ -56,6 +53,7 @@ class SubmissionPublicationStateService
             $references[] = ['kind' => $item['kind'], 'id' => $item['id']];
         }
         $lastEvents = $this->states->lastClaimEvents($references);
+        $publicationStatuses = $this->publicationItems->forItems($references);
         $contracts = [];
         foreach ($items as $entry) {
             $key = $entry['kind'] . ':' . (int)$entry['id'];
@@ -65,12 +63,8 @@ class SubmissionPublicationStateService
             $materialTypeId = (int)EffectiveMaterialType::id($item);
             $mapping = $run ? null : ($mappings[$materialTypeId] ?? null);
             $contracts[$key] = $this->policy->present(
-                $item,
-                $state,
-                $actor,
-                $run,
-                $lastEvents[$key] ?? null,
-                $mapping
+                $item, $state, $actor, $run, $lastEvents[$key] ?? null, $mapping,
+                $publicationStatuses[$key] ?? null
             );
         }
         return $contracts;
@@ -101,6 +95,10 @@ class SubmissionPublicationStateService
             if (strlen($reason) > 65535) {
                 return $this->result(400, ['error_code' => 'reason_too_long']);
             }
+            $publicationItemStatus = null;
+            if ($this->publicationItems->isAttached($kind, $itemId, $publicationItemStatus)) {
+                return $this->result(409, ['error_code' => 'item_attached']);
+            }
             $state = $this->states->lock($kind, $itemId, $item['submission_id']);
             $run = $this->flows->latestRun($kind, $itemId, true);
             $mapping = $run ? null : $this->mappingReads->materialTypeFlow(EffectiveMaterialType::id($item));
@@ -126,21 +124,17 @@ class SubmissionPublicationStateService
             $updated = $this->itemProjection->reread($kind, $itemId, $item['submission_id']);
             $saved = $this->states->find($kind, $itemId);
             $lastEvent = $this->states->lastClaimEvent($kind, $itemId);
-            return $this->result(200, [
-                'publication' => $this->policy->present(
-                    $updated,
-                    $saved,
-                    $actor,
-                    $run,
-                    $lastEvent,
-                    $mapping
-                ),
-            ]);
+            $publication = $this->policy->present(
+                $updated, $saved, $actor, $run, $lastEvent, $mapping, $publicationItemStatus
+            );
+            return $this->result(200, ['publication' => $publication]);
         });
     }
 
     public function recordChange($kind, $itemId, $submissionId, $class)
     {
+        $attached = $class === ItemChangeClass::PLACEMENT
+            && $this->publicationItems->isAttached($kind, $itemId);
         $state = $this->lockForWrite($kind, $itemId, $submissionId);
         $draftRevision = (int)$state['draft_revision'] + 1;
         $hasPublished = $state['published_revision'] !== null;
@@ -148,58 +142,66 @@ class SubmissionPublicationStateService
             'draft_revision' => $draftRevision,
             'pending_changes' => $hasPublished ? 'pending' : 'none',
         ];
+        $clearReadiness = $class !== ItemChangeClass::PLACEMENT;
         if ($class === ItemChangeClass::IDENTITY) {
             $values['workflow_revision'] = (int)$state['workflow_revision'] + 1;
-            $values = array_merge($values, $this->clearReadiness(), [
-                'state' => $this->stateWithoutReadiness(array_merge($state, ['draft_revision' => $draftRevision])),
-            ]);
         } elseif ($class === ItemChangeClass::DISPLAY_ONLY) {
             $run = $this->flows->openRun($kind, $itemId, true);
             if ($run && (int)$run['draft_revision'] === (int)$state['draft_revision']
                 && (int)$run['workflow_revision'] === (int)$state['workflow_revision']) {
                 $this->flows->updateRun($run['id'], ['draft_revision' => $draftRevision]);
             }
-            $values = array_merge($values, $this->clearReadiness(), [
-                'state' => $this->stateWithoutReadiness(array_merge($state, ['draft_revision' => $draftRevision])),
-            ]);
         } elseif ($class === ItemChangeClass::PLACEMENT) {
-            $run = $this->flows->latestRun($kind, $itemId, true);
-            $item = $this->itemProjection->reread($kind, $itemId, $submissionId);
-            $mapping = $run ? null : $this->mappingReads->materialTypeFlow(EffectiveMaterialType::id($item));
-            $flowReady = PublicationPolicy::runMatchesDraft($run, $state);
-            $manualReady = $this->policy->isManualReady($state, $item, $run, $mapping);
-            if ($flowReady) {
-                $this->flows->updateRun($run['id'], ['draft_revision' => $draftRevision]);
-                $values = array_merge($values, [
-                    'state' => 'ready',
-                    'readiness_source' => 'flow',
-                    'readiness_reason' => ($run['finish_reason'] ?? null) ?: null,
-                    'readiness_run_id' => (int)$run['id'],
-                    'readiness_revision' => $draftRevision,
-                    'readiness_context_json' => json_encode(
-                        $this->policy->context($item, $run), JSON_UNESCAPED_SLASHES
-                    ),
-                ]);
-            } elseif ($manualReady) {
-                $values['readiness_revision'] = $draftRevision;
+            if ($attached) {
+                $clearReadiness = true;
             } else {
-                $values = array_merge($values, $this->clearReadiness(), [
-                    'state' => $this->stateWithoutReadiness(array_merge($state, ['draft_revision' => $draftRevision])),
-                ]);
+                $run = $this->flows->latestRun($kind, $itemId, true);
+                $item = $this->itemProjection->reread($kind, $itemId, $submissionId);
+                $mapping = $run ? null : $this->mappingReads->materialTypeFlow(EffectiveMaterialType::id($item));
+                $flowReady = PublicationPolicy::runMatchesDraft($run, $state);
+                $manualReady = $this->policy->isManualReady($state, $item, $run, $mapping);
+                if ($flowReady) {
+                    $this->flows->updateRun($run['id'], ['draft_revision' => $draftRevision]);
+                    $values = array_merge($values, [
+                        'state' => 'ready',
+                        'readiness_source' => 'flow',
+                        'readiness_reason' => ($run['finish_reason'] ?? null) ?: null,
+                        'readiness_run_id' => (int)$run['id'],
+                        'readiness_revision' => $draftRevision,
+                        'readiness_context_json' => json_encode(
+                            $this->policy->context($item, $run), JSON_UNESCAPED_SLASHES
+                        ),
+                    ]);
+                } elseif ($manualReady) {
+                    $values['readiness_revision'] = $draftRevision;
+                } else {
+                    $clearReadiness = true;
+                }
             }
         } else {
             throw new \InvalidArgumentException('Unknown item change class.');
+        }
+        if ($clearReadiness) {
+            $values = array_merge($values, $this->clearReadiness(), [
+                'state' => $this->stateWithoutReadiness(array_merge($state, ['draft_revision' => $draftRevision])),
+            ]);
         }
         $this->states->save($kind, $itemId, $values);
     }
 
     public function invalidateDraft($kind, $itemId, $submissionId)
     {
+        if ($this->publicationItems->isAttached($kind, $itemId)) {
+            return;
+        }
         $this->recordChange($kind, $itemId, $submissionId, ItemChangeClass::IDENTITY);
     }
 
     public function invalidateContext($kind, $itemId, $submissionId)
     {
+        if ($this->publicationItems->isAttached($kind, $itemId)) {
+            return;
+        }
         $state = $this->lockForWrite($kind, $itemId, $submissionId);
         $this->states->save($kind, $itemId, array_merge($this->clearReadiness(), [
             'state' => $this->stateWithoutReadiness($state),
@@ -208,6 +210,9 @@ class SubmissionPublicationStateService
 
     public function syncFlowReadiness($kind, $itemId, array $item, ?array $run = null)
     {
+        if ($this->publicationItems->isAttached($kind, $itemId)) {
+            return;
+        }
         $state = $this->lockForWrite($kind, $itemId, $item['submission_id']);
         $ready = PublicationPolicy::runMatchesDraft($run, $state);
         $values = array_merge($this->clearReadiness(), [
