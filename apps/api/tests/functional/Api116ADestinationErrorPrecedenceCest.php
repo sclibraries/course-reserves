@@ -209,8 +209,7 @@ class Api116ADestinationErrorPrecedenceCest extends Api116ADestinationRegistryTe
     public function testFollowOfferingMismatchAcrossItemsPrecedesReplacementEntryConflict(FunctionalTester $I)
     {
         $instanceId = '00000000-0000-4000-8000-000000001183';
-        $firstItem = $this->fixtures->createItem('follow-first-identity-mismatch', $this->offering);
-        $this->setIdentity($firstItem, '00000000-0000-4000-8000-000000001184');
+        $firstItem = $this->fixtures->createItem('follow-first-offering-match', $this->offering);
         $secondItem = $this->fixtures->createItem('follow-second-offering-mismatch', $this->otherOffering);
         $source = $this->fixtures->createElectronicDestination($this->offering, 'follow-multiple-source');
         $sourceId = $this->insertDestination($source);

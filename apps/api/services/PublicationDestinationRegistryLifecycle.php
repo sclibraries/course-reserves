@@ -50,6 +50,81 @@ class PublicationDestinationRegistryLifecycle extends PublicationDestinationRegi
         }, $this->probe);
     }
 
+    /** Retires destinations in one coordinated removal transaction and returns their live item keys. */
+    public function retireMany(array $destinationIds)
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $destinationIds), function ($id) {
+            return $id > 0;
+        })));
+        sort($ids, SORT_NUMERIC);
+        if (!$ids) {
+            return $this->success(['destination_ids' => [], 'items' => []]);
+        }
+
+        return PublicationDestinationTransaction::run(function ($attempt) use ($ids) {
+            $params = [];
+            $slots = [];
+            foreach ($ids as $index => $id) {
+                $slots[] = ':id' . $index;
+                $params[':id' . $index] = $id;
+            }
+            $offeringIds = $this->db->createCommand(
+                'SELECT DISTINCT offering_id FROM publication_destinations WHERE id IN (' . implode(',', $slots) . ') '
+                . 'AND offering_id IS NOT NULL ORDER BY offering_id',
+                $params
+            )->queryColumn();
+            $this->probe->checkpoint('discovered', $attempt);
+            $this->lock->lock(['offering_ids' => $offeringIds]);
+            $this->probe->checkpoint('locked', $attempt);
+
+            $rows = $this->db->createCommand(
+                'SELECT * FROM publication_destinations WHERE id IN (' . implode(',', $slots) . ') '
+                . 'ORDER BY id FOR UPDATE',
+                $params
+            )->queryAll();
+            $retiredIds = [];
+            $items = [];
+            foreach ($rows as $destination) {
+                if ($destination['retired_at'] !== null) {
+                    continue;
+                }
+                $retiredIds[] = (int)$destination['id'];
+                $owner = $this->ownerKey($destination);
+                if ($owner) {
+                    $items[$owner['kind'] . ':' . $owner['id']] = $owner;
+                }
+                foreach ($this->liveAttachments($destination['id']) as $attachment) {
+                    $key = ['kind' => $attachment['item_kind'], 'id' => (int)$attachment['item_id']];
+                    $items[$key['kind'] . ':' . $key['id']] = $key;
+                }
+            }
+
+            foreach ($rows as $destination) {
+                if (!in_array((int)$destination['id'], $retiredIds, true)) {
+                    continue;
+                }
+                $values = [
+                    'course_resource_id' => null,
+                    'physical_reference_id' => null,
+                    'owner_live' => null,
+                    'retired_at' => new Expression('CURRENT_TIMESTAMP'),
+                ];
+                if ($destination['owner_item_kind'] !== null && $destination['owner_item_id'] !== null) {
+                    $values['ownership_source'] = 'released';
+                }
+                $this->db->createCommand()->update('publication_destinations', $values, [
+                    'id' => (int)$destination['id'],
+                ])->execute();
+                $this->detachWhere(['destination_id' => (int)$destination['id']]);
+            }
+
+            return $this->success([
+                'destination_ids' => $retiredIds,
+                'items' => array_values($items),
+            ]);
+        }, $this->probe);
+    }
+
     public function detach(array $item)
     {
         $key = $this->itemKey($item);
@@ -74,7 +149,7 @@ class PublicationDestinationRegistryLifecycle extends PublicationDestinationRegi
             if (!$destination || !$entry) {
                 return $this->error('destination_missing');
             }
-            if (!PublicationItemStatusReader::hasCurrentPointer($destination)) {
+            if ($this->isRetired($destination)) {
                 return $this->error('destination_retired');
             }
             $attachments = $this->liveAttachments($destination['id']);
@@ -106,7 +181,7 @@ class PublicationDestinationRegistryLifecycle extends PublicationDestinationRegi
         }, $this->probe);
     }
 
-    /** Attached items and the live owner, offering across all of them first, then physical identity. */
+    /** Checks all item offerings first, then physical identity for the live owner. */
     private function followError(array $destination, array $entry, array $attachments)
     {
         $offering = $entry['row']['offering_id'];
@@ -124,9 +199,9 @@ class PublicationDestinationRegistryLifecycle extends PublicationDestinationRegi
                 return $error;
             }
         }
-        $ownerItems = $ownerKey ? array_values(array_filter($items, function ($item) use ($ownerKey) {
+        $ownerItems = $ownerKey ? array_filter($items, function ($item) use ($ownerKey) {
             return $item['kind'] === $ownerKey['kind'] && $item['id'] === $ownerKey['id'];
-        })) : [];
+        }) : [];
         $error = $this->physicalError($ownerItems, $entry);
         if ($error !== null) {
             return $error;

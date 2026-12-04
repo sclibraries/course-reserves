@@ -75,7 +75,7 @@ class PublicationDestinationRegistryStore
 
     protected function destinationEntry(array $destination)
     {
-        $pointer = PublicationItemStatusReader::hasCurrentPointer($destination)
+        $pointer = !$this->isRetired($destination)
             ? $this->pointerKey($destination) : null;
         return $pointer ? $this->loadPointer($pointer) : null;
     }
@@ -185,26 +185,16 @@ class PublicationDestinationRegistryStore
             ? 'offering_mismatch' : null;
     }
 
-    /** For a physical entry: every item's identity, then the entry's own identity and ambiguity. */
+    /** Checks supplied item identities before the physical entry's identity and ambiguity. */
     protected function physicalError(array $items, array $entry)
     {
         foreach ($items as $item) {
-            $error = $this->physicalItemError($item, $entry);
+            $error = $entry['kind'] === 'physical'
+                ? $this->snapshots->physicalIdentityError($item['kind'], $item['row'], $entry['row']) : null;
             if ($error !== null) {
                 return $error;
             }
         }
-        return $this->physicalEntryError($entry);
-    }
-
-    protected function physicalItemError(array $item, array $entry)
-    {
-        return $entry['kind'] === 'physical'
-            ? $this->snapshots->physicalIdentityError($item['kind'], $item['row'], $entry['row']) : null;
-    }
-
-    protected function physicalEntryError(array $entry)
-    {
         return $entry['kind'] === 'physical'
             ? $this->snapshots->physicalDestinationError($entry['row'], $entry['ambiguity_ids']) : null;
     }

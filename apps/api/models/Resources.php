@@ -35,6 +35,7 @@ class Resources extends \yii\db\ActiveRecord
     public $course_count;
     public $order; // Add order property to hold the join table's order value
     public $suppressSourceInvalidation = false;
+    public $skipSourceInvalidationItems = [];
     
     /**
      * {@inheritdoc}
@@ -125,7 +126,9 @@ class Resources extends \yii\db\ActiveRecord
     public function afterDelete()
     {
         parent::afterDelete();
-        (new \app\services\SubmissionPublicationInvalidator())->sourceResource($this->resource_id);
+        (new \app\services\SubmissionPublicationInvalidator())->sourceResource(
+            $this->resource_id, null, $this->skipSourceInvalidationItems
+        );
     }
 
     private function loadDynamicFields()

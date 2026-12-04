@@ -5,6 +5,37 @@ use app\services\Transactional;
 
 class Api116ADestinationLifecycleCest extends Api116ADestinationRegistryTestBase
 {
+    public function testBatchRetireReturnsOnlyLiveItemsAndDoesNotWritePublicationState(FunctionalTester $I)
+    {
+        $this->insertPublicationState($this->owner);
+        $this->insertPublicationState($this->attached);
+        $ownerState = $this->stateRow($this->owner);
+        $attachedState = $this->stateRow($this->attached);
+        $pointer = $this->registerOwner('batch-retire');
+        $destinationId = $this->destinationIdForCourseResource($pointer['course_resource_id']);
+        $this->success(Transactional::run(function () use ($destinationId) {
+            return $this->registry()->attach(Api116AFixture::itemKey($this->attached), $destinationId);
+        }));
+
+        $retired = $this->registry()->retireMany([$destinationId]);
+        $this->success($retired);
+        Assert::assertSame([
+            ['kind' => 'new', 'id' => (int)$this->owner['id']],
+            ['kind' => 'new', 'id' => (int)$this->attached['id']],
+        ], $retired['body']['items']);
+        Assert::assertSame($ownerState, $this->stateRow($this->owner));
+        Assert::assertSame($attachedState, $this->stateRow($this->attached));
+        Assert::assertSame(0, $this->workflowEventCount($this->owner));
+        Assert::assertSame(0, $this->workflowEventCount($this->attached));
+
+        $row = $this->destinationRow($destinationId);
+        $repeat = $this->registry()->retireMany([$destinationId]);
+        $this->success($repeat);
+        Assert::assertSame([], $repeat['body']['items']);
+        Assert::assertSame([], $repeat['body']['destination_ids']);
+        Assert::assertSame($row, $this->destinationRow($destinationId));
+    }
+
     public function testReleaseDetachRetireAndRepublishCyclesRetainLifecycleHistory(FunctionalTester $I)
     {
         $ownerItemBefore = $this->fixtures->itemRow($this->owner);

@@ -430,6 +430,17 @@ class Api113PhysicalIdentityCest extends Api109FunctionalCest
             'published_destination_json' => json_encode(['kind' => 'physical', 'physical_reference_id' => $published]),
             'reconciliation_status' => 'verified',
         ])->execute();
+        \Yii::$app->db->createCommand()->insert('publication_destinations', [
+            'destination_kind' => 'physical', 'physical_reference_id' => $published,
+            'offering_id' => $offeringId, 'origin_offering_id' => $offeringId,
+            'owner_item_kind' => 'new', 'owner_item_id' => $publishedItem['id'],
+            'owner_live' => 1, 'ownership_source' => 'published',
+        ])->execute();
+        $publishedDestinationId = (int)\Yii::$app->db->getLastInsertID();
+        $publishedStateBefore = \Yii::$app->db->createCommand(
+            'SELECT * FROM submission_publication_state WHERE item_kind = "new" AND item_id = :id',
+            [':id' => $publishedItem['id']]
+        )->queryOne();
         $publishedSnapshotItem = $this->createItemForOffering('published-snapshot-only', $offeringId, 'new');
         \Yii::$app->db->createCommand()->insert('submission_publication_state', [
             'item_kind' => 'new',
@@ -467,6 +478,13 @@ class Api113PhysicalIdentityCest extends Api109FunctionalCest
         foreach ([$present, $unverified, $published, $publishedSnapshot, $newMarker, $reuseMarker, $otherCourse] as $retainedId) {
             Assert::assertSame(1, $this->referenceCount($retainedId), 'Protected reference ' . $retainedId . ' must remain.');
         }
+        Assert::assertSame('1', \Yii::$app->db->createCommand(
+            'SELECT owner_live FROM publication_destinations WHERE id = :id', [':id' => $publishedDestinationId]
+        )->queryScalar());
+        Assert::assertSame($publishedStateBefore, \Yii::$app->db->createCommand(
+            'SELECT * FROM submission_publication_state WHERE item_kind = "new" AND item_id = :id',
+            [':id' => $publishedItem['id']]
+        )->queryOne());
     }
 
     public function cleanupRejectsInvalidListsAndDoesNotCrossOfferingBoundaries(FunctionalTester $I)

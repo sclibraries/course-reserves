@@ -81,13 +81,13 @@ class SubmissionPublicationInvalidator
         $this->invalidateRows($rows);
     }
 
-    public function sourceResource($resourceId, $publishingItem = null)
+    public function sourceResource($resourceId, $publishingItem = null, array $excludedItems = [])
     {
         $resourceId = SourceResourceId::canonical($resourceId);
         if ($resourceId === null) {
             return;
         }
-        Transactional::run(function () use ($resourceId, $publishingItem) {
+        Transactional::run(function () use ($resourceId, $publishingItem, $excludedItems) {
             $rows = Yii::$app->db->createCommand(
                 'SELECT "new" AS kind, item.id, item.submission_id FROM submission_new_resources item '
                 . 'WHERE item.source_resource_id = :new_id '
@@ -100,16 +100,25 @@ class SubmissionPublicationInvalidator
                     ':reuse_id' => (int)$resourceId,
                 ]
             )->queryAll();
-            $this->invalidateRows($rows, true, $publishingItem);
+            $this->invalidateRows($rows, true, $publishingItem, $excludedItems);
         });
     }
 
-    private function invalidateRows(array $rows, $draft = false, $publishingItem = null)
+    private function invalidateRows(array $rows, $draft = false, $publishingItem = null, array $excludedItems = [])
     {
+        $excluded = [];
+        foreach ($excludedItems as $item) {
+            if (in_array($item['kind'] ?? null, ['new', 'reuse'], true) && (int)($item['id'] ?? 0) > 0) {
+                $excluded[$item['kind'] . ':' . (int)$item['id']] = true;
+            }
+        }
         foreach ($rows as $row) {
             if ($draft && is_array($publishingItem)
                 && ($publishingItem['kind'] ?? null) === $row['kind']
                 && (int)($publishingItem['id'] ?? 0) === (int)$row['id']) {
+                continue;
+            }
+            if (isset($excluded[$row['kind'] . ':' . (int)$row['id']])) {
                 continue;
             }
             $locked = $this->itemLock->lock($row['kind'], $row['id']);

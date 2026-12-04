@@ -42,6 +42,40 @@ class Api116B1CourseLockCest extends Api116B1ConcurrencyCase
         $this->assertHistory('c1-retire', $this->attempt(1));
     }
 
+    public function testRemovalHoldsTheOfferingLockBeforeAConcurrentAttach(ConcurrencyTester $I)
+    {
+        $owner = $this->item('remove-owner');
+        $attachingItem = $this->item('remove-attach');
+        $pointer = $this->electronic('remove-entry');
+        $destinationId = $this->tracker->insertDestination($pointer, [
+            'owner_item_kind' => $owner['kind'],
+            'owner_item_id' => $owner['id'],
+            'owner_live' => 1,
+            'ownership_source' => 'published',
+        ]);
+        $this->tracker->insertPublicationState($owner);
+        $remove = [
+            'course_resource_id' => $pointer['course_resource_id'],
+            'actor' => ['username' => 'test-api116b1-staff', 'role' => 'staff'],
+        ];
+        $this->pauseAt('b3-remove', 'remove_course_resource', $remove, 'locked');
+        $this->startOperation('b3-attach', 'attach_by_id', [
+            'item' => $attachingItem, 'destination_id' => $destinationId,
+        ]);
+        $this->releaseIntoBlock('b3-attach', 'offering', $this->offering);
+
+        $this->supervisor->release('b3-remove', 'locked', 1);
+        $removed = $this->supervisor->complete('b3-remove');
+        Assert::assertTrue($removed['ok'], json_encode($removed));
+        $attached = $this->supervisor->complete('b3-attach');
+        $this->assertStatus($attached, 409, 'destination_retired');
+        Assert::assertNotNull($this->destinationRow($destinationId)['retired_at']);
+        Assert::assertSame([], $this->attachmentRows($attachingItem));
+        Assert::assertSame('pending', $this->stateRow($owner)['state']);
+        Assert::assertSame('18', $this->stateRow($owner)['draft_revision']);
+        $this->assertCourseLockFirst('b3-remove', $removed, [$this->offering]);
+    }
+
     /** C5: course-lock independence only (C7 shows whole transactions in different courses can still interact). */
     public function testC5AnOperationOnAnotherCourseCompletesWhileTheFirstCourseIsLocked(ConcurrencyTester $I)
     {

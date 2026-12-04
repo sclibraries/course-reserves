@@ -9,6 +9,7 @@ use app\filters\RoleAccessFilter;
 use app\models\CourseOfferings;
 use app\models\PhysicalResourceReferences;
 use app\services\PhysicalResourceReferenceIdentity;
+use app\services\PhysicalReferenceCleanupService;
 use app\services\PublicResourceFields;
 use yii\filters\Cors;
 use yii\filters\auth\HttpBearerAuth;
@@ -165,7 +166,13 @@ class PhysicalResourceController extends Controller
         }
 
         try {
-            $deletedCount = $this->cleanupOrphanedReferences($data['offering_id'], $data['folio_resource_ids']);
+            $identity = Yii::$app->user->identity;
+            $deletedCount = Yii::$container->get(PhysicalReferenceCleanupService::class)->cleanup(
+                $data['offering_id'], $data['folio_resource_ids'], [
+                    'username' => (string)$identity->username,
+                    'role' => (string)$identity->role,
+                ]
+            );
             return [
                 'success' => true,
                 'message' => "Cleaned up {$deletedCount} orphaned physical resource references",
@@ -203,69 +210,6 @@ class PhysicalResourceController extends Controller
             }
         }
         throw new NotFoundHttpException('Physical resource reference not found.');
-    }
-
-    private function cleanupOrphanedReferences($offeringId, array $folioResourceIds)
-    {
-        $offeringId = filter_var($offeringId, FILTER_VALIDATE_INT);
-        if ($offeringId === false || $offeringId < 1 || !$folioResourceIds) {
-            return 0;
-        }
-        $ids = [];
-        foreach ($folioResourceIds as $id) {
-            if (!is_scalar($id) || trim((string)$id) === '') {
-                throw new BadRequestHttpException('folio_resource_ids must contain non-empty identifiers.');
-            }
-            $ids[] = (string)$id;
-        }
-        $ids = array_values(array_unique($ids));
-        if (!$ids) {
-            return 0;
-        }
-
-        $matchingOfferingIds = PhysicalResourceReferences::find()
-            ->select(['offering_id'])
-            ->where(['external_resource_id' => $ids])
-            ->column();
-        $hasCurrentOfferingMatch = false;
-        foreach ($matchingOfferingIds as $matchingOfferingId) {
-            if ((int)$matchingOfferingId !== (int)$offeringId) {
-                return 0;
-            }
-            $hasCurrentOfferingMatch = true;
-        }
-        if (!$hasCurrentOfferingMatch) {
-            return 0;
-        }
-
-        $params = [':offering' => $offeringId];
-        $placeholders = [];
-        foreach ($ids as $index => $id) {
-            $placeholder = ':resource' . $index;
-            $placeholders[] = $placeholder;
-            $params[$placeholder] = $id;
-        }
-        $sql = 'SELECT pr.reference_id FROM physical_resource_references pr '
-            . 'WHERE pr.offering_id = :offering AND pr.identity_status = "verified" '
-            . 'AND pr.external_resource_id NOT IN (' . implode(', ', $placeholders) . ') '
-            . 'AND NOT EXISTS (SELECT 1 FROM submission_publication_state ps '
-            . 'WHERE (JSON_UNQUOTE(JSON_EXTRACT(ps.published_destination_json, "$.kind")) = "physical" '
-            . 'AND JSON_UNQUOTE(JSON_EXTRACT(ps.published_destination_json, "$.physical_reference_id")) '
-            . '= CAST(pr.reference_id AS CHAR)) OR '
-            . '(JSON_UNQUOTE(JSON_EXTRACT(ps.published_snapshot, "$.kind")) = "physical" '
-            . 'AND JSON_UNQUOTE(JSON_EXTRACT(ps.published_snapshot, "$.reference.reference_id")) '
-            . '= CAST(pr.reference_id AS CHAR))) '
-            . 'AND NOT EXISTS (SELECT 1 FROM submission_new_resources n '
-            . 'WHERE n.materialized_physical_reference_id = pr.reference_id) '
-            . 'AND NOT EXISTS (SELECT 1 FROM submission_reuse_resources r '
-            . 'WHERE r.materialized_physical_reference_id = pr.reference_id)';
-        $referenceIds = Yii::$app->db->createCommand($sql, $params)->queryColumn();
-        if (!$referenceIds) {
-            return 0;
-        }
-        return Yii::$app->db->createCommand()->delete(
-            'physical_resource_references', ['reference_id' => $referenceIds]
-        )->execute();
     }
 
     private function setMetadata(PhysicalResourceReferences $reference, array $data)

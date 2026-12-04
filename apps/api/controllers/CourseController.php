@@ -19,6 +19,7 @@ use app\models\ResourceLinks;
 use app\services\SubmissionCourseScaffoldService;
 use app\services\CourseOfferingLinkService;
 use app\services\CourseResourceCreateService;
+use app\services\CourseResourceRemovalService;
 use app\components\Roles;
 use app\filters\RoleAccessFilter;
 
@@ -92,6 +93,7 @@ class CourseController extends ActiveController
     public function actions()
     {
         $actions = parent::actions();
+        unset($actions['delete']);
 
         // Customize the data provider for the index action if you want to filter courses
         $actions['index']['prepareDataProvider'] = function () {
@@ -1248,29 +1250,25 @@ class CourseController extends ActiveController
         }
     }
 
-    /**
-     * 7) DELETE /course/unlink-resource?courseId=X&resourceId=Y
-     *    Unlink a resource from a course.
-     */
-
     public function actionUnlinkResource()
     {
-        $body = Yii::$app->request->post();
-        $courseResourceId = $body['courseResourceId'] ?? null;
+        $identity = Yii::$app->user->identity;
+        return Yii::$container->get(CourseResourceRemovalService::class)->unlink(
+            Yii::$app->request->post('courseResourceId'), [
+                'username' => (string)($identity->username ?? $identity->id ?? ''),
+                'role' => (string)($identity->role ?? 'staff'),
+            ]
+        );
+    }
 
-        $courseResource = CourseResources::findOne(['course_resource_id' => $courseResourceId]);
-        if (!$courseResource) {
-            throw new NotFoundHttpException('Link not found.');
+    public function actionDelete($id)
+    {
+        if (!Yii::$container->get(CourseResourceRemovalService::class)->deleteCourse($id)) {
+            Yii::$app->response->statusCode = 409;
+            return ['error_code' => 'items_published'];
         }
-
-        if ($courseResource->delete()) {
-            return [
-                'success' => true,
-                'message' => 'Resource unlinked from course successfully.',
-            ];
-        } else {
-            throw new ServerErrorHttpException('Failed to unlink resource from course.');
-        }
+        Yii::$app->response->statusCode = 204;
+        return null;
     }
 
     /**

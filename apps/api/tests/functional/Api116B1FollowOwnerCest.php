@@ -4,8 +4,7 @@ use PHPUnit\Framework\Assert;
 use app\services\Transactional;
 
 /**
- * API-116B1 review #2: follow() validates the live owner as well as attached items, in the existing precedence
- * (offering_mismatch across all items before any physical identity check). Each destination has no attachments.
+ * Follow checks every item's offering, then the live owner's identity for a physical replacement.
  */
 class Api116B1FollowOwnerCest extends Api116ADestinationRegistryTestBase
 {
@@ -25,6 +24,27 @@ class Api116B1FollowOwnerCest extends Api116ADestinationRegistryTestBase
             $this->offering, 'owner-identity-replacement', '00000000-0000-4000-8000-000000011602'
         );
         $this->assertFollowRejected($sourceId, $replacement, 'destination_unresolved');
+    }
+
+    public function testFollowRejectsAnOwnerIdentityMismatchEvenWhenAnAttachmentMatches(FunctionalTester $I)
+    {
+        $sourceId = $this->ownedSource('owner-mismatch-with-matching-attachment');
+        $this->setIdentity($this->owner, '00000000-0000-4000-8000-000000011606');
+        $this->setIdentity($this->attached, '00000000-0000-4000-8000-000000011607');
+        $destinationId = (int)$sourceId;
+        $this->success(Transactional::run(function () use ($destinationId) {
+            return $this->registry()->attach(Api116AFixture::itemKey($this->attached), $destinationId);
+        }));
+        $beforeDestination = $this->destinationRow($sourceId);
+        $beforeAttachments = $this->attachmentRows($this->attached);
+        $replacement = $this->fixtures->createPhysicalDestination(
+            $this->offering, 'owner-mismatch-follow-replacement', '00000000-0000-4000-8000-000000011607'
+        );
+        $this->assertError(Transactional::run(function () use ($sourceId, $replacement) {
+            return $this->registry()->follow($sourceId, $replacement);
+        }), 'destination_unresolved');
+        Assert::assertSame($beforeDestination, $this->destinationRow($sourceId));
+        Assert::assertSame($beforeAttachments, $this->attachmentRows($this->attached));
     }
 
     public function testFollowRejectsALiveOwnerWithoutIdentityEvidenceForAPhysicalReplacement(FunctionalTester $I)

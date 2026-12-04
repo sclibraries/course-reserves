@@ -271,6 +271,10 @@ function runConcurrencyOperation($operation, array $request, $db, &$attempt)
         'retire' => function () use ($registry, $request) {
             return $registry->retire((int)$request['destination_id']);
         },
+        'remove_course_resource' => function () use ($registry, $probe, $request) {
+            return (new \app\services\CourseResourceRemovalService($registry, null, null, $probe))
+                ->unlink((int)$request['course_resource_id'], $request['actor']);
+        },
         'detach' => function () use ($registry, $item) {
             return $registry->detach($item);
         },

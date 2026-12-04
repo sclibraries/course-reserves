@@ -20,10 +20,16 @@ class ResourceMutationService
     ];
 
     private $invalidator;
+    private $destinationLocks;
+    private $registry;
+    private $removalReset;
 
-    public function __construct($invalidator = null)
+    public function __construct($invalidator = null, $destinationLocks = null, $registry = null, $removalReset = null)
     {
         $this->invalidator = $invalidator ?: new SubmissionPublicationInvalidator();
+        $this->destinationLocks = $destinationLocks ?: new PublicationDestinationLock();
+        $this->registry = $registry ?: new PublicationDestinationRegistry();
+        $this->removalReset = $removalReset ?: new PublicationRemovalReset();
     }
 
     public function update($id, array $data, $publishingItem = null)
@@ -122,11 +128,46 @@ class ResourceMutationService
     public function delete($id)
     {
         return Transactional::retrying(function () use ($id) {
-            $this->lockResource($id);
+            $offeringIds = Yii::$app->db->createCommand(
+                'SELECT offering_id FROM course_resources WHERE resource_id = :id ORDER BY offering_id',
+                [':id' => (int)$id]
+            )->queryColumn();
+            $this->destinationLocks->lock(['offering_ids' => $offeringIds]);
+            if (!$this->lockResource($id)) {
+                throw new NotFoundHttpException('Resource not found');
+            }
             $resource = Resources::findOne($id);
             if (!$resource) {
                 throw new NotFoundHttpException('Resource not found');
             }
+            $courseResources = Yii::$app->db->createCommand(
+                'SELECT course_resource_id, offering_id FROM course_resources WHERE resource_id = :id '
+                . 'ORDER BY offering_id, course_resource_id FOR UPDATE',
+                [':id' => (int)$id]
+            )->queryAll();
+            $knownOfferings = array_map('intval', $offeringIds);
+            $courseResourceIds = [];
+            foreach ($courseResources as $courseResource) {
+                if (!in_array((int)$courseResource['offering_id'], $knownOfferings, true)) {
+                    throw new ItemAssociationChanged('The resource offerings changed during removal.');
+                }
+                $courseResourceIds[] = (int)$courseResource['course_resource_id'];
+            }
+            $destinationIds = [];
+            if ($courseResourceIds) {
+                list($slots, $params) = $this->inList($courseResourceIds, 'course_resource');
+                $destinationIds = Yii::$app->db->createCommand(
+                    'SELECT id FROM publication_destinations WHERE course_resource_id IN (' . $slots . ') '
+                    . 'ORDER BY id FOR UPDATE',
+                    $params
+                )->queryColumn();
+            }
+            $retired = $this->registry->retireMany($destinationIds);
+            if (($retired['status'] ?? null) !== 200) {
+                throw new \RuntimeException('Could not retire resource publication destinations.');
+            }
+            $items = $this->removalReset->reset($retired['body']['items'], $this->staffActor());
+            $resource->skipSourceInvalidationItems = $items;
             if (!$resource->delete()) {
                 throw new BadRequestHttpException('Failed to delete resource.');
             }
@@ -136,10 +177,31 @@ class ResourceMutationService
 
     private function lockResource($resourceId)
     {
-        Yii::$app->db->createCommand(
+        return Yii::$app->db->createCommand(
             'SELECT resource_id FROM resources WHERE resource_id = :id FOR UPDATE',
             [':id' => (int)$resourceId]
         )->queryScalar();
+    }
+
+    private function staffActor()
+    {
+        $identity = Yii::$app->user->identity;
+        return [
+            'username' => (string)($identity->username ?? $identity->id ?? ''),
+            'role' => (string)($identity->role ?? 'staff'),
+        ];
+    }
+
+    private function inList(array $values, $prefix)
+    {
+        $slots = [];
+        $params = [];
+        foreach (array_values($values) as $index => $value) {
+            $slot = ':' . $prefix . $index;
+            $slots[] = $slot;
+            $params[$slot] = (int)$value;
+        }
+        return [implode(', ', $slots), $params];
     }
 
     private function visibilityData(array $data)
