@@ -92,8 +92,9 @@ class Api116ADestinationLifecycleCest extends Api116ADestinationRegistryTestBase
     public function testFollowChangesDestinationKindWithStableIdAndLeavesFrozenInputsUntouched(FunctionalTester $I)
     {
         $instanceId = '00000000-0000-4000-8000-000000001173';
+        $attachedInstanceId = '99999999-9999-4999-8999-999999991173';
         $this->setIdentity($this->owner, $instanceId);
-        $this->setIdentity($this->attached, $instanceId);
+        $this->setIdentity($this->attached, $attachedInstanceId);
         $ownerItemBefore = $this->fixtures->itemRow($this->owner);
         $attachedItemBefore = $this->fixtures->itemRow($this->attached);
         $this->insertPublicationState($this->owner);
@@ -189,6 +190,40 @@ class Api116ADestinationLifecycleCest extends Api116ADestinationRegistryTestBase
         Assert::assertSame($attachedStateBefore, $this->stateRow($this->attached));
         Assert::assertSame(0, $this->workflowEventCount($this->owner));
         Assert::assertSame(0, $this->workflowEventCount($this->attached));
+    }
+
+    public function testFollowPhysicalReplacementAllowsAttachedDraftIdentityToDiffer(FunctionalTester $I)
+    {
+        $sourceIdentity = '99999999-9999-4999-8999-999999991181';
+        $draftIdentity = '99999999-9999-4999-8999-999999991182';
+        $replacementIdentity = '99999999-9999-4999-8999-999999991183';
+        $this->setIdentity($this->attached, $sourceIdentity);
+        $source = $this->fixtures->createPhysicalDestination(
+            $this->offering, 'test-follow-physical-a', $sourceIdentity
+        );
+        $destinationId = $this->insertDestination($source);
+        $this->success(Transactional::run(function () use ($destinationId) {
+            return $this->registry()->attach(Api116AFixture::itemKey($this->attached), $destinationId);
+        }));
+
+        $this->setIdentity($this->attached, $draftIdentity);
+        $draftBefore = $this->fixtures->itemRow($this->attached);
+        $replacement = $this->fixtures->createPhysicalDestination(
+            $this->offering, 'test-follow-physical-b', $replacementIdentity
+        );
+        $this->success(Transactional::run(function () use ($destinationId, $replacement) {
+            return $this->registry()->follow($destinationId, $replacement);
+        }));
+
+        $destination = $this->destinationRow($destinationId);
+        Assert::assertSame((string)$destinationId, $destination['id']);
+        Assert::assertSame((string)$replacement['physical_reference_id'], $destination['physical_reference_id']);
+        Assert::assertSame($draftBefore, $this->fixtures->itemRow($this->attached));
+        $attachment = $this->attachmentRows($this->attached)[0];
+        Assert::assertSame('1', $attachment['live']);
+        $snapshot = json_decode($attachment['attached_snapshot_json'], true);
+        Assert::assertSame('physical', $snapshot['destination_kind']);
+        Assert::assertSame($replacementIdentity, $snapshot['folio_instance_id']);
     }
 
     public function testFollowRollbackLeavesNoPartialPointerOrAttachmentChange(FunctionalTester $I)

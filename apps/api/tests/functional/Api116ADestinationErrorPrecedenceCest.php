@@ -206,7 +206,7 @@ class Api116ADestinationErrorPrecedenceCest extends Api116ADestinationRegistryTe
         }), 'destination_ambiguous');
     }
 
-    public function testFollowOfferingMismatchAcrossItemsPrecedesEarlierPhysicalIdentityFailure(FunctionalTester $I)
+    public function testFollowOfferingMismatchAcrossItemsPrecedesReplacementEntryConflict(FunctionalTester $I)
     {
         $instanceId = '00000000-0000-4000-8000-000000001183';
         $firstItem = $this->fixtures->createItem('follow-first-identity-mismatch', $this->offering);
@@ -219,6 +219,11 @@ class Api116ADestinationErrorPrecedenceCest extends Api116ADestinationRegistryTe
         $replacement = $this->fixtures->createPhysicalDestination(
             $this->offering,
             'follow-multiple-replacement',
+            $instanceId
+        );
+        $this->fixtures->createPhysicalDestination(
+            $this->offering,
+            'follow-multiple-replacement-duplicate',
             $instanceId
         );
 
