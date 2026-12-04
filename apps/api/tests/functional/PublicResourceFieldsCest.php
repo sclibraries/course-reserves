@@ -50,6 +50,7 @@ class PublicResourceFieldsCest extends BaseFunctionalCest
             'item_url' => 'https://example.test/api057-resource',
             'description' => 'API-057 public description',
             'external_note' => 'API-057 public note',
+            'assigned_pages' => 'API-057 pages 4-8',
             'internal_note' => $this->staffNote,
         ])->execute();
         $this->resourceId = (int)$this->db->getLastInsertID();
@@ -74,6 +75,11 @@ class PublicResourceFieldsCest extends BaseFunctionalCest
             'external_resource_id' => 'api057-physical-' . $suffix,
             'resource_type' => 'physical',
             'display_name' => 'API-057 synthetic physical reserve',
+            'public_note' => 'API-057 physical public note',
+            'assigned_pages' => 'API-057 physical pages 9-12',
+            'start_visibility' => '2026-02-01',
+            'end_visibility' => '2026-03-01',
+            'use_visibility' => 1,
             'offering_id' => $this->offeringId,
             'order' => 8,
         ])->execute();
@@ -100,6 +106,7 @@ class PublicResourceFieldsCest extends BaseFunctionalCest
             ['course/resources', ['offeringId' => $this->offeringId]],
             ['course/get-resources', ['courseListingId' => $this->courseListingId]],
             ['course/get-merged-resources', ['courseListingId' => $this->courseListingId]],
+            ['physical-resource/get-references', ['offering_id' => $this->offeringId], 'public-only'],
             ['course/search-resources', ['search' => $this->resourceName]],
             ['resource/index', []],
             ['resource/view', ['id' => $this->resourceId]],
@@ -121,10 +128,17 @@ class PublicResourceFieldsCest extends BaseFunctionalCest
             );
 
             $staff = $this->request($I, $route, $this->staffToken);
-            \PHPUnit\Framework\Assert::assertTrue(
-                $this->hasInternalNoteValue($staff, $this->staffNote),
-                $route[0] . ' must preserve internal_note for valid staff callers.'
-            );
+            if (isset($route[2]) && $route[2] === 'public-only') {
+                \PHPUnit\Framework\Assert::assertFalse(
+                    $this->hasPrivateNoteKey($staff),
+                    $route[0] . ' must keep the public physical list for valid staff callers.'
+                );
+            } else {
+                \PHPUnit\Framework\Assert::assertTrue(
+                    $this->hasInternalNoteValue($staff, $this->staffNote),
+                    $route[0] . ' must preserve internal_note for valid staff callers.'
+                );
+            }
 
             $invalid = $this->request($I, $route, $this->invalidToken);
             \PHPUnit\Framework\Assert::assertFalse(

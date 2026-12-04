@@ -131,9 +131,10 @@ class Api116ADestinationLifecycleCest extends Api116ADestinationRegistryTestBase
         Assert::assertSame($physical['offering_id'], $snapshot['offering_id']);
         Assert::assertSame($this->prefixFreePhysicalLabel('follow-physical'), $snapshot['display_name']);
         Assert::assertSame('test-api116a-registry-barcode-follow-physical', $snapshot['external_resource_id']);
-        Assert::assertSame('Synthetic physical note follow-physical', $snapshot['public_note']);
+        Assert::assertSame('Synthetic physical note follow-physical', $snapshot['external_note']);
         Assert::assertSame('Synthetic physical pages follow-physical', $snapshot['assigned_pages']);
         Assert::assertSame($instanceId, $snapshot['folio_instance_id']);
+        Assert::assertArrayNotHasKey('public_note', $snapshot);
         Assert::assertSame([
             'reference_id' => $beforePhysicalReference['reference_id'],
             'external_resource_id' => $beforePhysicalReference['external_resource_id'],
@@ -144,8 +145,11 @@ class Api116ADestinationLifecycleCest extends Api116ADestinationRegistryTestBase
             'order' => $beforePhysicalReference['order'],
             'created_at' => $beforePhysicalReference['created_at'],
             'updated_at' => $beforePhysicalReference['updated_at'],
-            'public_note' => $beforePhysicalReference['public_note'],
+            'external_note' => $beforePhysicalReference['public_note'],
             'assigned_pages' => $beforePhysicalReference['assigned_pages'],
+            'use_resource_visibility' => $beforePhysicalReference['use_visibility'],
+            'start_visibility' => $beforePhysicalReference['start_visibility'],
+            'end_visibility' => $beforePhysicalReference['end_visibility'],
             'external_id' => $beforePhysicalReference['external_resource_id'],
             'destination_kind' => 'physical',
             'physical_reference_id' => (int)$physical['physical_reference_id'],

@@ -13,6 +13,7 @@ class PublicResourceFieldsTest extends \Codeception\Test\Unit
             'name' => 'Synthetic resource',
             'internal_note' => 'secret',
             'external_note' => 'public',
+            'assigned_pages' => '6-10',
             'start_visibility' => '2026-01-01',
             'order' => 7,
             'future_staff_flag' => true,
@@ -26,6 +27,7 @@ class PublicResourceFieldsTest extends \Codeception\Test\Unit
             'resource_id' => 52,
             'name' => 'Synthetic resource',
             'external_note' => 'public',
+            'assigned_pages' => '6-10',
             'start_visibility' => '2026-01-01',
             'order' => 7,
             'metadata' => [['metadata_id' => 3, 'field_name' => 'term', 'field_value' => 'Fall']],
@@ -60,6 +62,37 @@ class PublicResourceFieldsTest extends \Codeception\Test\Unit
 
         $this->assertSame(['name' => 'Synthetic resource'], PublicResourceFields::serialize($resource, (object) ['role' => 'faculty']));
         $this->assertSame(['name' => 'Synthetic resource'], PublicResourceFields::serialize($resource, (object) ['role' => 'unknown']));
+    }
+
+    public function testPhysicalPublishedFieldsUsePublicNamesAndOmitStoredPrivateNames()
+    {
+        $physical = PublicResourceFields::serializePhysical([
+            'reference_id' => 14,
+            'external_resource_id' => 'test-api115a-physical',
+            'resource_type' => 'physical',
+            'display_name' => 'Test physical reserve',
+            'public_note' => 'Test published note',
+            'assigned_pages' => '12-18',
+            'use_visibility' => 1,
+            'start_visibility' => '2026-01-02',
+            'end_visibility' => '2026-02-03',
+            'offering_id' => 27,
+            'identity_status' => 'unverified',
+            'identity_provenance_json' => '{"private":true}',
+        ]);
+
+        $this->assertSame([
+            'reference_id' => 14,
+            'external_resource_id' => 'test-api115a-physical',
+            'resource_type' => 'physical',
+            'display_name' => 'Test physical reserve',
+            'offering_id' => 27,
+            'external_note' => 'Test published note',
+            'assigned_pages' => '12-18',
+            'use_resource_visibility' => 1,
+            'start_visibility' => '2026-01-02',
+            'end_visibility' => '2026-02-03',
+        ], $physical);
     }
 
     public function testResourceModelFieldDefinitionsUseTheSameRoleAllowlist()

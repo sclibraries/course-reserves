@@ -18,6 +18,7 @@ class Api112OfferingLinkPrivacyCest extends BaseFunctionalCest
     private $suffix;
     private $resourceIds = [];
     private $folderId;
+    private $associationFolderId;
     private $materialTypeId;
     private $staffNote = 'API-112 synthetic internal note';
     private $facultyToken;
@@ -46,6 +47,10 @@ class Api112OfferingLinkPrivacyCest extends BaseFunctionalCest
             'name' => 'API-112 synthetic folder ' . $this->suffix,
         ])->execute();
         $this->folderId = (int)$this->db->getLastInsertID();
+        $this->db->createCommand()->insert('folders', [
+            'name' => 'test-api112 association folder ' . $this->suffix,
+        ])->execute();
+        $this->associationFolderId = (int)$this->db->getLastInsertID();
         $this->db->createCommand()->insert('material_types', [
             'name' => 'API-112 synthetic type ' . $this->suffix,
         ])->execute();
@@ -166,13 +171,19 @@ class Api112OfferingLinkPrivacyCest extends BaseFunctionalCest
 
         $resource = $response['resources'][0];
         foreach ([
-            'resource_id', 'name', 'item_url', 'description', 'external_note', 'start_visibility',
-            'end_visibility', 'use_proxy', 'folder_id', 'folder_name', 'material_type_name',
+            'resource_id', 'name', 'item_url', 'description', 'external_note', 'assigned_pages',
+            'start_visibility', 'end_visibility', 'use_resource_visibility', 'use_proxy', 'folder_id',
+            'folder_name', 'material_type_name',
             'course_resource_id', 'order', 'metadata',
         ] as $field) {
             Assert::assertArrayHasKey($field, $resource, 'Linked public resources must preserve ' . $field . '.');
         }
-        Assert::assertSame('API-112 synthetic folder ' . $this->suffix, $resource['folder_name']);
+        Assert::assertSame('test-api112 association folder ' . $this->suffix, $resource['folder_name']);
+        Assert::assertSame($this->associationFolderId, (int)$resource['folder_id']);
+        Assert::assertSame('2027-03-04', $resource['start_visibility']);
+        Assert::assertSame('2027-04-05', $resource['end_visibility']);
+        Assert::assertSame('1', (string)$resource['use_resource_visibility']);
+        Assert::assertSame('test-api112 assigned pages first', $resource['assigned_pages']);
         Assert::assertSame('API-112 synthetic type ' . $this->suffix, $resource['material_type_name']);
         Assert::assertEquals(4, $resource['order']);
         Assert::assertCount(2, $resource['metadata']);
@@ -277,6 +288,7 @@ class Api112OfferingLinkPrivacyCest extends BaseFunctionalCest
             'description' => 'API-112 synthetic description ' . $label,
             'internal_note' => $note,
             'external_note' => 'API-112 synthetic public note ' . $label,
+            'assigned_pages' => 'test-api112 assigned pages ' . $label,
             'start_visibility' => '2026-01-01',
             'end_visibility' => '2026-12-31',
             'material_type_id' => $this->materialTypeId,
@@ -288,6 +300,10 @@ class Api112OfferingLinkPrivacyCest extends BaseFunctionalCest
             'offering_id' => $this->targetOfferingId,
             'resource_id' => $resourceId,
             'order' => $order,
+            'folder_id' => $this->associationFolderId,
+            'start_visibility' => '2027-03-04',
+            'end_visibility' => '2027-04-05',
+            'use_resource_visibility' => 1,
         ])->execute();
 
         $metadata = $label === 'first'
@@ -335,8 +351,9 @@ class Api112OfferingLinkPrivacyCest extends BaseFunctionalCest
             $this->db->createCommand()->delete('course_offerings', ['course_id' => $courseIds])->execute();
             $this->db->createCommand()->delete('courses', ['course_id' => $courseIds])->execute();
         }
-        if ($this->folderId) {
-            $this->db->createCommand()->delete('folders', ['folder_id' => $this->folderId])->execute();
+        $folderIds = array_filter([$this->folderId, $this->associationFolderId]);
+        if ($folderIds) {
+            $this->db->createCommand()->delete('folders', ['folder_id' => $folderIds])->execute();
         }
         if ($this->materialTypeId) {
             $this->db->createCommand()->delete('material_types', ['material_type_id' => $this->materialTypeId])->execute();

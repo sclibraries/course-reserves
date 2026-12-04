@@ -386,6 +386,7 @@ class Api113PhysicalIdentityCest extends Api109FunctionalCest
             $allowedFields = [
                 'reference_id', 'external_resource_id', 'resource_type', 'display_name', 'offering_id',
                 'folder_id', 'order', 'created_at', 'updated_at', 'folio_instance_id',
+                'external_note', 'assigned_pages', 'use_resource_visibility', 'start_visibility', 'end_visibility',
             ];
             foreach (array_keys($row) as $field) {
                 Assert::assertContains($field, $allowedFields, 'Public response field must be allowlisted: ' . $field);
@@ -905,6 +906,7 @@ class Api113PhysicalIdentityCest extends Api109FunctionalCest
             $allowedFields = [
                 'reference_id', 'external_resource_id', 'resource_type', 'display_name', 'offering_id',
                 'folder_id', 'order', 'created_at', 'updated_at', 'folio_instance_id',
+                'external_note', 'assigned_pages', 'use_resource_visibility', 'start_visibility', 'end_visibility',
             ];
             foreach (array_keys($byIdAfter[$id]) as $field) {
                 Assert::assertContains($field, $allowedFields, 'Public response field must be allowlisted: ' . $field);

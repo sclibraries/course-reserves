@@ -52,6 +52,7 @@ class Api116ADestinationRegistryOperationsCest extends Api116ADestinationRegistr
         Assert::assertSame($pointer['resource_id'], $snapshot['resource_id']);
         Assert::assertSame($this->fixtures->electronicResourceName('owned-live'), $snapshot['name']);
         Assert::assertSame('Synthetic public note owned-live', $snapshot['external_note']);
+        Assert::assertSame('Synthetic live pages owned-live', $snapshot['assigned_pages']);
         Assert::assertSame('Synthetic public metadata owned-live', $snapshot['metadata'][0]['field_value']);
         Assert::assertSame('Synthetic public link owned-live', $snapshot['links'][0]['title']);
         Assert::assertStringNotContainsString('Synthetic private note', json_encode($snapshot));
