@@ -7,7 +7,6 @@ interface MergedCourseResource {
   item_url?: string;
   description?: string;
   notes?: string;
-  external_note?: string;
   folder_name?: string | null;
   order?: string | number;
   links?: Array<{ url?: string; title?: string }>;
@@ -46,7 +45,7 @@ export function mapReuseResources(
       materialType: getElectronicMaterialType(url, originalResource.publication_title),
       url: url || undefined,
       description: resource.description || undefined,
-      notes: [resource.notes, resource.description, resource.external_note].filter(Boolean).join(' ') || undefined,
+      notes: [resource.notes, resource.description].filter(Boolean).join(' ') || undefined,
       order: index,
       folderName: resource.folder_name || undefined,
       _originalResource: originalResource,
