@@ -12,6 +12,8 @@ class PublicResourceFieldsCest extends BaseFunctionalCest
     private $courseId;
     private $offeringId;
     private $resourceId;
+    private $otherResourceId;
+    private $folderIds = [];
     private $courseListingId;
     private $resourceName;
     private $staffNote = 'API-057 synthetic staff-only note';
@@ -45,6 +47,23 @@ class PublicResourceFieldsCest extends BaseFunctionalCest
         ])->execute();
         $this->offeringId = (int)$this->db->getLastInsertID();
 
+        foreach ([
+            'Zulu' => 1,
+            'Alpha' => 2,
+            'Empty' => 0,
+        ] as $name => $position) {
+            $this->db->createCommand()->insert('folders', [
+                'name' => 'test-api057-' . $name . '-' . $suffix,
+            ])->execute();
+            $folderId = (int)$this->db->getLastInsertID();
+            $this->folderIds[$name] = $folderId;
+            $this->db->createCommand()->insert('course_folder_order', [
+                'offering_id' => $this->offeringId,
+                'folder_id' => $folderId,
+                'position' => $position,
+            ])->execute();
+        }
+
         $this->db->createCommand()->insert('resources', [
             'name' => $this->resourceName,
             'item_url' => 'https://example.test/api057-resource',
@@ -52,6 +71,7 @@ class PublicResourceFieldsCest extends BaseFunctionalCest
             'external_note' => 'API-057 public note',
             'assigned_pages' => 'API-057 pages 4-8',
             'internal_note' => $this->staffNote,
+            'folder_id' => $this->folderIds['Zulu'],
         ])->execute();
         $this->resourceId = (int)$this->db->getLastInsertID();
 
@@ -59,6 +79,18 @@ class PublicResourceFieldsCest extends BaseFunctionalCest
             'offering_id' => $this->offeringId,
             'resource_id' => $this->resourceId,
             'order' => 7,
+        ])->execute();
+        $this->db->createCommand()->insert('resources', [
+            'name' => 'test-api057 ordered folder resource ' . $suffix,
+            'item_url' => 'https://example.test/api057-folder-resource',
+            'folder_id' => $this->folderIds['Alpha'],
+        ])->execute();
+        $this->otherResourceId = (int)$this->db->getLastInsertID();
+        $this->db->createCommand()->insert('course_resources', [
+            'offering_id' => $this->offeringId,
+            'resource_id' => $this->otherResourceId,
+            'order' => 3,
+            'folder_id' => $this->folderIds['Alpha'],
         ])->execute();
         $this->db->createCommand()->insert('resource_metadata', [
             'resource_id' => $this->resourceId,
@@ -82,6 +114,7 @@ class PublicResourceFieldsCest extends BaseFunctionalCest
             'use_visibility' => 1,
             'offering_id' => $this->offeringId,
             'order' => 8,
+            'folder_id' => $this->folderIds['Zulu'],
         ])->execute();
 
         $issuedAt = time();
@@ -92,11 +125,15 @@ class PublicResourceFieldsCest extends BaseFunctionalCest
 
     public function _after(FunctionalTester $I)
     {
-        if ($this->resourceId) {
-            $this->db->createCommand()->delete('resources', ['resource_id' => $this->resourceId])->execute();
+        $resourceIds = array_values(array_filter([$this->resourceId, $this->otherResourceId]));
+        if ($resourceIds) {
+            $this->db->createCommand()->delete('resources', ['resource_id' => $resourceIds])->execute();
         }
         if ($this->courseId) {
             $this->db->createCommand()->delete('courses', ['course_id' => $this->courseId])->execute();
+        }
+        if ($this->folderIds) {
+            $this->db->createCommand()->delete('folders', ['folder_id' => array_values($this->folderIds)])->execute();
         }
     }
 
@@ -116,6 +153,22 @@ class PublicResourceFieldsCest extends BaseFunctionalCest
         foreach ($routes as $route) {
             $I->deleteHeader('Authorization');
             $anonymous = $this->request($I, $route);
+            if (in_array($route[0], [
+                'course/resources', 'course/get-resources', 'course/get-merged-resources',
+            ], true)) {
+                \PHPUnit\Framework\Assert::assertSame([
+                    [
+                        'folder_id' => $this->folderIds['Zulu'],
+                        'name' => 'test-api057-Zulu-' . substr($this->courseListingId, strlen('api057-listing-')),
+                        'position' => 1,
+                    ],
+                    [
+                        'folder_id' => $this->folderIds['Alpha'],
+                        'name' => 'test-api057-Alpha-' . substr($this->courseListingId, strlen('api057-listing-')),
+                        'position' => 2,
+                    ],
+                ], $anonymous['folders'], $route[0] . ' must list only live folders in faculty order.');
+            }
             \PHPUnit\Framework\Assert::assertFalse(
                 $this->hasPrivateNoteKey($anonymous),
                 $route[0] . ' must omit private submission notes for anonymous callers.'
