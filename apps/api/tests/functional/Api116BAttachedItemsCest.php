@@ -152,7 +152,7 @@ class Api116BAttachedItemsCest extends Api116ADestinationRegistryTestBase
         \Yii::$app->db->createCommand()->update('submission_new_resources', [
             'last_activity_at' => $lastActivityAt,
         ], ['id' => $this->attached['id']])->execute();
-        Assert::assertNull($this->stateRow($this->attached));
+        Assert::assertFalse($this->stateRow($this->attached));
 
         $this->request($I, 'POST', 'workflow-publication/ready', [], $params);
         $I->seeResponseCodeIs(400);
@@ -167,7 +167,7 @@ class Api116BAttachedItemsCest extends Api116ADestinationRegistryTestBase
         ], $params);
         $I->seeResponseCodeIs(409);
         Assert::assertSame('item_attached', $this->response($I)['error_code']);
-        Assert::assertNull($this->stateRow($this->attached));
+        Assert::assertFalse($this->stateRow($this->attached));
         Assert::assertSame($lastActivityAt, \Yii::$app->db->createCommand(
             'SELECT last_activity_at FROM submission_new_resources WHERE id = :id',
             [':id' => $this->attached['id']]
