@@ -107,6 +107,20 @@ class Api112OfferingLinkPrivacyCest extends BaseFunctionalCest
         }
     }
 
+    public function missingOrUnknownLinkedCourseListingReturns404ToAnonymousCaller(FunctionalTester $I)
+    {
+        $paths = [
+            '/offering-link/get-linked-resources?courseListingId=test-api133-unknown-listing',
+            '/offering-link/get-linked-resources',
+        ];
+
+        foreach ($paths as $path) {
+            list($status, $response) = $this->request($I, $path, null);
+            Assert::assertSame(404, $status, $path . ' must return a not-found response.');
+            Assert::assertSame('Course offering not found.', $response['message']);
+        }
+    }
+
     public function linkedVisibilityDatesFallBackAsAPairOnlyForLegacyAssociations(FunctionalTester $I)
     {
         $resourceId = $this->resourceIds[0];

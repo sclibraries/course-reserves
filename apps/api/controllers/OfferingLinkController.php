@@ -278,6 +278,9 @@ class OfferingLinkController extends ActiveController
     public function actionGetLinkedResources()
     {
         $courseListingId = Yii::$app->request->get('courseListingId'); 
+        if ($courseListingId === null || $courseListingId === '') {
+            throw new NotFoundHttpException('Course offering not found.');
+        }
 
         //find the latest course. There could be many
         $latestOffering = CourseOfferings::find()
@@ -285,13 +288,13 @@ class OfferingLinkController extends ActiveController
             ->orderBy(['start_date' => SORT_DESC])
             ->one();
 
+        if (!$latestOffering) {
+            throw new NotFoundHttpException('Course offering not found.');
+        }
+
         $course = Courses::findOne($latestOffering->course_id);
         if(!$course) {
             throw new NotFoundHttpException('Course not found.');
-        }
-
-        if (!$latestOffering) {
-            throw new NotFoundHttpException('Course offering not found.');
         }
         
 
