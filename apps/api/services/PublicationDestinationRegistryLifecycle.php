@@ -74,7 +74,7 @@ class PublicationDestinationRegistryLifecycle extends PublicationDestinationRegi
             if (!$destination || !$entry) {
                 return $this->error('destination_missing');
             }
-            if ($this->isRetired($destination)) {
+            if (!PublicationItemStatusReader::hasCurrentPointer($destination)) {
                 return $this->error('destination_retired');
             }
             $attachments = $this->liveAttachments($destination['id']);
@@ -124,7 +124,10 @@ class PublicationDestinationRegistryLifecycle extends PublicationDestinationRegi
                 return $error;
             }
         }
-        $error = $this->physicalError($items, $entry);
+        $ownerItems = $ownerKey ? array_values(array_filter($items, function ($item) use ($ownerKey) {
+            return $item['kind'] === $ownerKey['kind'] && $item['id'] === $ownerKey['id'];
+        })) : [];
+        $error = $this->physicalError($ownerItems, $entry);
         if ($error !== null) {
             return $error;
         }

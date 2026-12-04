@@ -75,7 +75,8 @@ class PublicationDestinationRegistryStore
 
     protected function destinationEntry(array $destination)
     {
-        $pointer = $this->isRetired($destination) ? null : $this->pointerKey($destination);
+        $pointer = PublicationItemStatusReader::hasCurrentPointer($destination)
+            ? $this->pointerKey($destination) : null;
         return $pointer ? $this->loadPointer($pointer) : null;
     }
 
@@ -187,22 +188,31 @@ class PublicationDestinationRegistryStore
     /** For a physical entry: every item's identity, then the entry's own identity and ambiguity. */
     protected function physicalError(array $items, array $entry)
     {
-        if ($entry['kind'] !== 'physical') {
-            return null;
-        }
         foreach ($items as $item) {
-            $error = $this->snapshots->physicalIdentityError($item['kind'], $item['row'], $entry['row']);
+            $error = $this->physicalItemError($item, $entry);
             if ($error !== null) {
                 return $error;
             }
         }
-        return $this->snapshots->physicalDestinationError($entry['row'], $entry['ambiguity_ids']);
+        return $this->physicalEntryError($entry);
     }
 
+    protected function physicalItemError(array $item, array $entry)
+    {
+        return $entry['kind'] === 'physical'
+            ? $this->snapshots->physicalIdentityError($item['kind'], $item['row'], $entry['row']) : null;
+    }
+
+    protected function physicalEntryError(array $entry)
+    {
+        return $entry['kind'] === 'physical'
+            ? $this->snapshots->physicalDestinationError($entry['row'], $entry['ambiguity_ids']) : null;
+    }
+
+    /** Keeps inherited registry checks on the shared current-pointer predicate. */
     protected function isRetired(array $destination)
     {
-        return $destination['retired_at'] !== null
-            || ($destination['course_resource_id'] === null && $destination['physical_reference_id'] === null);
+        return !PublicationItemStatusReader::hasCurrentPointer($destination);
     }
 
     protected function samePointer(array $destination, array $pointer)
