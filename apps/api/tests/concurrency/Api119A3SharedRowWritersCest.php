@@ -38,7 +38,7 @@ class Api119A3SharedRowWritersCest extends Api116B1ConcurrencyCase
         parent::_after($I);
     }
 
-    public function resourceDeletionAndRegistryAttachResolveTheirRealLockCycle(ConcurrencyTester $I)
+    public function resourceDeletionTakesOfferingLockBeforeRegistryAttach(ConcurrencyTester $I)
     {
         $item = $this->item('source-delete-race');
         $pointer = $this->electronic('source-delete-race');
@@ -56,17 +56,14 @@ class Api119A3SharedRowWritersCest extends Api116B1ConcurrencyCase
         $this->startOperation('a3-attach', 'shared_attach', [
             'item' => $item,
             'destination_id' => $destinationId,
-            'pause_after' => 'course_resource_locked',
         ]);
-        $locked = $this->supervisor->awaitPhase('a3-attach', 'locked', 1);
-        Assert::assertRegExp('/FROM course_resources/', $locked['context']['sql']);
+        $this->awaitWorkerQuery('a3-attach', '/FROM `?course_offerings`?.*FOR UPDATE/i');
+        Assert::assertSame('contended', $this->lockProbe('offering', $this->offering)['outcome']);
         $this->supervisor->release('a3-delete', 'locked', 1);
-        $this->awaitWorkerQuery('a3-delete', '/DELETE FROM `?resources`?/i');
-        $this->supervisor->release('a3-attach', 'locked', 1);
 
         $deleted = $this->supervisor->complete('a3-delete');
         $attached = $this->supervisor->complete('a3-attach');
-        Assert::assertContains(1213, $deleted['sql_failures'], 'Resource deletion must be a real deadlock victim and retry.');
+        Assert::assertNotContains(1213, $deleted['sql_failures'], 'Offering-first removal must avoid the lock cycle.');
         Assert::assertSame(0, (int)\Yii::$app->db->createCommand(
             'SELECT COUNT(*) FROM resources WHERE resource_id = :id', [':id' => $pointer['resource_id']]
         )->queryScalar());
@@ -74,15 +71,18 @@ class Api119A3SharedRowWritersCest extends Api116B1ConcurrencyCase
             'SELECT COUNT(*) FROM course_resources WHERE resource_id = :id', [':id' => $pointer['resource_id']]
         )->queryScalar());
         $destination = \Yii::$app->db->createCommand(
-            'SELECT course_resource_id FROM publication_destinations WHERE id = :id', [':id' => $destinationId]
+            'SELECT course_resource_id, retired_at FROM publication_destinations WHERE id = :id',
+            [':id' => $destinationId]
         )->queryOne();
-        Assert::assertSame(['course_resource_id' => null], $destination);
+        Assert::assertNull($destination['course_resource_id']);
+        Assert::assertNotNull($destination['retired_at']);
         $attachments = (int)\Yii::$app->db->createCommand(
             'SELECT COUNT(*) FROM publication_attachments WHERE destination_id = :id AND live = 1',
             [':id' => $destinationId]
         )->queryScalar();
-        Assert::assertSame(200, $attached['result']['status']);
-        Assert::assertSame(1, $attachments);
+        Assert::assertSame(409, $attached['result']['status']);
+        Assert::assertSame('destination_retired', $attached['result']['body']['error_code']);
+        Assert::assertSame(0, $attachments);
     }
 
     public function flowVersionCreationAndSwitchResolveTheirActual1213Race(ConcurrencyTester $I)

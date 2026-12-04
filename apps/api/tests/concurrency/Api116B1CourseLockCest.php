@@ -59,9 +59,9 @@ class Api116B1CourseLockCest extends Api116B1ConcurrencyCase
             'actor' => ['username' => 'test-api116b1-staff', 'role' => 'staff'],
         ];
         $this->pauseAt('b3-remove', 'remove_course_resource', $remove, 'locked');
-        $this->startOperation('b3-attach', 'attach_by_id', [
+        $this->pauseAt('b3-attach', 'attach_by_id', [
             'item' => $attachingItem, 'destination_id' => $destinationId,
-        ]);
+        ], 'discovered');
         $this->releaseIntoBlock('b3-attach', 'offering', $this->offering);
 
         $this->supervisor->release('b3-remove', 'locked', 1);
@@ -74,6 +74,7 @@ class Api116B1CourseLockCest extends Api116B1ConcurrencyCase
         Assert::assertSame('pending', $this->stateRow($owner)['state']);
         Assert::assertSame('18', $this->stateRow($owner)['draft_revision']);
         $this->assertCourseLockFirst('b3-remove', $removed, [$this->offering]);
+        $this->assertHistory('b3-attach', $this->attempt(1));
     }
 
     /** C5: course-lock independence only (C7 shows whole transactions in different courses can still interact). */
