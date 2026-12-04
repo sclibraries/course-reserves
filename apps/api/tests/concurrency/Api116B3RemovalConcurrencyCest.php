@@ -11,7 +11,6 @@ class Api116B3RemovalConcurrencyCest extends Api116B1ConcurrencyCase
     {
         $owner = $this->item('b3-course-owner');
         $pointer = $this->electronic('b3-course-entry');
-        $destinationId = $this->tracker->insertDestination($pointer);
         $this->tracker->insertPublicationState($owner);
         $stateBefore = $this->stateRow($owner);
         $courseId = (int)\Yii::$app->db->createCommand(
@@ -23,6 +22,9 @@ class Api116B3RemovalConcurrencyCest extends Api116B1ConcurrencyCase
             'item' => $owner, 'pointer' => $pointer,
         ]);
         $this->assertStatus($published, 200);
+        $destinationId = (int)$published['result']['body']['destination']['id'];
+        Assert::assertGreaterThan(0, $destinationId);
+        $this->tracker->trackDestination($destinationId);
         $this->supervisor->release('b3-course-delete', 'discovered', 1);
         $deleted = $this->supervisor->complete('b3-course-delete');
 
