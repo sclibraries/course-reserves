@@ -7,20 +7,12 @@ use Yii;
 /** Stores per-offering folder positions and builds the matching public folder list. */
 class CourseFolderOrder
 {
+    const ELECTRONIC_FOLDER_ID = 'COALESCE(cr.folder_id, r.folder_id)';
+    const PHYSICAL_FOLDER_ID = 'pr.folder_id';
+
     public function forOffering($offeringId)
     {
-        $rows = Yii::$app->db->createCommand(
-            'SELECT folder_id, `position` FROM course_folder_order '
-            . 'WHERE offering_id = :offering_id ORDER BY folder_id',
-            [':offering_id' => $offeringId]
-        )->queryAll();
-
-        $positions = [];
-        foreach ($rows as $row) {
-            $positions[(int)$row['folder_id']] = (int)$row['position'];
-        }
-
-        return $positions;
+        return $this->readPositions($offeringId, false);
     }
 
     /** The caller owns the transaction and locks the offering before placing a folder. */
@@ -31,10 +23,10 @@ class CourseFolderOrder
             throw new \LogicException('Course folder order must be placed inside the caller transaction.');
         }
 
-        $positions = $this->readForUpdate($offeringId);
+        $positions = $this->readPositions($offeringId, true);
         if (!$positions) {
             $this->seedLegacyFolders($offeringId);
-            $positions = $this->readForUpdate($offeringId);
+            $positions = $this->readPositions($offeringId, true);
         }
 
         $folderId = (int)$folderId;
@@ -54,7 +46,6 @@ class CourseFolderOrder
     public function foldersForOffering($offeringId, array $resources)
     {
         $folders = [];
-        $looseItems = [];
         foreach ($resources as $resource) {
             if (isset($resource['folder_id']) && $resource['folder_id'] !== ''
                 && isset($resource['folder_name'])
@@ -65,8 +56,6 @@ class CourseFolderOrder
                     'name' => $resource['folder_name'],
                     'position' => null,
                 ];
-            } else {
-                $looseItems[] = ['order' => $resource['order'] ?? null];
             }
         }
 
@@ -82,13 +71,11 @@ class CourseFolderOrder
         }
         unset($folder);
 
-        $ordered = self::sortEntries(array_values($folders), $looseItems);
+        $ordered = self::sortEntries(array_values($folders), []);
         $result = [];
         foreach ($ordered as $entry) {
-            if ($entry['entry_type'] === 'folder') {
-                unset($entry['entry_type']);
-                $result[] = $entry;
-            }
+            unset($entry['entry_type']);
+            $result[] = $entry;
         }
 
         return $result;
@@ -111,13 +98,14 @@ class CourseFolderOrder
         return $entries;
     }
 
-    private function readForUpdate($offeringId)
+    private function readPositions($offeringId, $forUpdate)
     {
-        $rows = Yii::$app->db->createCommand(
-            'SELECT folder_id, `position` FROM course_folder_order '
-            . 'WHERE offering_id = :offering_id ORDER BY folder_id FOR UPDATE',
-            [':offering_id' => $offeringId]
-        )->queryAll();
+        $sql = 'SELECT folder_id, `position` FROM course_folder_order '
+            . 'WHERE offering_id = :offering_id ORDER BY folder_id';
+        if ($forUpdate) {
+            $sql .= ' FOR UPDATE';
+        }
+        $rows = Yii::$app->db->createCommand($sql, [':offering_id' => $offeringId])->queryAll();
 
         $positions = [];
         foreach ($rows as $row) {
@@ -133,13 +121,14 @@ class CourseFolderOrder
             'INSERT INTO course_folder_order (offering_id, folder_id, position) '
             . 'SELECT :offering_id, live.folder_id, MIN(COALESCE(live.item_order, 999)) '
             . 'FROM ('
-            . 'SELECT COALESCE(cr.folder_id, r.folder_id) AS folder_id, cr.`order` AS item_order '
+            . 'SELECT ' . self::ELECTRONIC_FOLDER_ID . ' AS folder_id, cr.`order` AS item_order '
             . 'FROM course_resources cr JOIN resources r ON r.resource_id = cr.resource_id '
-            . 'JOIN folders f ON f.folder_id = COALESCE(cr.folder_id, r.folder_id) '
+            . 'JOIN folders f ON f.folder_id = ' . self::ELECTRONIC_FOLDER_ID . ' '
             . 'WHERE cr.offering_id = :electronic_offering_id '
             . 'UNION ALL '
-            . 'SELECT pr.folder_id, pr.`order` AS item_order '
-            . 'FROM physical_resource_references pr JOIN folders f ON f.folder_id = pr.folder_id '
+            . 'SELECT ' . self::PHYSICAL_FOLDER_ID . ', pr.`order` AS item_order '
+            . 'FROM physical_resource_references pr JOIN folders f ON f.folder_id = '
+            . self::PHYSICAL_FOLDER_ID . ' '
             . 'WHERE pr.offering_id = :physical_offering_id'
             . ') live GROUP BY live.folder_id',
             [

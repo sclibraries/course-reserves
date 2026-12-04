@@ -29,7 +29,7 @@ class PublicCourseResourcesReader
                    f.folder_id AS folder_id, f.name AS folder_name, mt.name AS material_type_name
             FROM resources r
             JOIN course_resources cr ON r.resource_id = cr.resource_id
-            LEFT JOIN folders f ON COALESCE(cr.folder_id, r.folder_id) = f.folder_id
+            LEFT JOIN folders f ON " . CourseFolderOrder::ELECTRONIC_FOLDER_ID . " = f.folder_id
             LEFT JOIN material_types mt ON r.material_type_id = mt.material_type_id
             WHERE cr.offering_id = :offering_id
             ORDER BY CASE WHEN cr.`order` IS NOT NULL AND cr.`order` != 999
@@ -86,7 +86,7 @@ class PublicCourseResourcesReader
             LEFT JOIN course_offerings co ON cr.offering_id = co.offering_id
             LEFT JOIN courses c ON co.course_id = c.course_id
             LEFT JOIN resource_metadata rm ON r.resource_id = rm.resource_id
-            LEFT JOIN folders f ON COALESCE(cr.folder_id, r.folder_id) = f.folder_id
+            LEFT JOIN folders f ON " . CourseFolderOrder::ELECTRONIC_FOLDER_ID . " = f.folder_id
             WHERE co.folio_course_id = :courseListingId
             ORDER BY cr.`order` ASC
         ";
@@ -164,7 +164,7 @@ class PublicCourseResourcesReader
                    rl.use_link_visibility
             FROM course_resources cr
             JOIN resources r ON cr.resource_id = r.resource_id
-            LEFT JOIN folders f ON COALESCE(cr.folder_id, r.folder_id) = f.folder_id
+            LEFT JOIN folders f ON " . CourseFolderOrder::ELECTRONIC_FOLDER_ID . " = f.folder_id
             LEFT JOIN resource_links rl ON r.resource_id = rl.resource_id
             WHERE cr.offering_id = :offering_id
             ORDER BY cr.`order` ASC, rl.`order` ASC
@@ -200,7 +200,7 @@ class PublicCourseResourcesReader
         $physicalSql = "
             SELECT pr.*, f.folder_id AS folder_id, f.name AS folder_name
             FROM physical_resource_references pr
-            LEFT JOIN folders f ON pr.folder_id = f.folder_id
+            LEFT JOIN folders f ON " . CourseFolderOrder::PHYSICAL_FOLDER_ID . " = f.folder_id
             WHERE pr.offering_id = :offering_id
         ";
         $references = Yii::$app->db->createCommand($physicalSql, [':offering_id' => $offering->offering_id])->queryAll();

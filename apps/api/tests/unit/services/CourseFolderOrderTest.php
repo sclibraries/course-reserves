@@ -33,9 +33,9 @@ class CourseFolderOrderTest extends \Codeception\Test\Unit
                 ['folder_id' => 1, 'name' => 'Alpha', 'position' => 4],
             ], [['id' => 8, 'order' => 4]], ['item:8', 'folder:1']],
             'name order ignores case' => [[
-                ['folder_id' => 2, 'name' => 'beta', 'position' => 3],
-                ['folder_id' => 1, 'name' => 'Alpha', 'position' => 3],
-            ], [], ['folder:1', 'folder:2']],
+                ['folder_id' => 10, 'name' => 'Beta', 'position' => 3],
+                ['folder_id' => 20, 'name' => 'alpha', 'position' => 3],
+            ], [], ['folder:20', 'folder:10']],
             'name order ignores multibyte case' => [[
                 ['folder_id' => 2, 'name' => 'École', 'position' => 3],
                 ['folder_id' => 1, 'name' => 'école', 'position' => 3],

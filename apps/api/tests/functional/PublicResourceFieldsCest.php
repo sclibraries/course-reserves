@@ -48,8 +48,8 @@ class PublicResourceFieldsCest extends BaseFunctionalCest
         $this->offeringId = (int)$this->db->getLastInsertID();
 
         foreach ([
-            'Zulu' => 2,
-            'Alpha' => 1,
+            'Zulu' => 1,
+            'Alpha' => 2,
             'Empty' => 0,
         ] as $name => $position) {
             $this->db->createCommand()->insert('folders', [
@@ -158,13 +158,13 @@ class PublicResourceFieldsCest extends BaseFunctionalCest
             ], true)) {
                 \PHPUnit\Framework\Assert::assertSame([
                     [
-                        'folder_id' => $this->folderIds['Alpha'],
-                        'name' => 'test-api057-Alpha-' . substr($this->courseListingId, strlen('api057-listing-')),
+                        'folder_id' => $this->folderIds['Zulu'],
+                        'name' => 'test-api057-Zulu-' . substr($this->courseListingId, strlen('api057-listing-')),
                         'position' => 1,
                     ],
                     [
-                        'folder_id' => $this->folderIds['Zulu'],
-                        'name' => 'test-api057-Zulu-' . substr($this->courseListingId, strlen('api057-listing-')),
+                        'folder_id' => $this->folderIds['Alpha'],
+                        'name' => 'test-api057-Alpha-' . substr($this->courseListingId, strlen('api057-listing-')),
                         'position' => 2,
                     ],
                 ], $anonymous['folders'], $route[0] . ' must list only live folders in faculty order.');

@@ -124,10 +124,14 @@ class Api115BFolderOrderCest extends BaseFunctionalCest
         $betaId = $this->createFolder('Beta');
         $gammaId = $this->createFolder('Gamma');
         $deltaId = $this->createFolder('Delta');
+        $resourceFolderId = $this->createFolder('Resource association');
+        $otherOfferingFolderId = $this->createFolder('Other offering only');
         $this->electronicItem($this->offering, $alphaId, 'alpha-later', 4);
         $this->electronicItem($this->offering, $alphaId, 'alpha-first', 2);
         $this->electronicItem($this->offering, $betaId, 'beta-electronic', 9);
         $this->electronicItem($this->offering, $deltaId, 'delta-null', null);
+        $this->electronicResourceFolderItem($this->offering, $resourceFolderId, 'resource-folder', 3);
+        $this->electronicItem($this->otherOffering, $otherOfferingFolderId, 'other-offering', 1);
         $physical = $this->fixtures->createPhysicalDestination(
             $this->offering,
             'beta-physical',
@@ -140,10 +144,20 @@ class Api115BFolderOrderCest extends BaseFunctionalCest
         Assert::assertSame([], (new CourseFolderOrder())->forOffering($this->offering));
         Assert::assertSame(6, $this->place($this->offering, $gammaId, 6));
         $positions = (new CourseFolderOrder())->forOffering($this->offering);
+        Assert::assertArrayNotHasKey($otherOfferingFolderId, $positions);
         ksort($positions);
         Assert::assertSame([
             $alphaId => 2, $betaId => 7, $gammaId => 6, $deltaId => 999,
+            $resourceFolderId => 3,
         ], $positions);
+
+        $newLegacyFolderId = $this->createFolder('Added after seed');
+        $secondPlacedFolderId = $this->createFolder('Second placed');
+        $this->electronicItem($this->offering, $newLegacyFolderId, 'added-after-seed', 1);
+        Assert::assertSame(8, $this->place($this->offering, $secondPlacedFolderId, 8));
+        $positions = (new CourseFolderOrder())->forOffering($this->offering);
+        Assert::assertArrayNotHasKey($newLegacyFolderId, $positions);
+        Assert::assertSame(8, $positions[$secondPlacedFolderId]);
     }
 
     private function place($offeringId, $folderId, $position)
@@ -159,6 +173,17 @@ class Api115BFolderOrderCest extends BaseFunctionalCest
         $pointer = $this->fixtures->createElectronicDestination($offeringId, $suffix);
         \Yii::$app->db->createCommand()->update('course_resources', [
             'folder_id' => $folderId, 'order' => $order,
+        ], ['course_resource_id' => $pointer['course_resource_id']])->execute();
+    }
+
+    private function electronicResourceFolderItem($offeringId, $folderId, $suffix, $order)
+    {
+        $pointer = $this->fixtures->createElectronicDestination($offeringId, $suffix);
+        \Yii::$app->db->createCommand()->update('resources', [
+            'folder_id' => $folderId,
+        ], ['resource_id' => $pointer['resource_id']])->execute();
+        \Yii::$app->db->createCommand()->update('course_resources', [
+            'folder_id' => null, 'order' => $order,
         ], ['course_resource_id' => $pointer['course_resource_id']])->execute();
     }
 
