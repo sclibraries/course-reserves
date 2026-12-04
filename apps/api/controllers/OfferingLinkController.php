@@ -366,7 +366,7 @@ class OfferingLinkController extends ActiveController
         }
         
         // Re-index the array to return a list rather than an associative array keyed by resource_id.
-        $resources = PublicResourceFields::serializeMany(array_values($resources), Yii::$app->user->identity);
+        $resources = PublicResourceFields::serializeMany(array_values($resources), Yii::$app->user->identity, true);
     
         return [
             'course' => $course,
