@@ -134,9 +134,11 @@ class Api115BFolderOrderCest extends BaseFunctionalCest
 
         Assert::assertSame([], (new CourseFolderOrder())->forOffering($this->offering));
         Assert::assertSame(6, $this->place($this->offering, $gammaId, 6));
+        $positions = (new CourseFolderOrder())->forOffering($this->offering);
+        ksort($positions);
         Assert::assertSame([
             $alphaId => 2, $betaId => 7, $gammaId => 6, $deltaId => 999,
-        ], (new CourseFolderOrder())->forOffering($this->offering));
+        ], $positions);
     }
 
     private function place($offeringId, $folderId, $position)
