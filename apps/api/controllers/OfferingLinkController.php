@@ -308,9 +308,12 @@ class OfferingLinkController extends ActiveController
     
         $sql = "
             SELECT r.resource_id, r.name, r.item_url, r.description, r.external_note, r.internal_note,
-                   r.assigned_pages, COALESCE(cr.start_visibility, r.start_visibility) AS start_visibility,
-                   COALESCE(cr.end_visibility, r.end_visibility) AS end_visibility,
-                   COALESCE(cr.use_resource_visibility, 0) AS use_resource_visibility,
+                   r.assigned_pages,
+                   CASE WHEN cr.start_visibility IS NULL AND cr.end_visibility IS NULL
+                        THEN r.start_visibility ELSE cr.start_visibility END AS start_visibility,
+                   CASE WHEN cr.start_visibility IS NULL AND cr.end_visibility IS NULL
+                        THEN r.end_visibility ELSE cr.end_visibility END AS end_visibility,
+                   cr.use_resource_visibility,
                    r.use_proxy,
                    mt.name AS material_type_name,
                    rm.field_name, rm.field_value,

@@ -23,12 +23,10 @@ class PublicCourseResourcesReader
         }
 
         $sql = "
-            SELECT r.*, cr.course_resource_id, cr.`order`,
-                   COALESCE(cr.start_visibility, r.start_visibility) AS start_visibility,
-                   COALESCE(cr.end_visibility, r.end_visibility) AS end_visibility,
+            SELECT r.*, cr.course_resource_id, cr.`order`, cr.start_visibility, cr.end_visibility,
                    cr.use_resource_visibility, cr.use_primary_link_visibility,
                    cr.primary_link_start_visibility, cr.primary_link_end_visibility,
-                   f.folder_id AS public_folder_id, f.name AS folder_name, mt.name AS material_type_name
+                   f.folder_id AS folder_id, f.name AS folder_name, mt.name AS material_type_name
             FROM resources r
             JOIN course_resources cr ON r.resource_id = cr.resource_id
             LEFT JOIN folders f ON COALESCE(cr.folder_id, r.folder_id) = f.folder_id
@@ -41,8 +39,6 @@ class PublicCourseResourcesReader
         $resources = Yii::$app->db->createCommand($sql, [':offering_id' => $offeringId])->queryAll();
 
         foreach ($resources as &$resource) {
-            $resource['folder_id'] = $resource['public_folder_id'];
-            unset($resource['public_folder_id']);
             $metadata = Yii::$app->db->createCommand(
                 'SELECT field_name, field_value FROM resource_metadata WHERE resource_id = :resource_id',
                 [':resource_id' => $resource['resource_id']]
@@ -53,7 +49,8 @@ class PublicCourseResourcesReader
             )->queryAll();
             $resource = PublicResourceFields::serialize(
                 array_merge($resource, ['metadata' => $metadata, 'links' => $links]),
-                $identity
+                $identity,
+                true
             );
         }
         unset($resource);
@@ -74,9 +71,8 @@ class PublicCourseResourcesReader
 
         $sql = "
             SELECT r.resource_id, r.name, r.item_url, r.description, r.external_note, r.internal_note,
-                   r.assigned_pages, COALESCE(cr.start_visibility, r.start_visibility) AS start_visibility,
-                   COALESCE(cr.end_visibility, r.end_visibility) AS end_visibility,
-                   cr.use_resource_visibility, cr.use_primary_link_visibility,
+                   r.assigned_pages, cr.start_visibility, cr.end_visibility,
+                   cr.use_primary_link_visibility,
                    cr.primary_link_start_visibility, cr.primary_link_end_visibility, r.use_proxy,
                    f.folder_id AS folder_id, mt.name AS material_type_name,
                    rm.field_name, rm.field_value, cr.course_resource_id, cr.`order`, f.name AS folder_name
@@ -101,7 +97,6 @@ class PublicCourseResourcesReader
                     'external_note' => $row['external_note'], 'internal_note' => $row['internal_note'],
                     'assigned_pages' => $row['assigned_pages'],
                     'start_visibility' => $row['start_visibility'], 'end_visibility' => $row['end_visibility'],
-                    'use_resource_visibility' => $row['use_resource_visibility'],
                     'use_proxy' => $row['use_proxy'], 'folder_id' => $row['folder_id'],
                     'folder_name' => $row['folder_name'], 'material_type_name' => $row['material_type_name'],
                     'course_resource_id' => $row['course_resource_id'], 'order' => $row['order'],
@@ -133,7 +128,7 @@ class PublicCourseResourcesReader
             }
         }
 
-        $resources = PublicResourceFields::serializeMany(array_values($resources), $identity);
+        $resources = PublicResourceFields::serializeMany(array_values($resources), $identity, true);
         return ['course' => $course, 'resources' => $resources, 'count' => count($resources)];
     }
 
@@ -194,26 +189,35 @@ class PublicCourseResourcesReader
         }
 
         $physicalSql = "
-            SELECT 'physical' AS resource_type, pr.external_resource_id AS id,
-                   pr.display_name AS title, pr.resource_type, NULL AS item_url, NULL AS description,
-                   pr.public_note AS external_note, NULL AS internal_note, pr.assigned_pages,
-                   pr.start_visibility, pr.end_visibility, pr.use_visibility AS use_resource_visibility,
-                   0 AS use_proxy, f.folder_id AS folder_id, f.name AS folder_name,
-                   pr.reference_id AS course_resource_id, pr.`order`
+            SELECT pr.*, f.folder_id AS folder_id, f.name AS folder_name
             FROM physical_resource_references pr
             LEFT JOIN folders f ON pr.folder_id = f.folder_id
             WHERE pr.offering_id = :offering_id
         ";
-        $physical = Yii::$app->db->createCommand($physicalSql, [':offering_id' => $offering->offering_id])->queryAll();
-        foreach ($physical as &$resource) {
-            $resource['links'] = [];
-            $resource['use_primary_link_visibility'] = null;
-            $resource['primary_link_start_visibility'] = null;
-            $resource['primary_link_end_visibility'] = null;
+        $references = Yii::$app->db->createCommand($physicalSql, [':offering_id' => $offering->offering_id])->queryAll();
+        $physical = [];
+        foreach ($references as $reference) {
+            $folderName = $reference['folder_name'];
+            $reference = PublicResourceFields::serializePhysical($reference);
+            $physical[] = [
+                'resource_type' => $reference['resource_type'], 'id' => $reference['external_resource_id'],
+                'title' => $reference['display_name'], 'item_url' => null, 'description' => null,
+                'external_note' => $reference['external_note'], 'internal_note' => null,
+                'assigned_pages' => $reference['assigned_pages'],
+                'start_visibility' => $reference['start_visibility'], 'end_visibility' => $reference['end_visibility'],
+                'use_resource_visibility' => $reference['use_resource_visibility'], 'use_proxy' => 0,
+                'folder_id' => $reference['folder_id'], 'folder_name' => $folderName,
+                'course_resource_id' => $reference['reference_id'], 'order' => $reference['order'],
+                'links' => [], 'use_primary_link_visibility' => null,
+                'primary_link_start_visibility' => null, 'primary_link_end_visibility' => null,
+            ];
         }
-        unset($resource);
 
-        $merged = PublicResourceFields::serializeMany(array_merge(array_values($electronic), $physical), $identity);
+        $merged = PublicResourceFields::serializeMany(
+            array_merge(array_values($electronic), $physical),
+            $identity,
+            true
+        );
         usort($merged, function ($a, $b) {
             if ($a['resource_type'] === 'electronic' && $a['order'] == 999
                 && $b['resource_type'] === 'electronic' && $b['order'] == 999) {

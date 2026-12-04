@@ -27,12 +27,13 @@ class PublicResourceFieldsTest extends \Codeception\Test\Unit
             'resource_id' => 52,
             'name' => 'Synthetic resource',
             'external_note' => 'public',
-            'assigned_pages' => '6-10',
             'start_visibility' => '2026-01-01',
             'order' => 7,
             'metadata' => [['metadata_id' => 3, 'field_name' => 'term', 'field_value' => 'Fall']],
             'links' => [['link_id' => 4, 'url' => 'https://example.test/resource', 'created_at' => '2026-01-01']],
         ], $result);
+        $offeringResult = PublicResourceFields::serialize($resource, null, true);
+        $this->assertSame('6-10', $offeringResult['assigned_pages']);
     }
 
     public function testStaffSerializationAddsInternalNoteWithoutChangingPublicFields()
@@ -78,6 +79,7 @@ class PublicResourceFieldsTest extends \Codeception\Test\Unit
             'end_visibility' => '2026-02-03',
             'offering_id' => 27,
             'identity_status' => 'unverified',
+            'folio_instance_id' => 'test-api115a-unverified-instance',
             'identity_provenance_json' => '{"private":true}',
         ]);
 
@@ -93,6 +95,7 @@ class PublicResourceFieldsTest extends \Codeception\Test\Unit
             'start_visibility' => '2026-01-02',
             'end_visibility' => '2026-02-03',
         ], $physical);
+        $this->assertArrayNotHasKey('folio_instance_id', $physical);
     }
 
     public function testResourceModelFieldDefinitionsUseTheSameRoleAllowlist()
@@ -100,6 +103,7 @@ class PublicResourceFieldsTest extends \Codeception\Test\Unit
         $fields = [
             'resource_id' => 'resource_id',
             'internal_note' => 'internal_note',
+            'assigned_pages' => 'assigned_pages',
             'name' => 'name',
             'future_field' => 'future_field',
         ];

@@ -65,7 +65,7 @@ class PublicationDestinationSnapshot
             [':id' => (int)$resource['resource_id']]
         )->queryAll();
 
-        $snapshot = PublicResourceFields::serialize($row, null);
+        $snapshot = PublicResourceFields::serialize($row, null, true);
         $snapshot['destination_kind'] = 'electronic';
         $snapshot['offering_id'] = (int)$row['offering_id'];
         $snapshot['course_resource_id'] = (int)$row['course_resource_id'];
@@ -84,17 +84,12 @@ class PublicationDestinationSnapshot
         }
 
         $snapshot = PublicResourceFields::serializePhysical($reference);
-        $folioInstanceId = $snapshot['folio_instance_id'] ?? null;
-        unset($snapshot['folio_instance_id']);
         $snapshot['offering_id'] = (int)$reference['offering_id'];
         $snapshot = array_merge($snapshot, [
             'external_id' => $reference['external_resource_id'],
             'destination_kind' => 'physical',
             'physical_reference_id' => (int)$reference['reference_id'],
         ]);
-        if ($folioInstanceId !== null) {
-            $snapshot['folio_instance_id'] = $folioInstanceId;
-        }
         return [
             'row' => $reference,
             'snapshot' => $snapshot,

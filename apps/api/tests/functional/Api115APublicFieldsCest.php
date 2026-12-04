@@ -2,9 +2,9 @@
 
 use PHPUnit\Framework\Assert;
 
-require_once __DIR__ . '/../_support/Api115APublicFieldsFixture.php';
+require_once __DIR__ . '/Api115APublicFieldsTestBase.php';
 
-class Api115APublicFieldsCest extends Api115APublicFieldsFixture
+class Api115APublicFieldsCest extends Api115APublicFieldsTestBase
 {
     public function singleOfferingRoutesExposeOnlyPublishedFieldsForEachCaller(FunctionalTester $I)
     {
@@ -17,7 +17,6 @@ class Api115APublicFieldsCest extends Api115APublicFieldsFixture
             ['/course/get-merged-resources?courseListingId=' . $this->listingIds['target'], 'id', $beta, 'electronic'],
             ['/course/get-merged-resources?courseListingId=' . $this->listingIds['target'], 'id', $alphaExternalId, 'physical'],
             ['/physical-resource/get-references?offering_id=' . $this->offeringIds['target'], 'reference_id', $alphaPhysical, 'physical'],
-            ['/offering-link/get-linked-resources?courseListingId=' . $this->listingIds['source'], 'resource_id', $beta, 'electronic'],
         ];
         $callers = [
             ['anonymous', null], ['faculty', $this->facultyToken], ['invalid', $this->invalidToken],
@@ -34,6 +33,23 @@ class Api115APublicFieldsCest extends Api115APublicFieldsFixture
 
                 if ($route[3] === 'electronic') {
                     $this->assertElectronicFields($field);
+                    if ($route[0] === '/course/get-resources?courseListingId=' . $this->listingIds['target']) {
+                        Assert::assertArrayNotHasKey('use_resource_visibility', $field);
+                        $expectedKeys = [
+                            'resource_id', 'name', 'item_url', 'description', 'external_note', 'assigned_pages',
+                            'start_visibility', 'end_visibility', 'use_proxy', 'folder_id', 'folder_name',
+                            'material_type_name', 'course_resource_id', 'order', 'metadata', 'links',
+                        ];
+                        if ($caller[0] === 'staff') {
+                            $expectedKeys[] = 'internal_note';
+                        }
+                        $actualKeys = array_keys($field);
+                        sort($actualKeys);
+                        sort($expectedKeys);
+                        Assert::assertSame($expectedKeys, $actualKeys);
+                    } else {
+                        Assert::assertSame('1', (string)$field['use_resource_visibility']);
+                    }
                     if ($caller[0] === 'staff') {
                         Assert::assertSame($this->staffNote, $field['internal_note']);
                     } else {
@@ -54,11 +70,26 @@ class Api115APublicFieldsCest extends Api115APublicFieldsFixture
 
     public function courseReadRoutesKeepTheirExistingOrderRules(FunctionalTester $I)
     {
-        $resources = $this->get($I, '/course/' . $this->offeringIds['target'] . '/resources')['resources'];
+        $this->db->createCommand()->update('course_resources', [
+            'start_visibility' => null,
+            'end_visibility' => null,
+        ], ['offering_id' => $this->offeringIds['target'], 'resource_id' => $this->resourceIds[0]])->execute();
+
+        $courseResources = $this->get($I, '/course/' . $this->offeringIds['target'] . '/resources')['resources'];
+        $cleared = $this->findBy($courseResources, 'resource_id', $this->resourceIds[0]);
+        Assert::assertNull($cleared['start_visibility']);
+        Assert::assertNull($cleared['end_visibility']);
+
+        $resources = $this->get($I, '/course/get-resources?courseListingId=' . $this->listingIds['target'])['resources'];
+        $cleared = $this->findBy($resources, 'resource_id', $this->resourceIds[0]);
+        Assert::assertNull($cleared['start_visibility']);
+        Assert::assertNull($cleared['end_visibility']);
+        Assert::assertArrayNotHasKey('use_resource_visibility', $cleared);
+
         Assert::assertSame([
             $this->resourceIds[0], $this->resourceIds[1], $this->resourceIds[5],
-            $this->resourceIds[2], $this->resourceIds[3], $this->resourceIds[4],
-        ], array_map('intval', array_column($resources, 'resource_id')));
+            $this->resourceIds[2], $this->resourceIds[4], $this->resourceIds[3],
+        ], array_map('intval', array_column($courseResources, 'resource_id')));
 
         $resources = $this->get($I, '/course/get-resources?courseListingId=' . $this->listingIds['target'])['resources'];
         Assert::assertSame((string)$this->resourceIds[2], (string)$resources[0]['resource_id']);
@@ -67,31 +98,43 @@ class Api115APublicFieldsCest extends Api115APublicFieldsFixture
         $expectedEqualOrderIds = [$this->resourceIds[0], $this->resourceIds[1]];
         sort($expectedEqualOrderIds);
         Assert::assertSame($expectedEqualOrderIds, $equalOrderIds);
-        Assert::assertSame(999, (int)$resources[3]['order']);
-        Assert::assertSame(999, (int)$resources[4]['order']);
+        $nineNinetyNineIds = array_map('intval', array_column(array_slice($resources, 3, 2), 'resource_id'));
+        sort($nineNinetyNineIds);
+        $expectedNineNinetyNineIds = [$this->resourceIds[3], $this->resourceIds[4]];
+        sort($expectedNineNinetyNineIds);
+        Assert::assertSame($expectedNineNinetyNineIds, $nineNinetyNineIds);
         Assert::assertSame(1000, (int)$resources[5]['order']);
 
         $merged = $this->get($I, '/course/get-merged-resources?courseListingId=' . $this->listingIds['target'])['resources'];
-        $electronic = array_values(array_filter($merged, function ($row) {
+        Assert::assertSame([
+            ['electronic', (string)$this->resourceIds[2], null],
+            ['electronic', (string)$this->resourceIds[1], 5],
+            ['electronic', (string)$this->resourceIds[0], 5],
+        ], array_map(function ($row) {
+            return [$row['resource_type'], (string)$row['id'], $row['order'] === null ? null : (int)$row['order']];
+        }, array_slice($merged, 0, 3)));
+        $nineNinetyNine = array_slice($merged, 3, 4);
+        Assert::assertSame([999, 999, 999, 999], array_map('intval', array_column($nineNinetyNine, 'order')));
+        $nineNinetyNineElectronic = array_values(array_filter($nineNinetyNine, function ($row) {
             return $row['resource_type'] === 'electronic';
         }));
-        Assert::assertSame((string)$this->resourceIds[2], (string)$electronic[0]['id']);
-        Assert::assertSame(['test-api115a Alpha resource ' . $this->suffix, 'test-api115a Beta resource ' . $this->suffix], [
-            $electronic[1]['title'], $electronic[2]['title'],
-        ]);
         Assert::assertSame([
-            (string)$this->resourceIds[3], (string)$this->resourceIds[4],
-        ], array_map('strval', array_column(array_values(array_filter($electronic, function ($row) {
-            return $row['order'] == 999;
-        })), 'id')));
-        $physicalTitles = array_column(array_values(array_filter($merged, function ($row) {
-            return $row['resource_type'] === 'physical' && (int)$row['order'] === 999;
-        })), 'title');
+            (string)$this->resourceIds[4], (string)$this->resourceIds[3],
+        ], array_map('strval', array_column($nineNinetyNineElectronic, 'id')));
+        $nineNinetyNineKinds = array_column($nineNinetyNine, 'resource_type');
+        sort($nineNinetyNineKinds);
+        Assert::assertSame(['electronic', 'electronic', 'physical', 'physical'], $nineNinetyNineKinds);
+        Assert::assertSame((string)$this->resourceIds[5], (string)$merged[7]['id']);
+        Assert::assertSame(1000, (int)$merged[7]['order']);
+
+        $physicalOnly = $this->get(
+            $I,
+            '/course/get-merged-resources?courseListingId=' . $this->listingIds['physical-only']
+        )['resources'];
         Assert::assertSame([
             'test-api115a Alpha physical ' . $this->suffix,
             'test-api115a Zulu physical ' . $this->suffix,
-        ], $physicalTitles);
-        Assert::assertSame(1000, (int)$electronic[5]['order']);
+        ], array_column($physicalOnly, 'title'));
     }
 
     public function courseReadsUseGlobalFolderFallbackAndTreatDanglingPointersAsUnfiled(FunctionalTester $I)
@@ -125,7 +168,6 @@ class Api115APublicFieldsCest extends Api115APublicFieldsFixture
         Assert::assertSame('test-api115a association folder ' . $this->suffix, $resource['folder_name']);
         Assert::assertSame('2027-03-04', $resource['start_visibility']);
         Assert::assertSame('2027-04-05', $resource['end_visibility']);
-        Assert::assertSame('1', (string)$resource['use_resource_visibility']);
         Assert::assertSame(5, (int)$resource['order']);
     }
 

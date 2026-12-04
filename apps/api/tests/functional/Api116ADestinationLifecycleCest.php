@@ -108,6 +108,11 @@ class Api116ADestinationLifecycleCest extends Api116ADestinationRegistryTestBase
         }));
         $beforeAttachment = $this->attachmentRows($this->attached)[0];
         $physical = $this->fixtures->createPhysicalDestination($this->offering, 'follow-physical', $instanceId);
+        \Yii::$app->db->createCommand()->update('physical_resource_references', [
+            'use_visibility' => 1,
+            'start_visibility' => '2027-05-06',
+            'end_visibility' => '2027-06-07',
+        ], ['reference_id' => $physical['physical_reference_id']])->execute();
         $beforePhysicalReference = \Yii::$app->db->createCommand(
             'SELECT * FROM physical_resource_references WHERE reference_id = :id',
             [':id' => $physical['physical_reference_id']]
@@ -133,9 +138,12 @@ class Api116ADestinationLifecycleCest extends Api116ADestinationRegistryTestBase
         Assert::assertSame('test-api116a-registry-barcode-follow-physical', $snapshot['external_resource_id']);
         Assert::assertSame('Synthetic physical note follow-physical', $snapshot['external_note']);
         Assert::assertSame('Synthetic physical pages follow-physical', $snapshot['assigned_pages']);
+        Assert::assertSame('1', (string)$snapshot['use_resource_visibility']);
+        Assert::assertSame('2027-05-06', $snapshot['start_visibility']);
+        Assert::assertSame('2027-06-07', $snapshot['end_visibility']);
         Assert::assertSame($instanceId, $snapshot['folio_instance_id']);
         Assert::assertArrayNotHasKey('public_note', $snapshot);
-        Assert::assertSame([
+        $expectedSnapshot = [
             'reference_id' => $beforePhysicalReference['reference_id'],
             'external_resource_id' => $beforePhysicalReference['external_resource_id'],
             'resource_type' => $beforePhysicalReference['resource_type'],
@@ -154,7 +162,14 @@ class Api116ADestinationLifecycleCest extends Api116ADestinationRegistryTestBase
             'destination_kind' => 'physical',
             'physical_reference_id' => (int)$physical['physical_reference_id'],
             'folio_instance_id' => $instanceId,
-        ], $snapshot, 'The frozen physical snapshot includes every contracted field and no internal identity evidence.');
+        ];
+        ksort($expectedSnapshot);
+        ksort($snapshot);
+        Assert::assertSame(
+            $expectedSnapshot,
+            $snapshot,
+            'The frozen physical snapshot includes every contracted field and no internal identity evidence.'
+        );
         Assert::assertArrayNotHasKey('course_resource_id', $snapshot);
         Assert::assertArrayNotHasKey('identity_provenance_json', $snapshot);
         Assert::assertSame($beforePhysicalReference, \Yii::$app->db->createCommand(

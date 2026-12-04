@@ -9,6 +9,7 @@ use app\filters\RoleAccessFilter;
 use app\models\CourseOfferings;
 use app\models\PhysicalResourceReferences;
 use app\services\PhysicalResourceReferenceIdentity;
+use app\services\PublicResourceFields;
 use yii\filters\Cors;
 use yii\filters\auth\HttpBearerAuth;
 use yii\rest\Controller;
@@ -298,7 +299,7 @@ class PhysicalResourceController extends Controller
 
     private function publicReference(PhysicalResourceReferences $reference)
     {
-        return \app\services\PublicResourceFields::serializePhysical($reference->getAttributes());
+        return PublicResourceFields::serializePhysical($reference->getAttributes());
     }
 
 }

@@ -22,7 +22,6 @@ class PublicResourceFields
         'folder_id',
         'description',
         'external_note',
-        'assigned_pages',
         'start_visibility',
         'end_visibility',
         'institution',
@@ -45,6 +44,8 @@ class PublicResourceFields
         'metadata',
         'links',
     ];
+
+    private const OFFERING_FIELDS = ['assigned_pages'];
 
     private const STAFF_FIELDS = ['internal_note'];
 
@@ -88,7 +89,7 @@ class PublicResourceFields
         'use_link_visibility',
     ];
 
-    public static function serialize($resource, $identity)
+    public static function serialize($resource, $identity, $includeOfferingFields = false)
     {
         if ($resource instanceof Arrayable) {
             $resource = $resource->toArray();
@@ -97,7 +98,7 @@ class PublicResourceFields
             return $resource;
         }
 
-        $allowed = self::allowedFields($identity);
+        $allowed = self::allowedFields($identity, $includeOfferingFields);
 
         $serialized = [];
         foreach ($resource as $field => $value) {
@@ -115,11 +116,11 @@ class PublicResourceFields
         return $serialized;
     }
 
-    public static function serializeMany(array $resources, $identity)
+    public static function serializeMany(array $resources, $identity, $includeOfferingFields = false)
     {
         $serialized = [];
         foreach ($resources as $key => $resource) {
-            $serialized[$key] = self::serialize($resource, $identity);
+            $serialized[$key] = self::serialize($resource, $identity, $includeOfferingFields);
         }
 
         return $serialized;
@@ -162,9 +163,12 @@ class PublicResourceFields
         return $filtered;
     }
 
-    private static function allowedFields($identity)
+    private static function allowedFields($identity, $includeOfferingFields = false)
     {
         $fields = self::PUBLIC_FIELDS;
+        if ($includeOfferingFields) {
+            $fields = array_merge($fields, self::OFFERING_FIELDS);
+        }
         if (Roles::isStaff($identity->role ?? null)) {
             $fields = array_merge($fields, self::STAFF_FIELDS);
         }

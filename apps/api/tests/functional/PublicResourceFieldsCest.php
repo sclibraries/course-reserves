@@ -29,14 +29,14 @@ class PublicResourceFieldsCest extends BaseFunctionalCest
         $this->resourceName = 'API-057 synthetic resource ' . $suffix;
 
         $this->db->createCommand()->insert('courses', [
-            'permanent_course_uuid' => $this->uuid(),
+            'permanent_course_uuid' => $this->syntheticUuid(),
             'course_name' => 'API-057 synthetic course ' . $suffix,
             'course_number' => 'TEST-API057-' . $suffix,
         ])->execute();
         $this->courseId = (int)$this->db->getLastInsertID();
 
         $this->db->createCommand()->insert('course_offerings', [
-            'offering_uuid' => $this->uuid(),
+            'offering_uuid' => $this->syntheticUuid(),
             'course_id' => $this->courseId,
             'folio_course_id' => $this->courseListingId,
             'term_id' => 'api057-term-' . $suffix,
@@ -85,9 +85,9 @@ class PublicResourceFieldsCest extends BaseFunctionalCest
         ])->execute();
 
         $issuedAt = time();
-        $this->facultyToken = $this->token('faculty', $issuedAt, $issuedAt + 3600);
-        $this->staffToken = $this->token('staff', $issuedAt, $issuedAt + 3600);
-        $this->expiredToken = $this->token('staff', $issuedAt - 3600, $issuedAt - 1);
+        $this->facultyToken = $this->syntheticToken('faculty', $issuedAt, $issuedAt + 3600, 'test-api057-', 999000057);
+        $this->staffToken = $this->syntheticToken('staff', $issuedAt, $issuedAt + 3600, 'test-api057-', 999000057);
+        $this->expiredToken = $this->syntheticToken('staff', $issuedAt - 3600, $issuedAt - 1, 'test-api057-', 999000057);
     }
 
     public function _after(FunctionalTester $I)
@@ -107,9 +107,9 @@ class PublicResourceFieldsCest extends BaseFunctionalCest
             ['course/get-resources', ['courseListingId' => $this->courseListingId]],
             ['course/get-merged-resources', ['courseListingId' => $this->courseListingId]],
             ['physical-resource/get-references', ['offering_id' => $this->offeringId], 'public-only'],
-            ['course/search-resources', ['search' => $this->resourceName]],
-            ['resource/index', []],
-            ['resource/view', ['id' => $this->resourceId]],
+            ['course/search-resources', ['search' => $this->resourceName], 'global-no-pages'],
+            ['resource/index', [], 'global-no-pages'],
+            ['resource/view', ['id' => $this->resourceId], 'global-no-pages'],
             ['resource/search', ['name' => $this->resourceName]],
         ];
 
@@ -120,6 +120,12 @@ class PublicResourceFieldsCest extends BaseFunctionalCest
                 $this->hasPrivateNoteKey($anonymous),
                 $route[0] . ' must omit private submission notes for anonymous callers.'
             );
+            if (isset($route[2]) && $route[2] === 'global-no-pages') {
+                \PHPUnit\Framework\Assert::assertFalse(
+                    $this->hasAssignedPages($anonymous),
+                    $route[0] . ' must keep assigned_pages off global resource routes.'
+                );
+            }
 
             $faculty = $this->request($I, $route, $this->facultyToken);
             \PHPUnit\Framework\Assert::assertFalse(
@@ -132,6 +138,11 @@ class PublicResourceFieldsCest extends BaseFunctionalCest
                 \PHPUnit\Framework\Assert::assertFalse(
                     $this->hasPrivateNoteKey($staff),
                     $route[0] . ' must keep the public physical list for valid staff callers.'
+                );
+                \PHPUnit\Framework\Assert::assertSame(
+                    $anonymous[0],
+                    $staff[0],
+                    'Staff and anonymous callers must receive the identical public physical reference.'
                 );
             } else {
                 \PHPUnit\Framework\Assert::assertTrue(
@@ -205,23 +216,19 @@ class PublicResourceFieldsCest extends BaseFunctionalCest
         return false;
     }
 
-    private function token($role, $issuedAt, $expiresAt)
+    private function hasAssignedPages($value)
     {
-        return \Firebase\JWT\JWT::encode([
-            'iat' => $issuedAt,
-            'exp' => $expiresAt,
-            'username' => 'test-api057-' . $role,
-            'role' => $role,
-            'id' => 999000057,
-        ], getenv('JWT_SECRET_KEY'), 'HS256');
-    }
-
-    private function uuid()
-    {
-        $bytes = random_bytes(16);
-        $bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40);
-        $bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80);
-
-        return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
+        if (!is_array($value)) {
+            return false;
+        }
+        if (array_key_exists('assigned_pages', $value)) {
+            return true;
+        }
+        foreach ($value as $child) {
+            if ($this->hasAssignedPages($child)) {
+                return true;
+            }
+        }
+        return false;
     }
 }
