@@ -33,7 +33,7 @@ class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
                         'courseResourceId' => $pointer['course_resource_id'],
                     ]);
                 } else {
-                    $this->request($I, 'DELETE', 'resource/' . $pointer['resource_id'], []);
+                    $this->request($I, 'DELETE', 'resource/delete', [], ['id' => $pointer['resource_id']]);
                 }
                 $I->seeResponseCodeIs($path === 'unlink' ? 200 : 204);
                 $this->assertReset($item, $before, $itemBefore, $runBefore);
@@ -54,6 +54,7 @@ class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
 
     public function testPhysicalCleanupResetsOwnersForBothItemKinds(FunctionalTester $I)
     {
+        $presentExternalIds = [];
         foreach (['new', 'reuse'] as $kind) {
             $suffix = 'cleanup-' . $kind;
             $item = $this->newItem($suffix, $this->offering, $kind);
@@ -69,14 +70,14 @@ class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
             $itemBefore = $this->fixtures->itemRow($item);
             $runId = $this->fixtures->createFinishedRun($item, $suffix);
             $runBefore = $this->runRow($item);
-            $externalId = \Yii::$app->db->createCommand(
+            $presentExternalIds[] = \Yii::$app->db->createCommand(
                 'SELECT external_resource_id FROM physical_resource_references WHERE reference_id = :id',
                 [':id' => $present['physical_reference_id']]
             )->queryScalar();
 
             $this->request($I, 'POST', 'physical-resource/cleanup-references', [
                 'offering_id' => $this->offering,
-                'folio_resource_ids' => [$externalId],
+                'folio_resource_ids' => $presentExternalIds,
             ]);
             $I->seeResponseCodeIs(200);
             Assert::assertSame(1, $this->response($I)['deleted_count']);
@@ -110,7 +111,7 @@ class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
         $owner = $this->newItem('course-delete-owner', $secondOffering, 'new');
         $ownerPointer = $this->fixtures->createElectronicDestination($secondOffering, 'course-delete-owner');
         $ownerDestinationId = $this->registerRemovalOwner($owner, $ownerPointer);
-        $this->request($I, 'DELETE', 'course/' . $courseId, []);
+        $this->request($I, 'DELETE', 'course/delete', [], ['id' => $courseId]);
         $I->seeResponseCodeIs(409);
         Assert::assertSame('items_published', $this->response($I)['error_code']);
 
@@ -121,12 +122,12 @@ class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
         $result = $registry->attach(['kind' => $attached['kind'], 'id' => $attached['id']], $attachedPointer);
         $this->assertSuccess($result);
         $attachedDestinationId = $this->destinationIdForCourseResource($attachedPointer['course_resource_id']);
-        $this->request($I, 'DELETE', 'course/' . $courseId, []);
+        $this->request($I, 'DELETE', 'course/delete', [], ['id' => $courseId]);
         $I->seeResponseCodeIs(409);
         Assert::assertSame('items_published', $this->response($I)['error_code']);
 
         $registry->detach(['kind' => $attached['kind'], 'id' => $attached['id']]);
-        $this->request($I, 'DELETE', 'course/' . $courseId, []);
+        $this->request($I, 'DELETE', 'course/delete', [], ['id' => $courseId]);
         $I->seeResponseCodeIs(204);
         Assert::assertSame(0, (int)\Yii::$app->db->createCommand(
             'SELECT COUNT(*) FROM course_offerings WHERE course_id = :id', [':id' => $courseId]
@@ -166,7 +167,7 @@ class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
             $beforeStates[] = $this->seedState($item);
             $beforeItems[] = $this->fixtures->itemRow($item);
         }
-        $this->request($I, 'DELETE', 'resource/' . $pointer['resource_id'], []);
+        $this->request($I, 'DELETE', 'resource/delete', [], ['id' => $pointer['resource_id']]);
         $I->seeResponseCodeIs(204);
         foreach ([0, 1] as $index) {
             Assert::assertSame(1, $this->workflowEventCount($items[$index]));
