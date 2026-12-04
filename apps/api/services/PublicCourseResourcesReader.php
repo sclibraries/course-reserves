@@ -55,7 +55,11 @@ class PublicCourseResourcesReader
         }
         unset($resource);
 
-        return ['course' => $course, 'resources' => $resources];
+        return [
+            'course' => $course,
+            'resources' => $resources,
+            'folders' => (new CourseFolderOrder())->foldersForOffering($offeringId, $resources),
+        ];
     }
 
     public function getResources($courseListingId, $identity)
@@ -129,7 +133,12 @@ class PublicCourseResourcesReader
         }
 
         $resources = PublicResourceFields::serializeMany(array_values($resources), $identity, true);
-        return ['course' => $course, 'resources' => $resources, 'count' => count($resources)];
+        return [
+            'course' => $course,
+            'resources' => $resources,
+            'count' => count($resources),
+            'folders' => (new CourseFolderOrder())->foldersForOffering($offering->offering_id, $resources),
+        ];
     }
 
     public function getMergedResources($courseListingId, $identity)
@@ -235,6 +244,10 @@ class PublicCourseResourcesReader
             return strcmp($a['title'], $b['title']);
         });
 
-        return ['resources' => $merged, 'count' => count($merged)];
+        return [
+            'resources' => $merged,
+            'count' => count($merged),
+            'folders' => (new CourseFolderOrder())->foldersForOffering($offering->offering_id, $merged),
+        ];
     }
 }
