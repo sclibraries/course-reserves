@@ -304,7 +304,9 @@ class Api116ADestinationRefreshCest extends Api116ADestinationRegistryTestBase
             'name' => 'test-api116a-registry-renamed-folder',
         ], ['id' => $folderId]);
         $I->seeResponseCodeIs(200);
-        $I->seeResponseContainsJson(['folder_id' => $folderId, 'name' => 'test-api116a-registry-renamed-folder']);
+        $response = $this->response($I);
+        Assert::assertSame((string)$folderId, (string)$response['folder_id']);
+        Assert::assertSame('test-api116a-registry-renamed-folder', $response['name']);
 
         Assert::assertSame('test-api116a-registry-renamed-folder', $this->snapshotFor($this->owner)['folder_name']);
         Assert::assertSame('test-api116a-registry-renamed-folder', $this->snapshotFor($this->attached)['folder_name']);
