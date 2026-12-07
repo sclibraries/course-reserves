@@ -37,6 +37,16 @@ class Api116B1RaceCest extends Api116B1ConcurrencyCase
         $this->runFollowVersusAttach(false);
     }
 
+    public function testCourseReorderRefreshesAnAttachmentThatCommitsFirst(ConcurrencyTester $I)
+    {
+        $this->runReorderVersusAttach(true);
+    }
+
+    public function testAttachmentAfterCourseReorderTakesTheNewOrder(ConcurrencyTester $I)
+    {
+        $this->runReorderVersusAttach(false);
+    }
+
     private function runIdenticalRace($operation, $lazy)
     {
         $item = $this->item('race-' . $operation);
@@ -119,5 +129,53 @@ class Api116B1RaceCest extends Api116B1ConcurrencyCase
         }
         $this->assertHistory('c4-attach', $this->attempt(1, ['attach']));
         $this->assertHistory('c4-follow', $this->attempt(1, ['dest']));
+    }
+
+    private function runReorderVersusAttach($attachFirst)
+    {
+        $item = $this->item('course-reorder-attach-' . ($attachFirst ? 'attach-first' : 'reorder-first'));
+        $pointer = $this->electronic('course-reorder-attach');
+        $destinationId = $this->tracker->insertDestination($pointer);
+        $reorderLabel = $attachFirst ? 'course-order-attach-first' : 'course-order-reorder-first';
+        $attachLabel = $attachFirst ? 'course-order-new-attachment' : 'course-order-after-reorder';
+        $payload = ['resources' => [[
+            'course_resource_id' => $pointer['course_resource_id'],
+            'order' => 4,
+        ]]];
+
+        $this->pauseAt($reorderLabel, 'course_resource_order', $payload, $attachFirst ? 'discovered' : 'locked');
+        if ($attachFirst) {
+            $attached = $this->runOperation($attachLabel, 'attach_by_id', [
+                'item' => $item,
+                'destination_id' => $destinationId,
+            ]);
+            $this->assertStatus($attached, 200);
+            $this->supervisor->release($reorderLabel, 'discovered', 1);
+            $reordered = $this->supervisor->complete($reorderLabel);
+        } else {
+            $this->pauseAt($attachLabel, 'attach_by_id', [
+                'item' => $item,
+                'destination_id' => $destinationId,
+            ], 'discovered');
+            $this->releaseIntoBlock($attachLabel, 'offering', $this->offering);
+            $this->supervisor->release($reorderLabel, 'locked', 1);
+            $reordered = $this->supervisor->complete($reorderLabel);
+            $attached = $this->supervisor->complete($attachLabel);
+            $this->assertStatus($attached, 200);
+        }
+
+        Assert::assertTrue($reordered['ok']);
+        Assert::assertSame(['success' => true], $reordered['result']['body']);
+        Assert::assertSame('4', (string)$this->row(
+            'course_resources',
+            'course_resource_id = :id',
+            [':id' => $pointer['course_resource_id']]
+        )['order']);
+        $attachment = $this->attachmentRows($item)[0];
+        Assert::assertSame($destinationId, (int)$attachment['destination_id']);
+        Assert::assertSame('4', (string)json_decode($attachment['attached_snapshot_json'], true)['order']);
+        $this->assertCourseLockFirst($reorderLabel, $reordered, [$this->offering]);
+        $this->assertHistory($reorderLabel, $this->attempt(1));
+        $this->assertHistory($attachLabel, $this->attempt(1, ['attach']));
     }
 }

@@ -255,6 +255,7 @@ function runConcurrencyOperation($operation, array $request, $db, &$attempt)
     });
     $registry = new PublicationDestinationRegistry($db, null, null, $probe);
     $mutation = new \app\services\ResourceMutationService(null, null, $registry, null, $probe);
+    $courseResourceOrder = new \app\services\CourseResourceOrderService(null, null, $registry, $probe, $db);
     $item = $request['item'] ?? [];
     $operations = [
         'step_result' => function () use ($request) {
@@ -318,6 +319,11 @@ function runConcurrencyOperation($operation, array $request, $db, &$attempt)
                 'folder_id' => $folder->folder_id,
                 'name' => $folder->name,
             ]];
+        },
+        'course_resource_order' => function () use ($courseResourceOrder, $probe, $request, &$attempt) {
+            $body = $courseResourceOrder->reorderCourseResources($request['resources']);
+            $probe->checkpoint('committed', $attempt);
+            return ['status' => 200, 'body' => $body];
         },
     ];
     if (!isset($operations[$operation])) {

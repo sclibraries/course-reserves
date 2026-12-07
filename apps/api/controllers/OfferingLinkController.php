@@ -15,6 +15,7 @@ use yii\filters\auth\HttpBearerAuth;
 use app\components\Roles;
 use app\filters\RoleAccessFilter;
 use app\services\PublicResourceFields;
+use app\services\CourseResourceOrderService;
 use app\services\ResourceReuseService;
 
 class OfferingLinkController extends ActiveController
@@ -238,7 +239,6 @@ class OfferingLinkController extends ActiveController
         }
         
         $offeringId = $body['offering_id'];
-        $resources = $body['resources'];
         
         // Verify the offering exists
         $offering = CourseOfferings::findOne($offeringId);
@@ -246,31 +246,12 @@ class OfferingLinkController extends ActiveController
             throw new NotFoundHttpException('Course offering not found.');
         }
         
-        $transaction = Yii::$app->db->beginTransaction();
         try {
-            foreach ($resources as $resource) {
-                if (!isset($resource['resource_id']) || !isset($resource['order'])) {
-                    continue;
-                }
-                
-                $courseResource = CourseResources::findOne([
-                    'resource_id' => $resource['resource_id'],
-                    'offering_id' => $offeringId
-                ]);
-                
-                if ($courseResource) {
-                    $courseResource->order = (int)$resource['order'];
-                    if (!$courseResource->save()) {
-                        throw new BadRequestHttpException(json_encode($courseResource->errors));
-                    }
-                }
-            }
-            
-            $transaction->commit();
-            return ['success' => true];
-            
+            return (new CourseResourceOrderService())->reorderOfferingResources(
+                (int)$offering->offering_id,
+                is_array($body['resources']) ? $body['resources'] : []
+            );
         } catch (\Exception $e) {
-            $transaction->rollBack();
             throw new BadRequestHttpException($e->getMessage());
         }
     }

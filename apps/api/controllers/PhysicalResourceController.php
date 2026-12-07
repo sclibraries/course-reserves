@@ -8,9 +8,10 @@ use app\components\CorsOriginPolicy;
 use app\filters\RoleAccessFilter;
 use app\models\CourseOfferings;
 use app\models\PhysicalResourceReferences;
-use app\services\PhysicalResourceReferenceIdentity;
+use app\services\PhysicalResourceReferenceMutationService;
 use app\services\PhysicalReferenceCleanupService;
 use app\services\PublicResourceFields;
+use app\services\PublicationDestinationLock;
 use yii\filters\Cors;
 use yii\filters\auth\HttpBearerAuth;
 use yii\rest\Controller;
@@ -72,22 +73,26 @@ class PhysicalResourceController extends Controller
         }
 
         $data['external_resource_id'] = trim((string)$data['external_resource_id']);
-        $reference = PhysicalResourceReferences::findOne([
-            'external_resource_id' => $data['external_resource_id'],
-            'offering_id' => $data['offering_id'],
-        ]);
-        $isNew = !$reference;
-        if (!$reference) {
-            $reference = new PhysicalResourceReferences();
+        $offeringId = PublicationDestinationLock::positiveId($data['offering_id']);
+        if ($offeringId !== null) {
+            $data['offering_id'] = $offeringId;
         }
-        $this->setMetadata($reference, $data);
-        if ($isNew || !$reference->identity_status) {
-            $identity = (new PhysicalResourceReferenceIdentity())->resolve(null, [
-                'external_resource_id' => $data['external_resource_id'],
-                'destination_class' => 'print',
-            ]);
-            $this->setIdentity($reference, $identity);
+        $mutations = new PhysicalResourceReferenceMutationService();
+        $updated = $offeringId === null ? null : $mutations->updateExisting(
+            $data['external_resource_id'],
+            $offeringId,
+            $data
+        );
+        if ($updated !== null) {
+            if ($updated['errors']) {
+                Yii::$app->response->statusCode = 400;
+                return ['errors' => $updated['errors']];
+            }
+            return $this->staffReference($updated['reference']);
         }
+        $reference = new PhysicalResourceReferences();
+        $mutations->setMetadata($reference, $data);
+        $mutations->setIdentityForExternalId($reference, $data['external_resource_id']);
 
         if ($reference->save()) {
             return $this->staffReference($reference);
@@ -115,10 +120,11 @@ class PhysicalResourceController extends Controller
             throw new BadRequestHttpException('Missing offering_id or resources data.');
         }
 
-        $offeringId = $body['offering_id'];
-        if (!CourseOfferings::findOne($offeringId)) {
+        $offeringId = PublicationDestinationLock::positiveId($body['offering_id']);
+        if ($offeringId === null || !CourseOfferings::findOne($offeringId)) {
             throw new NotFoundHttpException('Course offering not found.');
         }
+        $resources = [];
         foreach ($body['resources'] as $resourceData) {
             if (!is_array($resourceData) || !isset($resourceData['external_resource_id'], $resourceData['order'])
                 || !is_scalar($resourceData['external_resource_id'])
@@ -126,23 +132,34 @@ class PhysicalResourceController extends Controller
             ) {
                 continue;
             }
-            $externalId = trim((string)$resourceData['external_resource_id']);
-            $reference = PhysicalResourceReferences::findOne([
+            $resourceData['external_resource_id'] = trim((string)$resourceData['external_resource_id']);
+            $resources[] = $resourceData;
+        }
+
+        $mutations = new PhysicalResourceReferenceMutationService();
+        $processed = array_fill_keys($mutations->reorderExisting($offeringId, $resources), true);
+        foreach ($resources as $resourceData) {
+            $externalId = $resourceData['external_resource_id'];
+            if (isset($processed[$externalId])) {
+                continue;
+            }
+
+            $updated = $mutations->updateExisting($externalId, $offeringId, [
+                'order' => $resourceData['order'],
+            ], false);
+            if ($updated !== null) {
+                if ($updated['errors']) {
+                    throw new ServerErrorHttpException('Failed to update resource order.');
+                }
+                continue;
+            }
+
+            $reference = new PhysicalResourceReferences([
                 'external_resource_id' => $externalId,
                 'offering_id' => $offeringId,
+                'display_name' => $resourceData['display_name'] ?? '',
             ]);
-            if (!$reference) {
-                $reference = new PhysicalResourceReferences([
-                    'external_resource_id' => $externalId,
-                    'offering_id' => $offeringId,
-                    'display_name' => $resourceData['display_name'] ?? '',
-                ]);
-                $identity = (new PhysicalResourceReferenceIdentity())->resolve(null, [
-                    'external_resource_id' => $externalId,
-                    'destination_class' => 'print',
-                ]);
-                $this->setIdentity($reference, $identity);
-            }
+            $mutations->setIdentityForExternalId($reference, $externalId);
             $reference->order = $resourceData['order'];
             if (!$reference->save()) {
                 Yii::error('Failed to save physical resource reference: ' . json_encode($reference->errors));
@@ -207,25 +224,6 @@ class PhysicalResourceController extends Controller
             }
         }
         throw new NotFoundHttpException('Physical resource reference not found.');
-    }
-
-    private function setMetadata(PhysicalResourceReferences $reference, array $data)
-    {
-        foreach (['external_resource_id', 'resource_type', 'display_name', 'offering_id', 'folder_id', 'order'] as $field) {
-            if (array_key_exists($field, $data)) {
-                $reference->$field = $data[$field];
-            }
-        }
-    }
-
-    private function setIdentity(PhysicalResourceReferences $reference, array $identity)
-    {
-        $reference->external_resource_id = $identity['external_resource_id'];
-        $reference->folio_instance_id = $identity['folio_instance_id'];
-        $reference->legacy_identifier = $identity['legacy_identifier'];
-        $reference->legacy_identifier_type = $identity['legacy_identifier_type'];
-        $reference->identity_status = $identity['identity_status'];
-        $reference->identity_provenance_json = json_encode($identity['provenance'], JSON_UNESCAPED_SLASHES);
     }
 
     private function staffReference(PhysicalResourceReferences $reference)

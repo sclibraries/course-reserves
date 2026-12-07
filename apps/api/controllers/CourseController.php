@@ -18,6 +18,7 @@ use app\models\CourseOfferings;
 use app\models\ResourceLinks;
 use app\services\CourseOfferingLinkService;
 use app\services\CourseResourceCreateService;
+use app\services\CourseResourceOrderService;
 use app\services\CourseResourceRemovalService;
 use app\components\Roles;
 use app\filters\RoleAccessFilter;
@@ -896,7 +897,6 @@ class CourseController extends ActiveController
         }
 
         $offeringId = $body['courseId'];
-        $resources = $body['resources'];
 
         //It looks like the course offering is sent so we need to find the course id from the offering
         $courseId = CourseOfferings::findOne($offeringId)->course_id;
@@ -907,25 +907,9 @@ class CourseController extends ActiveController
             throw new NotFoundHttpException('Course not found.');
         }
 
-        // Loop through each resource and update its order
-        foreach ($resources as $resourceData) {
-            $courseResourceId = $resourceData['course_resource_id'] ?? null;
-            $order = $resourceData['order'] ?? null;
-
-            if (!$courseResourceId || $order === null) {
-                continue; // Skip invalid entries
-            }
-
-            $courseResource = CourseResources::findOne(['course_resource_id' => $courseResourceId]);
-            if ($courseResource) {
-                $courseResource->order = $order;
-                if (!$courseResource->save()) {
-                    throw new ServerErrorHttpException('Failed to update order for course resource: ' . $courseResourceId);
-                }
-            }
-        }
-
-        return ['success' => true];
+        return (new CourseResourceOrderService())->reorderCourseResources(
+            is_array($body['resources']) ? $body['resources'] : []
+        );
     }
 
 
