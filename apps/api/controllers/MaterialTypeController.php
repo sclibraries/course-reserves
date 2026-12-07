@@ -10,10 +10,24 @@ use yii\filters\Cors;
 use yii\web\NotFoundHttpException;
 use app\models\MaterialTypes;
 use app\models\MaterialTypeFields;
+use app\services\SnapshotFieldChangeService;
 
 class MaterialTypeController extends ActiveController
 {
     public $modelClass = 'app\models\MaterialTypes';
+
+    public function actions()
+    {
+        $actions = parent::actions();
+        unset($actions['delete']);
+        return $actions;
+    }
+
+    public function actionDelete($id)
+    {
+        (new SnapshotFieldChangeService())->deleteMaterialType($id);
+        Yii::$app->getResponse()->setStatusCode(204);
+    }
 
     /**
      * Define behaviors for authentication, CORS, and access rules.

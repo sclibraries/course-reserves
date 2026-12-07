@@ -4,6 +4,7 @@ namespace app\controllers;
 
 use app\components\Roles;
 use app\filters\RoleAccessFilter;
+use app\services\SnapshotFieldChangeService;
 use Yii;
 use yii\rest\ActiveController;
 use yii\filters\auth\HttpBearerAuth;
@@ -52,6 +53,7 @@ class FolderController extends ActiveController
     public function actions()
     {
         $actions = parent::actions();
+        unset($actions['update'], $actions['delete']);
         
         // Disable pagination to return all folders
         $actions['index']['prepareDataProvider'] = function () {
@@ -62,6 +64,21 @@ class FolderController extends ActiveController
         };
         
         return $actions;
+    }
+
+    public function actionUpdate($id)
+    {
+        return (new SnapshotFieldChangeService())->updateFolder(
+            $id,
+            Yii::$app->getRequest()->getBodyParams(),
+            $this->updateScenario
+        );
+    }
+
+    public function actionDelete($id)
+    {
+        (new SnapshotFieldChangeService())->deleteFolder($id);
+        Yii::$app->getResponse()->setStatusCode(204);
     }
     
     public function actionOptions() {

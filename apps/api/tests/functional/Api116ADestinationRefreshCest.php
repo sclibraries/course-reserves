@@ -274,6 +274,117 @@ class Api116ADestinationRefreshCest extends Api116ADestinationRegistryTestBase
         )->queryScalar());
     }
 
+    public function folderRenameRefreshesElectronicAndPhysicalAttachments(FunctionalTester $I)
+    {
+        $folderId = $this->insertFolder('test-api116a-registry-rename-folder');
+        $fallback = $this->fixtures->createElectronicDestination($this->offering, 'folder-rename-fallback');
+        \Yii::$app->db->createCommand()->update('resources', ['folder_id' => $folderId], [
+            'resource_id' => $fallback['resource_id'],
+        ])->execute();
+        $explicit = $this->fixtures->createElectronicDestination($this->otherOffering, 'folder-rename-explicit');
+        \Yii::$app->db->createCommand()->update('course_resources', ['folder_id' => $folderId], [
+            'course_resource_id' => $explicit['course_resource_id'],
+        ])->execute();
+        $this->attachPointer($fallback, $this->owner);
+        $this->attachPointer($explicit, $this->attached);
+
+        $physical = $this->fixtures->createPhysicalDestination(
+            $this->offering,
+            'folder-rename-physical',
+            '99999999-9999-4999-8999-999999991167'
+        );
+        \Yii::$app->db->createCommand()->update('physical_resource_references', ['folder_id' => $folderId], [
+            'reference_id' => $physical['physical_reference_id'],
+        ])->execute();
+        $this->attachPointer($physical, $this->otherItem);
+        $this->seedStalePhysicalSnapshot($this->otherItem);
+
+        $this->request($I, 'PUT', 'folder/update', [
+            'name' => 'test-api116a-registry-renamed-folder',
+        ], ['id' => $folderId]);
+        $I->seeResponseCodeIs(200);
+        $I->seeResponseContainsJson(['folder_id' => $folderId, 'name' => 'test-api116a-registry-renamed-folder']);
+
+        Assert::assertSame('test-api116a-registry-renamed-folder', $this->snapshotFor($this->owner)['folder_name']);
+        Assert::assertSame('test-api116a-registry-renamed-folder', $this->snapshotFor($this->attached)['folder_name']);
+        $physicalSnapshot = $this->snapshotFor($this->otherItem);
+        Assert::assertSame((string)$folderId, (string)$physicalSnapshot['folder_id']);
+        Assert::assertSame(
+            'test-api116a-registry-live physical folder-rename-physical',
+            $physicalSnapshot['display_name']
+        );
+        Assert::assertNotSame('2020-01-01 00:00:00', $this->attachmentRows($this->otherItem)[0]['updated_at']);
+    }
+
+    public function folderDeleteRefreshesElectronicAndPhysicalAttachments(FunctionalTester $I)
+    {
+        $folderId = $this->insertFolder('test-api116a-registry-delete-folder');
+        $pointer = $this->fixtures->createElectronicDestination($this->offering, 'folder-delete-fallback');
+        \Yii::$app->db->createCommand()->update('resources', ['folder_id' => $folderId], [
+            'resource_id' => $pointer['resource_id'],
+        ])->execute();
+        $this->attachPointer($pointer, $this->owner);
+
+        $physical = $this->fixtures->createPhysicalDestination(
+            $this->otherOffering,
+            'folder-delete-physical',
+            '99999999-9999-4999-8999-999999991168'
+        );
+        \Yii::$app->db->createCommand()->update('physical_resource_references', ['folder_id' => $folderId], [
+            'reference_id' => $physical['physical_reference_id'],
+        ])->execute();
+        $this->attachPointer($physical, $this->attached);
+        $this->seedStalePhysicalSnapshot($this->attached);
+
+        $this->request($I, 'DELETE', 'folder/delete', [], ['id' => $folderId]);
+        $I->seeResponseCodeIs(204);
+
+        Assert::assertNull($this->snapshotFor($this->owner)['folder_id']);
+        Assert::assertNull($this->snapshotFor($this->owner)['folder_name']);
+        $physicalSnapshot = $this->snapshotFor($this->attached);
+        Assert::assertSame((string)$folderId, (string)$physicalSnapshot['folder_id']);
+        Assert::assertSame(
+            'test-api116a-registry-live physical folder-delete-physical',
+            $physicalSnapshot['display_name']
+        );
+        Assert::assertSame(0, (int)\Yii::$app->db->createCommand(
+            'SELECT COUNT(*) FROM folders WHERE folder_id = :id', [':id' => $folderId]
+        )->queryScalar());
+    }
+
+    public function materialTypeDeleteRefreshesAttachmentAndUnusedDeletesStillSucceed(FunctionalTester $I)
+    {
+        $db = \Yii::$app->db;
+        $db->createCommand()->insert('material_types', [
+            'name' => 'test-api116a-registry-material-type',
+            'description' => 'Synthetic material type for snapshot refresh',
+        ])->execute();
+        $materialTypeId = (int)$db->getLastInsertID();
+        $pointer = $this->fixtures->createElectronicDestination($this->offering, 'material-type-delete');
+        $db->createCommand()->update('resources', ['material_type_id' => $materialTypeId], [
+            'resource_id' => $pointer['resource_id'],
+        ])->execute();
+        $this->attachPointer($pointer, $this->owner);
+
+        $this->request($I, 'DELETE', 'material-type/delete', [], ['id' => $materialTypeId]);
+        $I->seeResponseCodeIs(204);
+        Assert::assertNull($this->snapshotFor($this->owner)['material_type_id']);
+        Assert::assertNull($db->createCommand(
+            'SELECT material_type_id FROM resources WHERE resource_id = :id',
+            [':id' => $pointer['resource_id']]
+        )->queryScalar());
+
+        $unusedFolderId = $this->insertFolder('test-api116a-registry-unused-folder');
+        $db->createCommand()->insert('material_types', [
+            'name' => 'test-api116a-registry-unused-material-type',
+        ])->execute();
+        $unusedMaterialTypeId = (int)$db->getLastInsertID();
+        $this->request($I, 'DELETE', 'folder/delete', [], ['id' => $unusedFolderId]);
+        $I->seeResponseCodeIs(204);
+        $this->request($I, 'DELETE', 'material-type/delete', [], ['id' => $unusedMaterialTypeId]);
+        $I->seeResponseCodeIs(204);
+    }
+
     private function attachedDestination($suffix, array $item)
     {
         $pointer = $this->fixtures->createElectronicDestination($this->offering, $suffix);
@@ -326,5 +437,29 @@ class Api116ADestinationRefreshCest extends Api116ADestinationRegistryTestBase
             $pointer['course_resource_id'], true
         );
         return json_encode($entry['snapshot'], JSON_UNESCAPED_SLASHES);
+    }
+
+    private function insertFolder($name)
+    {
+        \Yii::$app->db->createCommand()->insert('folders', ['name' => $name])->execute();
+        return (int)\Yii::$app->db->getLastInsertID();
+    }
+
+    private function attachPointer(array $pointer, array $item)
+    {
+        $destinationId = $this->insertDestination($pointer);
+        $this->success(Transactional::run(function () use ($item, $destinationId) {
+            return $this->registry()->attach(Api116AFixture::itemKey($item), $destinationId);
+        }));
+    }
+
+    private function seedStalePhysicalSnapshot(array $item)
+    {
+        $attachment = $this->attachmentRows($item)[0];
+        \Yii::$app->db->createCommand()->update('publication_attachments', [
+            'attached_snapshot_json' => '{"destination_kind":"physical","folder_id":null,'
+                . '"display_name":"Synthetic stale physical snapshot"}',
+            'updated_at' => '2020-01-01 00:00:00',
+        ], ['id' => $attachment['id']])->execute();
     }
 }
