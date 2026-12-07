@@ -281,7 +281,7 @@ class Api116ADestinationRefreshCest extends Api116ADestinationRegistryTestBase
         \Yii::$app->db->createCommand()->update('resources', ['folder_id' => $folderId], [
             'resource_id' => $fallback['resource_id'],
         ])->execute();
-        $explicit = $this->fixtures->createElectronicDestination($this->otherOffering, 'folder-rename-explicit');
+        $explicit = $this->fixtures->createElectronicDestination($this->offering, 'folder-rename-explicit');
         \Yii::$app->db->createCommand()->update('course_resources', ['folder_id' => $folderId], [
             'course_resource_id' => $explicit['course_resource_id'],
         ])->execute();
@@ -296,6 +296,7 @@ class Api116ADestinationRefreshCest extends Api116ADestinationRegistryTestBase
         \Yii::$app->db->createCommand()->update('physical_resource_references', ['folder_id' => $folderId], [
             'reference_id' => $physical['physical_reference_id'],
         ])->execute();
+        $this->setIdentity($this->otherItem, '99999999-9999-4999-8999-999999991167');
         $this->attachPointer($physical, $this->otherItem);
         $this->seedStalePhysicalSnapshot($this->otherItem);
 
@@ -326,13 +327,14 @@ class Api116ADestinationRefreshCest extends Api116ADestinationRegistryTestBase
         $this->attachPointer($pointer, $this->owner);
 
         $physical = $this->fixtures->createPhysicalDestination(
-            $this->otherOffering,
+            $this->offering,
             'folder-delete-physical',
             '99999999-9999-4999-8999-999999991168'
         );
         \Yii::$app->db->createCommand()->update('physical_resource_references', ['folder_id' => $folderId], [
             'reference_id' => $physical['physical_reference_id'],
         ])->execute();
+        $this->setIdentity($this->attached, '99999999-9999-4999-8999-999999991168');
         $this->attachPointer($physical, $this->attached);
         $this->seedStalePhysicalSnapshot($this->attached);
 
