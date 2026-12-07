@@ -57,6 +57,23 @@ class Functional extends \Codeception\Module
         return $module->_getResponseStatusCode();
     }
 
+    /** Send a literal JSON body for parser edge cases such as scalar values or malformed input. */
+    public function sendRawJsonRequest($method, $route, $body, array $routeParams = [])
+    {
+        $module = $this->getModule('Yii2');
+        $url = \Yii::$app->urlManager->createUrl(array_merge([$route], $routeParams));
+        $module->_request(
+            strtoupper($method),
+            $url,
+            [],
+            [],
+            ['CONTENT_TYPE' => 'application/json'],
+            $body
+        );
+
+        return $module->_getResponseStatusCode();
+    }
+
     /**
      * Send a literal browser request with CORS headers.
      *

@@ -61,13 +61,11 @@ class PublicationDestinationLookup
     private function folderRows($folderId, $locking)
     {
         if ($folderId === null) {
-            return $this->emptyRows();
+            return ['offering_ids' => [], 'destination_ids' => []];
         }
         $suffix = $locking ? ' FOR UPDATE' : '';
         $resourceIds = $this->db->createCommand(
-            'SELECT r.resource_id FROM resources r WHERE r.folder_id = :id '
-            . 'AND EXISTS (SELECT 1 FROM course_resources cr WHERE cr.resource_id = r.resource_id '
-            . 'AND ' . $this->noFolderCondition('cr') . ') ORDER BY r.resource_id' . $suffix,
+            'SELECT resource_id FROM resources WHERE folder_id = :id ORDER BY resource_id' . $suffix,
             [':id' => $folderId]
         )->queryColumn();
 
@@ -88,13 +86,13 @@ class PublicationDestinationLookup
             [':id' => $folderId]
         )->queryAll();
 
-        return $this->rowsResult($resourceIds, $courseRows, $physicalRows, $locking);
+        return $this->rowsResult($courseRows, $physicalRows, $locking);
     }
 
     private function materialTypeRows($materialTypeId, $locking)
     {
         if ($materialTypeId === null) {
-            return $this->emptyRows();
+            return ['offering_ids' => [], 'destination_ids' => []];
         }
         $suffix = $locking ? ' FOR UPDATE' : '';
         $resourceIds = $this->db->createCommand(
@@ -112,10 +110,10 @@ class PublicationDestinationLookup
             )->queryAll();
         }
 
-        return $this->rowsResult($resourceIds, $courseRows, [], $locking);
+        return $this->rowsResult($courseRows, [], $locking);
     }
 
-    private function rowsResult(array $resourceIds, array $courseRows, array $physicalRows, $locking)
+    private function rowsResult(array $courseRows, array $physicalRows, $locking)
     {
         $courseResourceIds = [];
         $offeringIds = [];
@@ -131,29 +129,14 @@ class PublicationDestinationLookup
 
         return [
             'offering_ids' => PublicationDestinationLock::ids($offeringIds),
-            'resource_ids' => PublicationDestinationLock::ids($resourceIds),
-            'course_resource_ids' => PublicationDestinationLock::ids($courseResourceIds),
-            'physical_reference_ids' => PublicationDestinationLock::ids($referenceIds),
             'destination_ids' => $locking
                 ? $this->destinationIds($courseResourceIds, $referenceIds) : [],
         ];
     }
 
-    private function emptyRows()
+    private function noFolderCondition()
     {
-        return [
-            'offering_ids' => [],
-            'resource_ids' => [],
-            'course_resource_ids' => [],
-            'physical_reference_ids' => [],
-            'destination_ids' => [],
-        ];
-    }
-
-    private function noFolderCondition($alias = null)
-    {
-        $column = $alias === null ? 'folder_id' : $alias . '.folder_id';
-        return '(' . $column . ' IS NULL OR ' . $column . ' = 0)';
+        return '(folder_id IS NULL OR folder_id = 0)';
     }
 
     private function destinationIds(array $courseResourceIds, array $referenceIds)

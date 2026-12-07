@@ -3,6 +3,7 @@
 require_once __DIR__ . '/PublicationDestinationConcurrencyWire.php';
 
 use app\services\PublicationDestinationRegistry;
+use app\services\SnapshotFieldChangeService;
 use app\services\FlowRunner;
 use yii\helpers\ArrayHelper;
 
@@ -303,6 +304,19 @@ function runConcurrencyOperation($operation, array $request, $db, &$attempt)
             return ['status' => 200, 'body' => [
                 'links' => ArrayHelper::toArray($body['links']),
                 'metadata' => ArrayHelper::toArray($body['metadata']),
+            ]];
+        },
+        'folder_rename' => function () use ($request, $registry, $probe, &$attempt) {
+            $folder = (new SnapshotFieldChangeService(null, null, $registry, $probe))->updateFolder(
+                $request['folder_id'],
+                function () use ($request) {
+                    return ['name' => $request['name']];
+                }
+            );
+            $probe->checkpoint('committed', $attempt);
+            return ['status' => 200, 'body' => [
+                'folder_id' => $folder->folder_id,
+                'name' => $folder->name,
             ]];
         },
     ];

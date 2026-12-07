@@ -70,7 +70,9 @@ class FolderController extends ActiveController
     {
         return (new SnapshotFieldChangeService())->updateFolder(
             $id,
-            Yii::$app->getRequest()->getBodyParams(),
+            function () {
+                return Yii::$app->getRequest()->getBodyParams();
+            },
             $this->updateScenario
         );
     }

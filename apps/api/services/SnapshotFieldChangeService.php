@@ -14,48 +14,54 @@ class SnapshotFieldChangeService
     private $destinationLocks;
     private $lookup;
     private $registry;
+    private $probe;
 
-    public function __construct($destinationLocks = null, $lookup = null, $registry = null)
+    public function __construct($destinationLocks = null, $lookup = null, $registry = null, $probe = null)
     {
         $this->destinationLocks = $destinationLocks ?: new PublicationDestinationLock();
         $this->lookup = $lookup ?: new PublicationDestinationLookup();
         $this->registry = $registry ?: new PublicationDestinationRegistry();
+        $this->probe = $probe ?: new NullPublicationDestinationProbe();
     }
 
-    public function updateFolder($requestedId, array $data, $scenario = Model::SCENARIO_DEFAULT)
+    public function updateFolder($requestedId, callable $readBody, $scenario = Model::SCENARIO_DEFAULT)
     {
         $folderId = PublicationDestinationLock::positiveId($requestedId);
-        return $this->withFolder($folderId, $requestedId, function ($folder, array $destinationIds) use ($data, $scenario) {
-            $folder->scenario = $scenario;
-            $folder->load($data, '');
-            $saved = $folder->save();
-            if (!$saved && !$folder->hasErrors()) {
-                throw new ServerErrorHttpException('Failed to update the object for unknown reason.');
+        return $this->withTarget(
+            $folderId,
+            $requestedId,
+            'folder',
+            function ($folder, array $destinationIds) use ($readBody, $scenario) {
+                $folder->scenario = $scenario;
+                $data = call_user_func($readBody);
+                $folder->load($data, '');
+                $saved = $folder->save();
+                if (!$saved && !$folder->hasErrors()) {
+                    throw new ServerErrorHttpException('Failed to update the object for unknown reason.');
+                }
+                if ($saved) {
+                    $this->registry->refresh($destinationIds);
+                }
+                return $folder;
             }
-            if ($saved) {
-                $this->registry->refresh($destinationIds);
-            }
-            return $folder;
-        });
+        );
     }
 
     public function deleteFolder($requestedId)
     {
-        $folderId = PublicationDestinationLock::positiveId($requestedId);
-        return $this->withFolder($folderId, $requestedId, function ($folder, array $destinationIds) {
-            if ($folder->delete() === false) {
-                throw new ServerErrorHttpException('Failed to delete the object for unknown reason.');
-            }
-            $this->registry->refresh($destinationIds);
-            return true;
-        });
+        return $this->deleteTarget($requestedId, 'folder');
     }
 
     public function deleteMaterialType($requestedId)
     {
-        $materialTypeId = PublicationDestinationLock::positiveId($requestedId);
-        return $this->withMaterialType($materialTypeId, $requestedId, function ($materialType, array $destinationIds) {
-            if ($materialType->delete() === false) {
+        return $this->deleteTarget($requestedId, 'material_type');
+    }
+
+    private function deleteTarget($requestedId, $kind)
+    {
+        $targetId = PublicationDestinationLock::positiveId($requestedId);
+        return $this->withTarget($targetId, $requestedId, $kind, function ($model, array $destinationIds) {
+            if ($model->delete() === false) {
                 throw new ServerErrorHttpException('Failed to delete the object for unknown reason.');
             }
             $this->registry->refresh($destinationIds);
@@ -63,34 +69,31 @@ class SnapshotFieldChangeService
         });
     }
 
-    private function withFolder($folderId, $requestedId, callable $change)
+    private function withTarget($targetId, $requestedId, $kind, callable $change)
     {
-        return Transactional::retrying(function () use ($folderId, $requestedId, $change) {
-            $discovered = $this->lookup->discoverFolder($folderId);
+        $attempt = 0;
+        return Transactional::retrying(function () use ($targetId, $requestedId, $kind, $change, &$attempt) {
+            $attempt++;
+            $this->probe->checkpoint('attempt_started', $attempt);
+            $discovered = $this->lookupRows($kind, $targetId, true);
+            $this->probe->checkpoint('discovered', $attempt);
             $this->destinationLocks->lock(['offering_ids' => $discovered['offering_ids']]);
-            $current = $this->lookup->forFolder($folderId);
+            $current = $this->lookupRows($kind, $targetId, false);
             $this->assertOfferingSet($discovered, $current);
-
-            $folder = $this->lockedFolder($folderId, $requestedId);
-            $current = $this->lookup->forFolder($folderId);
-            $this->assertOfferingSet($discovered, $current);
-            return call_user_func($change, $folder, $current['destination_ids']);
+            $model = $this->lockedTarget($kind, $targetId, $requestedId);
+            $this->probe->checkpoint('locked', $attempt);
+            $result = call_user_func($change, $model, $current['destination_ids']);
+            $this->probe->checkpoint('before_commit', $attempt);
+            return $result;
         });
     }
 
-    private function withMaterialType($materialTypeId, $requestedId, callable $change)
+    private function lookupRows($kind, $targetId, $discover)
     {
-        return Transactional::retrying(function () use ($materialTypeId, $requestedId, $change) {
-            $discovered = $this->lookup->discoverMaterialType($materialTypeId);
-            $this->destinationLocks->lock(['offering_ids' => $discovered['offering_ids']]);
-            $current = $this->lookup->forMaterialType($materialTypeId);
-            $this->assertOfferingSet($discovered, $current);
-
-            $materialType = $this->lockedMaterialType($materialTypeId, $requestedId);
-            $current = $this->lookup->forMaterialType($materialTypeId);
-            $this->assertOfferingSet($discovered, $current);
-            return call_user_func($change, $materialType, $current['destination_ids']);
-        });
+        $method = $discover
+            ? ($kind === 'folder' ? 'discoverFolder' : 'discoverMaterialType')
+            : ($kind === 'folder' ? 'forFolder' : 'forMaterialType');
+        return $this->lookup->$method($targetId);
     }
 
     private function assertOfferingSet(array $discovered, array $current)
@@ -100,25 +103,17 @@ class SnapshotFieldChangeService
         }
     }
 
-    private function lockedFolder($folderId, $requestedId)
+    private function lockedTarget($kind, $targetId, $requestedId)
     {
-        $folder = $folderId === null ? null : Folder::findBySql(
-            'SELECT * FROM folders WHERE folder_id = :id FOR UPDATE', [':id' => $folderId]
+        $class = $kind === 'folder' ? Folder::class : MaterialTypes::class;
+        $table = $kind === 'folder' ? 'folders' : 'material_types';
+        $column = $kind === 'folder' ? 'folder_id' : 'material_type_id';
+        $model = $targetId === null ? null : $class::findBySql(
+            'SELECT * FROM ' . $table . ' WHERE ' . $column . ' = :id FOR UPDATE', [':id' => $targetId]
         )->one();
-        if ($folder === null) {
+        if ($model === null) {
             throw new NotFoundHttpException('Object not found: ' . $requestedId);
         }
-        return $folder;
-    }
-
-    private function lockedMaterialType($materialTypeId, $requestedId)
-    {
-        $materialType = $materialTypeId === null ? null : MaterialTypes::findBySql(
-            'SELECT * FROM material_types WHERE material_type_id = :id FOR UPDATE', [':id' => $materialTypeId]
-        )->one();
-        if ($materialType === null) {
-            throw new NotFoundHttpException('Object not found: ' . $requestedId);
-        }
-        return $materialType;
+        return $model;
     }
 }
