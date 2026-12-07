@@ -44,7 +44,8 @@ class ResourceMutationService
         return Transactional::retrying(function () use ($id, $data, $publishingItem, &$attempt) {
             $attempt++;
             $this->probe->checkpoint('attempt_started', $attempt);
-            $courseResourceRequested = array_key_exists('course_resource_id', $data);
+            // An empty id (null, '', 0) means every association, as before; any other value must name one.
+            $courseResourceRequested = !empty($data['course_resource_id']);
             $courseResourceId = $courseResourceRequested ? $data['course_resource_id'] : null;
             $locked = $this->mutationLock->lock($id, $courseResourceId, $attempt, $courseResourceRequested);
             $resource = $locked['resource'];

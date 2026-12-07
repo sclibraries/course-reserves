@@ -261,6 +261,17 @@ class Api116ADestinationRefreshCest extends Api116ADestinationRegistryTestBase
             'SELECT * FROM course_resources WHERE resource_id = :id ORDER BY course_resource_id',
             [':id' => $pointer['resource_id']]
         )->queryAll());
+
+        $flipped = (int)$before[0]['use_resource_visibility'] ? 0 : 1;
+        $this->request($I, 'PUT', 'resource/update', [
+            'course_resource_id' => null,
+            'use_resource_visibility' => $flipped,
+        ], ['id' => $pointer['resource_id']]);
+        $I->seeResponseCodeIs(200);
+        Assert::assertSame((string)$flipped, (string)\Yii::$app->db->createCommand(
+            'SELECT use_resource_visibility FROM course_resources WHERE course_resource_id = :id',
+            [':id' => $targetId]
+        )->queryScalar());
     }
 
     private function attachedDestination($suffix, array $item)
