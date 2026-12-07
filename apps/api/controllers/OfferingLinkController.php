@@ -249,10 +249,11 @@ class OfferingLinkController extends ActiveController
         try {
             return (new CourseResourceOrderService())->reorderOfferingResources(
                 (int)$offering->offering_id,
-                is_array($body['resources']) ? $body['resources'] : []
+                $body['resources']
             );
         } catch (\Exception $e) {
-            throw new BadRequestHttpException($e->getMessage());
+            $previous = $e instanceof \app\services\PublicationDestinationRestartRequired ? $e->getPrevious() : null;
+            throw new BadRequestHttpException($previous ? $previous->getMessage() : $e->getMessage());
         }
     }
 

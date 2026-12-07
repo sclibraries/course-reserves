@@ -6,7 +6,7 @@ use Yii;
 use app\models\PhysicalResourceReferences;
 use yii\web\ServerErrorHttpException;
 
-/** Updates existing physical references under offering locks and refreshes their destinations. */
+/** Updates physical references under an offering lock and refreshes existing destinations. */
 class PhysicalResourceReferenceMutationService
 {
     private $db;
@@ -29,92 +29,71 @@ class PhysicalResourceReferenceMutationService
         $this->identity = $identity ?: new PhysicalResourceReferenceIdentity();
     }
 
-    /** Returns null if the tuple is not an existing row; inserts remain with the controller. */
-    public function updateExisting($externalId, $offeringId, array $data, $resolveIdentity = true)
+    /** One transaction and one request-ordered pass; missing rows insert only when requested. */
+    public function mutate($offeringId, array $resources, $createMissing = false)
     {
-        return Transactional::retrying(function () use ($externalId, $offeringId, $data, $resolveIdentity) {
-            $discoveredOfferingIds = $this->db->createCommand(
-                'SELECT offering_id FROM physical_resource_references '
-                . 'WHERE external_resource_id = :external_id AND offering_id = :offering_id',
-                [':external_id' => $externalId, ':offering_id' => $offeringId]
-            )->queryColumn();
-
-            $discoveredOfferingIds[] = $offeringId;
-            $this->destinationLocks->lock([
-                'offering_ids' => PublicationDestinationLock::ids($discoveredOfferingIds),
-            ]);
-            $reference = $this->referenceByKey($externalId, $offeringId, true);
-            if (!$reference) {
-                return null;
-            }
-
-            $this->setMetadata($reference, $data);
-            if ($resolveIdentity && !$reference->identity_status) {
-                $this->setIdentityForExternalId($reference, $externalId);
-            }
-            if (!$reference->validate(['resource_type', 'display_name', 'folder_id', 'order'])) {
-                return ['errors' => $reference->errors];
-            }
-
-            $destinationIds = $this->destinationLookup->forPhysicalReferences([(int)$reference->reference_id]);
-            if (!$reference->save(false)) {
-                return ['errors' => $reference->errors];
-            }
-            $this->registry->refresh($destinationIds);
-
-            $fresh = PhysicalResourceReferences::findBySql(
-                'SELECT * FROM physical_resource_references WHERE reference_id = :id FOR UPDATE',
-                [':id' => (int)$reference->reference_id]
-            )->one();
-            return ['reference' => $fresh, 'errors' => []];
-        });
-    }
-
-    /** Reorders only references present after the offering lock and returns their external ids. */
-    public function reorderExisting($offeringId, array $resources)
-    {
-        $externalIds = [];
-        foreach ($resources as $resource) {
-            $externalIds[$resource['external_resource_id']] = $resource['external_resource_id'];
-        }
-        if (!$externalIds) {
+        if (!$resources) {
             return [];
         }
 
-        return Transactional::retrying(function () use ($offeringId, $resources, $externalIds) {
-            $discovered = $this->physicalReferences($offeringId, array_values($externalIds), false);
-            $offeringIds = array_map(function ($reference) {
-                return (int)$reference->offering_id;
-            }, $discovered);
-            $offeringIds[] = $offeringId;
-            $this->destinationLocks->lock([
-                'offering_ids' => PublicationDestinationLock::ids($offeringIds),
-            ]);
-            $references = $this->physicalReferences($offeringId, array_values($externalIds), true);
-            $byExternalId = [];
-            foreach ($references as $reference) {
-                $byExternalId[$reference->external_resource_id] = $reference;
-            }
-
-            $referenceIds = array_map(function ($reference) {
-                return (int)$reference->reference_id;
-            }, $references);
-            $destinationIds = $this->destinationLookup->forPhysicalReferences($referenceIds);
-            $processed = [];
-            foreach ($resources as $resource) {
-                $externalId = $resource['external_resource_id'];
-                if (!isset($byExternalId[$externalId])) {
+        return Transactional::retrying(function () use ($offeringId, $resources, $createMissing) {
+            $this->destinationLocks->lock(['offering_ids' => [$offeringId]]);
+            $results = [];
+            foreach ($resources as $data) {
+                $externalId = $data['external_resource_id'];
+                $reference = $this->referenceByKey($externalId, $offeringId);
+                if (!$reference) {
+                    if (!$createMissing) {
+                        $results[] = null;
+                        continue;
+                    }
+                    $reference = new PhysicalResourceReferences([
+                        'external_resource_id' => $externalId,
+                        'offering_id' => $offeringId,
+                        'display_name' => $data['display_name'] ?? '',
+                    ]);
+                    $this->setIdentityForExternalId($reference, $externalId);
+                    $reference->order = $data['order'];
+                    if (!$reference->save()) {
+                        $this->fail($reference, 'Failed to update resource order.');
+                    }
+                    $results[] = null;
                     continue;
                 }
-                $reference = $byExternalId[$externalId];
-                $reference->order = $resource['order'];
-                if (!$reference->validate(['order']) || !$reference->save(false)) {
-                    throw new ServerErrorHttpException('Failed to update resource order.');
+
+                if ($createMissing) {
+                    $reference->order = $data['order'];
+                    if (!$reference->validate(['order'])) {
+                        $this->fail($reference, 'Failed to update resource order.');
+                    }
+                } else {
+                    $this->setMetadata($reference, $data);
+                    if (!$reference->identity_status) {
+                        $this->setIdentityForExternalId($reference, $externalId);
+                    }
+                    if (!$reference->validate(['resource_type', 'display_name', 'folder_id', 'order'])) {
+                        $results[] = ['errors' => $reference->errors];
+                        continue;
+                    }
                 }
-                $processed[$externalId] = $externalId;
+
+                $destinationIds = $this->destinationLookup->forPhysicalReferences([(int)$reference->reference_id]);
+                if (!$reference->save(false)) {
+                    $this->fail($reference, 'Failed to update resource order.');
+                }
+                $this->registry->refresh($destinationIds);
+
+                if ($createMissing) {
+                    $results[] = ['reference' => $reference, 'errors' => []];
+                    continue;
+                }
+                $fresh = PhysicalResourceReferences::findBySql(
+                    'SELECT * FROM physical_resource_references WHERE reference_id = :id FOR UPDATE',
+                    [':id' => (int)$reference->reference_id]
+                )->one();
+                $results[] = ['reference' => $fresh, 'errors' => []];
             }
-            $this->registry->refresh($destinationIds);
-            return array_values($processed);
+            return $results;
         });
     }
 
@@ -141,24 +120,18 @@ class PhysicalResourceReferenceMutationService
         $reference->identity_provenance_json = json_encode($identity['provenance'], JSON_UNESCAPED_SLASHES);
     }
 
-    private function referenceByKey($externalId, $offeringId, $locking)
+    private function referenceByKey($externalId, $offeringId)
     {
         return PhysicalResourceReferences::findBySql(
             'SELECT * FROM physical_resource_references WHERE external_resource_id = :external_id '
-            . 'AND offering_id = :offering_id' . ($locking ? ' FOR UPDATE' : ''),
+            . 'AND offering_id = :offering_id FOR UPDATE',
             [':external_id' => $externalId, ':offering_id' => $offeringId]
         )->one();
     }
 
-    private function physicalReferences($offeringId, array $externalIds, $locking)
+    private function fail(PhysicalResourceReferences $reference, $message)
     {
-        $params = [':offering_id' => $offeringId];
-        $slots = SqlInList::placeholders($externalIds, 'external', $params);
-        return PhysicalResourceReferences::findBySql(
-            'SELECT * FROM physical_resource_references WHERE offering_id = :offering_id '
-            . 'AND external_resource_id IN (' . $slots . ') ORDER BY reference_id'
-            . ($locking ? ' FOR UPDATE' : ''),
-            $params
-        )->all();
+        Yii::error('Failed to save physical resource reference: ' . json_encode($reference->errors));
+        throw new ServerErrorHttpException($message);
     }
 }

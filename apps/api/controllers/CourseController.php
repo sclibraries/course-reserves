@@ -907,9 +907,7 @@ class CourseController extends ActiveController
             throw new NotFoundHttpException('Course not found.');
         }
 
-        return (new CourseResourceOrderService())->reorderCourseResources(
-            is_array($body['resources']) ? $body['resources'] : []
-        );
+        return (new CourseResourceOrderService())->reorderCourseResources($body['resources']);
     }
 
 

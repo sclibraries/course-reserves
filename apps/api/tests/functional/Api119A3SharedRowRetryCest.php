@@ -2,6 +2,7 @@
 
 require_once __DIR__ . '/../_support/Api116B1CommittedConnection.php';
 require_once __DIR__ . '/../_support/Api116AFixture.php';
+require_once __DIR__ . '/../_support/Api116B3b2aCourseResourceOrderRetry.php';
 require_once __DIR__ . '/../_support/Api119A3MutationCommand.php';
 require_once __DIR__ . '/../_support/concurrency/PublicationDestinationConcurrencyCommand.php';
 require_once __DIR__ . '/../_support/concurrency/SharedRowConcurrencyWorkerOps.php';
@@ -13,6 +14,7 @@ use app\services\PublicationDestinationRegistry;
 class Api119A3SharedRowRetryCest extends BaseFunctionalCest
 {
     use Api119A3MutationRequestSupport, Api119A3CurrentStateFixtureSupport;
+    use Api116B3b2aCourseResourceOrderRetry;
 
     private $prefix;
     private $restore;
@@ -170,39 +172,7 @@ class Api119A3SharedRowRetryCest extends BaseFunctionalCest
 
     public function courseResourceOrderRetriesTheWholeWriteWhenAttachmentRefreshDeadlocks(FunctionalTester $I)
     {
-        $this->destinationFixture = new Api116AFixture($this->prefix);
-        $offeringId = $this->destinationFixture->createOffering('course-order-retry');
-        $owner = $this->destinationFixture->createItem('course-order-owner', $offeringId);
-        $attached = $this->destinationFixture->createItem('course-order-attached', $offeringId);
-        $pointer = $this->destinationFixture->createElectronicDestination($offeringId, 'course-order-retry');
-        $registry = new PublicationDestinationRegistry();
-        $registered = $registry->registerOwned(Api116AFixture::itemKey($owner), $pointer);
-        $destinationId = (int)$registered['body']['destination']['id'];
-        $this->destinationFixture->trackDestination($destinationId);
-        $registry->attach(Api116AFixture::itemKey($attached), $destinationId);
-
-        Api119A3MutationCommand::failNext('/UPDATE `?publication_attachments`?/i', 1);
-        $this->request($I, 'POST', 'course/update-resource-order', [
-            'courseId' => $offeringId,
-            'resources' => [[
-                'course_resource_id' => $pointer['course_resource_id'],
-                'order' => 6,
-            ]],
-        ], 'staff');
-        $I->seeResponseCodeIs(200);
-        Assert::assertSame(['success' => true], $this->response($I));
-        Assert::assertSame(1, Api119A3MutationCommand::matches());
-        Assert::assertSame('6', (string)\Yii::$app->db->createCommand(
-            'SELECT `order` FROM course_resources WHERE course_resource_id = :id',
-            [':id' => $pointer['course_resource_id']]
-        )->queryScalar());
-        $snapshot = \Yii::$app->db->createCommand(
-            'SELECT attached_snapshot_json FROM publication_attachments '
-            . 'WHERE destination_id = :destination_id AND item_kind = :kind AND item_id = :item_id',
-            [':destination_id' => $destinationId, ':kind' => $attached['kind'], ':item_id' => $attached['id']]
-        )->queryScalar();
-        Assert::assertSame('6', (string)json_decode($snapshot, true)['order']);
-        Api119A3MutationCommand::clearConfiguration();
+        $this->assertCourseResourceOrderRetry($I);
     }
 
     public function mappingAndSwitchRetriesUseCurrentCommittedState(FunctionalTester $I)

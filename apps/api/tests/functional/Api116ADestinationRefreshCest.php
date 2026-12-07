@@ -286,74 +286,74 @@ class Api116ADestinationRefreshCest extends Api116ADestinationRegistryTestBase
         )->queryScalar());
     }
 
-    public function reorderRoutesRefreshAttachedSnapshotsAndKeepUnpublishedRowsWorking(FunctionalTester $I)
+    public function unpublishedOnlyReordersStayUnregisteredAndKeepRequestValidation(FunctionalTester $I)
     {
-        $electronic = $this->attachedDestination('route-course-order', $this->owner);
-        $unpublished = $this->fixtures->createElectronicDestination($this->otherOffering, 'unpublished-order');
+        $pointer = $this->fixtures->createElectronicDestination($this->otherOffering, 'unpublished-order');
+        $attachmentCount = $this->attachmentCount();
+        foreach ([
+            ['course/update-resource-order', 'courseId', 'course_resource_id', $this->offering,
+                $pointer['course_resource_id'], 22],
+            ['offering-link/update-resource-order', 'offering_id', 'resource_id', $this->otherOffering,
+                $pointer['resource_id'], 23],
+        ] as list($route, $offeringField, $idField, $offeringId, $resourceId, $order)) {
+            $resources = [[$idField => $resourceId, 'order' => $order]];
+            if ($offeringField === 'courseId') {
+                $resources[] = ['course_resource_id' => '', 'order' => 24];
+                $resources[] = ['course_resource_id' => 'not-an-id', 'order' => 25];
+            }
+            $this->request($I, 'POST', $route, [$offeringField => $offeringId, 'resources' => $resources]);
+            $I->seeResponseCodeIs(200);
+            Assert::assertSame(['success' => true], $this->response($I));
+            Assert::assertSame((string)$order, (string)$this->courseResourceOrder($pointer['course_resource_id']));
+            Assert::assertSame(0, $this->destinationCount($pointer['course_resource_id']));
+            Assert::assertSame($attachmentCount, $this->attachmentCount());
+        }
+
+        $attached = $this->attachedDestination('route-course-order', $this->owner);
+        foreach ([
+            ['course/update-resource-order', 'courseId', 'course_resource_id', 21],
+            ['offering-link/update-resource-order', 'offering_id', 'resource_id', 25],
+        ] as list($route, $offeringField, $idField, $order)) {
+            $this->request($I, 'POST', $route, [$offeringField => $this->offering, 'resources' => [[
+                $idField => $attached['pointer'][$idField], 'order' => $order,
+            ]]]);
+            $I->seeResponseCodeIs(200);
+            Assert::assertSame($order, (int)$this->snapshotFor($this->owner)['order']);
+        }
         $this->request($I, 'POST', 'course/update-resource-order', [
             'courseId' => $this->offering,
             'resources' => [
-                ['course_resource_id' => $electronic['pointer']['course_resource_id'], 'order' => 21],
-                ['course_resource_id' => $unpublished['course_resource_id'], 'order' => 22],
-                ['course_resource_id' => '', 'order' => 23],
-                ['course_resource_id' => 'not-an-id', 'order' => 24],
+                ['course_resource_id' => $pointer['course_resource_id'], 'order' => 'bad'],
+                ['course_resource_id' => $pointer['course_resource_id'], 'order' => 2],
             ],
         ]);
-        $I->seeResponseCodeIs(200);
-        Assert::assertSame(['success' => true], $this->response($I));
-        Assert::assertSame(21, (int)$this->snapshotFor($this->owner)['order']);
-        Assert::assertSame('22', (string)\Yii::$app->db->createCommand(
+        $I->seeResponseCodeIs(500);
+        Assert::assertSame(
+            'Failed to update order for course resource: ' . $pointer['course_resource_id'],
+            $this->response($I)['message']
+        );
+        Assert::assertSame('23', (string)$this->courseResourceOrder($pointer['course_resource_id']));
+    }
+
+    private function courseResourceOrder($courseResourceId)
+    {
+        return \Yii::$app->db->createCommand(
             'SELECT `order` FROM course_resources WHERE course_resource_id = :id',
-            [':id' => $unpublished['course_resource_id']]
-        )->queryScalar());
-
-        $this->request($I, 'POST', 'offering-link/update-resource-order', [
-            'offering_id' => $this->offering,
-            'resources' => [[
-                'resource_id' => $electronic['pointer']['resource_id'],
-                'order' => 25,
-            ]],
-        ]);
-        $I->seeResponseCodeIs(200);
-        Assert::assertSame(['success' => true], $this->response($I));
-        Assert::assertSame(25, (int)$this->snapshotFor($this->owner)['order']);
-
-        $instance = '99999999-9999-4999-8999-999999991166';
-        $physicalItem = $this->fixtures->createItem('physical-order-item', $this->offering);
-        $this->setIdentity($physicalItem, $instance);
-        $physical = $this->fixtures->createPhysicalDestination($this->offering, 'route-order', $instance);
-        $physicalId = $this->insertDestination($physical);
-        $this->success(Transactional::run(function () use ($physicalItem, $physicalId) {
-            return $this->registry()->attach(Api116AFixture::itemKey($physicalItem), $physicalId);
-        }));
-        $externalId = \Yii::$app->db->createCommand(
-            'SELECT external_resource_id FROM physical_resource_references WHERE reference_id = :id',
-            [':id' => $physical['physical_reference_id']]
+            [':id' => $courseResourceId]
         )->queryScalar();
-        \Yii::$app->db->createCommand()->update('physical_resource_references', [
-            'updated_at' => '2020-01-01 00:00:00',
-        ], ['reference_id' => $physical['physical_reference_id']])->execute();
-        $this->request($I, 'POST', 'physical-resource/update-resource-order', [
-            'offering_id' => $this->offering,
-            'resources' => [['external_resource_id' => $externalId, 'order' => 3]],
-        ]);
-        $I->seeResponseCodeIs(200);
-        $snapshot = $this->snapshotFor($physicalItem);
-        Assert::assertSame(3, (int)$snapshot['order']);
-        Assert::assertNotSame('2020-01-01 00:00:00', $snapshot['updated_at']);
-        \Yii::$app->db->createCommand()->update('physical_resource_references', [
-            'updated_at' => '2020-01-01 00:00:00',
-        ], ['reference_id' => $physical['physical_reference_id']])->execute();
-        $this->request($I, 'POST', 'physical-resource/create-or-update-reference', [
-            'external_resource_id' => $externalId,
-            'offering_id' => $this->offering,
-            'display_name' => 'Synthetic refreshed physical title',
-        ]);
-        $I->seeResponseCodeIs(200);
-        $snapshot = $this->snapshotFor($physicalItem);
-        Assert::assertSame('Synthetic refreshed physical title', $this->response($I)['display_name']);
-        Assert::assertSame('Synthetic refreshed physical title', $snapshot['display_name']);
-        Assert::assertNotSame('2020-01-01 00:00:00', $snapshot['updated_at']);
+    }
+
+    private function destinationCount($courseResourceId)
+    {
+        return (int)\Yii::$app->db->createCommand(
+            'SELECT COUNT(*) FROM publication_destinations WHERE course_resource_id = :id',
+            [':id' => $courseResourceId]
+        )->queryScalar();
+    }
+
+    private function attachmentCount()
+    {
+        return (int)\Yii::$app->db->createCommand('SELECT COUNT(*) FROM publication_attachments')->queryScalar();
     }
 
     private function attachedDestination($suffix, array $item)

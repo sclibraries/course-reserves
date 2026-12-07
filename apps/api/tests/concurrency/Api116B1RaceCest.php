@@ -135,7 +135,7 @@ class Api116B1RaceCest extends Api116B1ConcurrencyCase
     {
         $item = $this->item('course-reorder-attach-' . ($attachFirst ? 'attach-first' : 'reorder-first'));
         $pointer = $this->electronic('course-reorder-attach');
-        $destinationId = $this->tracker->insertDestination($pointer);
+        $destinationId = $attachFirst ? null : $this->tracker->insertDestination($pointer);
         $reorderLabel = $attachFirst ? 'course-order-attach-first' : 'course-order-reorder-first';
         $attachLabel = $attachFirst ? 'course-order-new-attachment' : 'course-order-after-reorder';
         $payload = ['resources' => [[
@@ -145,11 +145,15 @@ class Api116B1RaceCest extends Api116B1ConcurrencyCase
 
         $this->pauseAt($reorderLabel, 'course_resource_order', $payload, $attachFirst ? 'discovered' : 'locked');
         if ($attachFirst) {
-            $attached = $this->runOperation($attachLabel, 'attach_by_id', [
+            Assert::assertSame([], $this->rowsForPointer($pointer));
+            $attached = $this->runOperation($attachLabel, 'attach_by_pointer', [
                 'item' => $item,
-                'destination_id' => $destinationId,
+                'pointer' => $pointer,
             ]);
             $this->assertStatus($attached, 200);
+            $destinations = $this->rowsForPointer($pointer);
+            Assert::assertCount(1, $destinations);
+            $destinationId = (int)$destinations[0]['id'];
             $this->supervisor->release($reorderLabel, 'discovered', 1);
             $reordered = $this->supervisor->complete($reorderLabel);
         } else {
@@ -176,6 +180,6 @@ class Api116B1RaceCest extends Api116B1ConcurrencyCase
         Assert::assertSame('4', (string)json_decode($attachment['attached_snapshot_json'], true)['order']);
         $this->assertCourseLockFirst($reorderLabel, $reordered, [$this->offering]);
         $this->assertHistory($reorderLabel, $this->attempt(1));
-        $this->assertHistory($attachLabel, $this->attempt(1, ['attach']));
+        $this->assertHistory($attachLabel, $this->attempt(1, $attachFirst ? ['dest', 'attach'] : ['attach']));
     }
 }

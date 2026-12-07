@@ -4,6 +4,8 @@ namespace app\services;
 
 use Yii;
 use app\models\CourseResources;
+use yii\web\BadRequestHttpException;
+use yii\web\ServerErrorHttpException;
 
 /** Reorders electronic course resources and refreshes their attached snapshots. */
 class CourseResourceOrderService
@@ -34,71 +36,68 @@ class CourseResourceOrderService
     }
 
     /** Request ids are course_resource_id values, regardless of their offering. */
-    public function reorderCourseResources(array $resources)
+    public function reorderCourseResources($resources)
     {
-        $orders = [];
+        return $this->reorder($this->entries($resources, 'course_resource_id', false), false, null);
+    }
+
+    /** Request ids are resource_id values scoped to the supplied offering. */
+    public function reorderOfferingResources($offeringId, $resources)
+    {
+        return $this->reorder($this->entries($resources, 'resource_id', true), true, $offeringId);
+    }
+
+    private function entries($resources, $idField, $castOrder)
+    {
+        $entries = [];
         foreach ($resources as $resource) {
             if (!is_array($resource)) {
                 continue;
             }
-            $rawId = $resource['course_resource_id'] ?? null;
+            $rawId = $resource[$idField] ?? null;
             $order = $resource['order'] ?? null;
             if (!$rawId || $order === null) {
                 continue;
             }
             $id = PublicationDestinationLock::positiveId($rawId);
             if ($id !== null) {
-                $orders[$id] = $order;
+                $entries[] = ['id' => $id, 'order' => $castOrder ? (int)$order : $order];
             }
         }
-
-        return $this->reorder($orders, false, null);
+        return $entries;
     }
 
-    /** Request ids are resource_id values scoped to the supplied offering. */
-    public function reorderOfferingResources($offeringId, array $resources)
+    private function reorder(array $entries, $byResource, $offeringId)
     {
-        $orders = [];
-        foreach ($resources as $resource) {
-            if (!is_array($resource) || !isset($resource['resource_id'], $resource['order'])) {
-                continue;
-            }
-            $id = PublicationDestinationLock::positiveId($resource['resource_id']);
-            if ($id !== null) {
-                $orders[$id] = (int)$resource['order'];
-            }
-        }
-
-        return $this->reorder($orders, true, $offeringId);
-    }
-
-    private function reorder(array $orders, $byResource, $offeringId)
-    {
-        if (!$orders) {
+        if (!$entries) {
             return ['success' => true];
         }
 
+        $ids = array_values(array_unique(array_column($entries, 'id')));
         $attempt = 0;
-        return Transactional::retrying(function () use (&$attempt, $orders, $byResource, $offeringId) {
+        return Transactional::retrying(function () use (&$attempt, $entries, $ids, $byResource, $offeringId) {
             $attempt++;
             $this->probe->checkpoint('attempt_started', $attempt);
-            $discovered = $this->courseResources($orders, $byResource, $offeringId, false);
-            $offeringIds = [];
-            foreach ($discovered as $row) {
-                $offeringIds[] = (int)$row->offering_id;
-            }
-            if ($byResource) {
-                $offeringIds[] = $offeringId;
+            $offeringIds = [$offeringId];
+            if (!$byResource) {
+                $discovered = $this->courseResources($ids, false, null, false);
+                $offeringIds = array_map(function ($row) {
+                    return (int)$row->offering_id;
+                }, $discovered);
             }
             $offeringIds = PublicationDestinationLock::ids($offeringIds);
             $this->probe->checkpoint('discovered', $attempt);
             $this->destinationLocks->lock(['offering_ids' => $offeringIds]);
 
-            $rows = $this->courseResources($orders, $byResource, $offeringId, true);
+            $rows = $this->courseResources($ids, $byResource, $offeringId, true);
             foreach ($rows as $row) {
                 if (!in_array((int)$row->offering_id, $offeringIds, true)) {
                     throw new ItemAssociationChanged('The course resource offering changed during reorder.');
                 }
+            }
+            $byId = [];
+            foreach ($rows as $row) {
+                $byId[(int)($byResource ? $row->resource_id : $row->course_resource_id)] = $row;
             }
             $courseResourceIds = array_map(function ($row) {
                 return (int)$row->course_resource_id;
@@ -106,15 +105,18 @@ class CourseResourceOrderService
             $destinationIds = $this->destinationLookup->forCourseResources($courseResourceIds);
             $this->probe->checkpoint('locked', $attempt);
 
-            foreach ($rows as $row) {
-                $id = (int)$row->course_resource_id;
-                $lookupId = $byResource ? (int)$row->resource_id : $id;
-                if (!array_key_exists($lookupId, $orders)) {
+            foreach ($entries as $entry) {
+                if (!isset($byId[$entry['id']])) {
                     continue;
                 }
-                $row->order = $orders[$lookupId];
+                $row = $byId[$entry['id']];
+                $row->order = $entry['order'];
                 if (!$row->validate(['order']) || !$row->save(false)) {
-                    throw new \RuntimeException('Failed to update order for course resource: ' . $id);
+                    $message = 'Failed to update order for course resource: ' . (int)$row->course_resource_id;
+                    if ($byResource) {
+                        throw new BadRequestHttpException(json_encode($row->errors));
+                    }
+                    throw new ServerErrorHttpException($message);
                 }
             }
 
@@ -124,11 +126,11 @@ class CourseResourceOrderService
         });
     }
 
-    private function courseResources(array $orders, $byResource, $offeringId, $locking)
+    private function courseResources(array $ids, $byResource, $offeringId, $locking)
     {
         $params = [];
         $column = $byResource ? 'resource_id' : 'course_resource_id';
-        $slots = SqlInList::placeholders(array_keys($orders), 'resource', $params);
+        $slots = SqlInList::placeholders($ids, 'resource', $params);
         $where = '`' . $column . '` IN (' . $slots . ')';
         if ($byResource) {
             $where = 'offering_id = :offering_id AND ' . $where;

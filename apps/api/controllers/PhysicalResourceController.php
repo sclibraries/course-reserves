@@ -78,11 +78,7 @@ class PhysicalResourceController extends Controller
             $data['offering_id'] = $offeringId;
         }
         $mutations = new PhysicalResourceReferenceMutationService();
-        $updated = $offeringId === null ? null : $mutations->updateExisting(
-            $data['external_resource_id'],
-            $offeringId,
-            $data
-        );
+        $updated = $offeringId === null ? null : $mutations->mutate($offeringId, [$data])[0];
         if ($updated !== null) {
             if ($updated['errors']) {
                 Yii::$app->response->statusCode = 400;
@@ -137,35 +133,7 @@ class PhysicalResourceController extends Controller
         }
 
         $mutations = new PhysicalResourceReferenceMutationService();
-        $processed = array_fill_keys($mutations->reorderExisting($offeringId, $resources), true);
-        foreach ($resources as $resourceData) {
-            $externalId = $resourceData['external_resource_id'];
-            if (isset($processed[$externalId])) {
-                continue;
-            }
-
-            $updated = $mutations->updateExisting($externalId, $offeringId, [
-                'order' => $resourceData['order'],
-            ], false);
-            if ($updated !== null) {
-                if ($updated['errors']) {
-                    throw new ServerErrorHttpException('Failed to update resource order.');
-                }
-                continue;
-            }
-
-            $reference = new PhysicalResourceReferences([
-                'external_resource_id' => $externalId,
-                'offering_id' => $offeringId,
-                'display_name' => $resourceData['display_name'] ?? '',
-            ]);
-            $mutations->setIdentityForExternalId($reference, $externalId);
-            $reference->order = $resourceData['order'];
-            if (!$reference->save()) {
-                Yii::error('Failed to save physical resource reference: ' . json_encode($reference->errors));
-                throw new ServerErrorHttpException('Failed to update resource order.');
-            }
-        }
+        $mutations->mutate($offeringId, $resources, true);
         return ['success' => true];
     }
 
