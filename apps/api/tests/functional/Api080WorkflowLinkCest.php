@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . '/../_support/Api116AFixture.php';
+
 use app\models\SubmissionCommunication;
 use app\services\FolioService;
 use PHPUnit\Framework\Assert;
@@ -12,6 +14,7 @@ class Api080WorkflowLinkCest extends BaseFunctionalCest
     private $staffToken;
     private $adminToken;
     private $facultyToken;
+    private $publishedFixtures;
 
     public function _before(FunctionalTester $I)
     {
@@ -19,6 +22,7 @@ class Api080WorkflowLinkCest extends BaseFunctionalCest
         $this->folio = new TestApi080WorkflowFolioService();
         \Yii::$container->set(FolioService::class, $this->folio);
         $this->cleanup();
+        $this->publishedFixtures = new Api116AFixture($this->prefix . 'published-');
         $this->staffToken = $this->token('staff');
         $this->adminToken = $this->token('admin');
         $this->facultyToken = $this->token('faculty');
@@ -26,6 +30,7 @@ class Api080WorkflowLinkCest extends BaseFunctionalCest
 
     public function _after(FunctionalTester $I)
     {
+        $this->publishedFixtures->cleanup();
         $this->cleanup();
         \Yii::$container->clear(FolioService::class);
     }
@@ -369,6 +374,74 @@ class Api080WorkflowLinkCest extends BaseFunctionalCest
         Assert::assertNotNull($itemId);
     }
 
+    public function unlinkRejectsMarkerFreeLiveOwnersAndAttachments(FunctionalTester $I)
+    {
+        foreach (['owner', 'attachment'] as $mode) {
+            $uuid = $this->linkForUnlink($I, 'guard-' . $mode);
+            $itemId = $this->insertItem($uuid);
+            $offeringId = (int)\Yii::$app->db->createCommand(
+                'SELECT offering_id FROM faculty_submissions WHERE submission_uuid = :uuid', [':uuid' => $uuid]
+            )->queryScalar();
+            $this->createPublishedStatus($mode, $itemId, $offeringId, 'guard-' . $mode);
+
+            $this->post($I, 'workflow/submission/' . $uuid . '/unlink', [
+                'reason' => 'Synthetic publication must remain linked',
+            ], $this->staffToken);
+
+            $I->seeResponseCodeIs(409);
+            Assert::assertSame('items_published', $this->response($I)['error_code']);
+            $item = $this->itemRow($itemId);
+            foreach ([
+                'materialized_resource_id', 'materialized_course_resource_id',
+                'materialized_physical_reference_id', 'materialized_at',
+            ] as $marker) {
+                Assert::assertNull($item[$marker]);
+            }
+        }
+    }
+
+    public function unlinkAllowsRetiredAndOtherSubmissionItemsWithCollidingKinds(FunctionalTester $I)
+    {
+        $uuid = $this->linkForUnlink($I, 'guard-retired');
+        $itemId = $this->insertItem($uuid);
+        $offeringId = (int)\Yii::$app->db->createCommand(
+            'SELECT offering_id FROM faculty_submissions WHERE submission_uuid = :uuid', [':uuid' => $uuid]
+        )->queryScalar();
+        $destinationId = $this->registerPublishedOwner($itemId, $offeringId, 'guard-retired');
+        $retired = (new \app\services\PublicationDestinationRegistry())->retire($destinationId);
+        Assert::assertSame(200, $retired['status']);
+
+        $this->post($I, 'workflow/submission/' . $uuid . '/unlink', [
+            'reason' => 'Synthetic retired destination is no longer current',
+        ], $this->staffToken);
+        $I->seeResponseCodeIs(200);
+
+        $uuid = $this->linkForUnlink($I, 'guard-other-owner');
+        $offeringId = (int)\Yii::$app->db->createCommand(
+            'SELECT offering_id FROM faculty_submissions WHERE submission_uuid = :uuid', [':uuid' => $uuid]
+        )->queryScalar();
+        $collisionId = $this->collisionItemId();
+        $itemId = $this->insertItem($uuid, ['id' => $collisionId]);
+        $otherUuid = $this->insertSubmission('guard-other-owner-reuse', [
+            'offering_id' => $offeringId,
+            'link_state' => 'linked',
+        ]);
+        \Yii::$app->db->createCommand()->insert('submission_reuse_resources', [
+            'id' => $collisionId,
+            'submission_id' => $this->submissionId($otherUuid),
+            'faculty_notes' => 'Synthetic other submission reuse item',
+            'source_snapshot_json' => '{"title":"Synthetic reuse"}',
+            'item_status' => 'pending',
+        ])->execute();
+        $this->registerPublishedOwner($collisionId, $offeringId, 'guard-other-owner', 'reuse');
+
+        $this->post($I, 'workflow/submission/' . $uuid . '/unlink', [
+            'reason' => 'Synthetic other item must not block unlink',
+        ], $this->staffToken);
+        $I->seeResponseCodeIs(200);
+        Assert::assertGreaterThan(0, $itemId);
+    }
+
     public function allWorkflowAndChecklistWritesRejectAnUnlinkedSubmission(FunctionalTester $I)
     {
         $uuid = $this->insertSubmission('gate');
@@ -454,6 +527,59 @@ class Api080WorkflowLinkCest extends BaseFunctionalCest
     private function get(FunctionalTester $I, $route, $token)
     {
         $this->request($I, 'GET', $route, [], $token);
+    }
+
+    private function linkForUnlink(FunctionalTester $I, $suffix)
+    {
+        $uuid = $this->insertSubmission($suffix);
+        $listing = $this->listing($suffix);
+        $this->folio->addListing($listing);
+        $this->post($I, 'workflow/submission/' . $uuid . '/link', [
+            'folio_course_listing_id' => $listing['courseListingId'],
+        ], $this->staffToken);
+        $I->seeResponseCodeIs(200);
+        return $uuid;
+    }
+
+    private function createPublishedStatus($mode, $itemId, $offeringId, $suffix)
+    {
+        $pointer = $this->publishedFixtures->createElectronicDestination($offeringId, $suffix);
+        $item = ['kind' => 'new', 'id' => (int)$itemId];
+        $registry = new \app\services\PublicationDestinationRegistry();
+        $result = $mode === 'owner'
+            ? $registry->registerOwned($item, $pointer)
+            : $registry->attach($item, $pointer);
+        Assert::assertSame(200, $result['status']);
+    }
+
+    private function registerPublishedOwner($itemId, $offeringId, $suffix, $kind = 'new')
+    {
+        $pointer = $this->publishedFixtures->createElectronicDestination($offeringId, $suffix);
+        $result = (new \app\services\PublicationDestinationRegistry())->registerOwned([
+            'kind' => $kind,
+            'id' => (int)$itemId,
+        ], $pointer);
+        Assert::assertSame(200, $result['status']);
+        return (int)$result['body']['destination']['id'];
+    }
+
+    private function itemRow($itemId)
+    {
+        return \Yii::$app->db->createCommand(
+            'SELECT materialized_resource_id, materialized_course_resource_id, '
+            . 'materialized_physical_reference_id, materialized_at '
+            . 'FROM submission_new_resources WHERE id = :id',
+            [':id' => (int)$itemId]
+        )->queryOne();
+    }
+
+    private function collisionItemId()
+    {
+        $max = (int)\Yii::$app->db->createCommand(
+            'SELECT GREATEST((SELECT COALESCE(MAX(id), 0) FROM submission_new_resources), '
+            . '(SELECT COALESCE(MAX(id), 0) FROM submission_reuse_resources))'
+        )->queryScalar();
+        return max(999000000, $max) + 1;
     }
 
     private function request(FunctionalTester $I, $method, $route, array $payload, $token, array $routeParams = [])

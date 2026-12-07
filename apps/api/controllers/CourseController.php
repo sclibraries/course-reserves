@@ -16,7 +16,6 @@ use app\models\MaterialTypes;
 use app\models\ResourceMetadata;
 use app\models\CourseOfferings;
 use app\models\ResourceLinks;
-use app\services\SubmissionCourseScaffoldService;
 use app\services\CourseOfferingLinkService;
 use app\services\CourseResourceCreateService;
 use app\services\CourseResourceRemovalService;
@@ -841,85 +840,20 @@ class CourseController extends ActiveController
             throw new \yii\web\BadRequestHttpException('Missing courseListingId in selectedCourse.');
         }
 
-        $submission = \app\models\FacultySubmission::findOne((int)$body['submission_id']);
-        if (!$submission) {
-            throw new NotFoundHttpException('Faculty submission not found.');
-        }
-        $linkService = new CourseOfferingLinkService();
         try {
-            $listing = $linkService->fetchListing(
+            $result = (new \app\services\CourseSubmissionLinkService())->link(
+                (int)$body['submission_id'],
                 (string)$body['selectedCourse']['courseListingId'],
-                $submission->course_code
+                Yii::$app->user->identity
             );
         } catch (\app\services\FolioListingLookupException $exception) {
             $result = $exception->getResult();
-            Yii::$app->response->statusCode = $result['status'];
-            return $result['body'];
-        }
-        $match = (new \app\services\SubmissionLinkMatchRule())->evaluate($submission->attributes, $listing);
-        if ($match['match'] !== 'exact') {
-            Yii::$app->response->statusCode = 409;
-            return ['error_code' => 'not_exact_match', 'fields' => $match['fields']];
-        }
-        $transaction = Yii::$app->db->beginTransaction();
-        try {
-            $identity = Yii::$app->user->identity;
-            $before = $this->submissionLinkSnapshot($submission);
-            $result = $linkService->findOrCreateFromListing($listing);
-            $submission->offering_id = $result['offering']->offering_id;
-            $submission->folio_course_listing_id = $result['offering']->folio_course_id;
-            $submission->link_state = 'linked';
-            $submission->link_flag = null;
-            $submission->linked_at = date('Y-m-d H:i:s');
-            $submission->linked_by = $identity->username ?? (string)$identity->id;
-            if (!$submission->save()) {
-                throw new ServerErrorHttpException('Failed to update submission: ' . json_encode($submission->getErrors()));
-            }
-
-            $folderScaffold = (new SubmissionCourseScaffoldService())->ensureSubmissionCourseScaffold($submission);
-            (new \app\services\WorkflowEventLog())->record(
-                $submission->submission_id,
-                null,
-                [
-                    'username' => $submission->linked_by,
-                    'role' => $identity->role,
-                ],
-                'linked',
-                null,
-                $before,
-                $this->submissionLinkSnapshot($submission)
-            );
-            $transaction->commit();
-
-            return [
-                'success' => true,
-                'course' => $result['course']->toArray(),
-                'offering' => $result['offering']->toArray(),
-                'submission' => [
-                    'submission_id' => $submission->submission_id,
-                    'submission_uuid' => $submission->submission_uuid,
-                    'offering_id' => $submission->offering_id,
-                    'folio_course_listing_id' => $submission->folio_course_listing_id,
-                ],
-                'folder_scaffold' => $folderScaffold,
-            ];
         } catch (\Throwable $exception) {
-            if ($transaction->isActive) $transaction->rollBack();
             Yii::error($exception->getMessage(), __METHOD__);
             throw $exception;
         }
-    }
-
-    private function submissionLinkSnapshot($submission)
-    {
-        return [
-            'link_state' => $submission->link_state,
-            'link_flag' => $submission->link_flag,
-            'offering_id' => $submission->offering_id,
-            'folio_course_listing_id' => $submission->folio_course_listing_id,
-            'linked_at' => $submission->linked_at,
-            'linked_by' => $submission->linked_by,
-        ];
+        Yii::$app->response->statusCode = $result['status'];
+        return $result['body'];
     }
 
     // Stable url for public view of a course

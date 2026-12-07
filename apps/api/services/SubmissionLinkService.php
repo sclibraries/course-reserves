@@ -132,19 +132,22 @@ class SubmissionLinkService
     public function unlink($uuid, $reason, array $actor)
     {
         $reason = $this->requiredReason($reason);
-        $transaction = Yii::$app->db->beginTransaction();
-        try {
+        return Transactional::retrying(function () use ($uuid, $reason, $actor) {
+            $discovered = $this->findSubmission($uuid);
+            $offeringId = (int)($discovered->offering_id ?? 0);
+            (new PublicationDestinationLock())->lock([
+                'offering_ids' => $offeringId ? [$offeringId] : [],
+            ]);
             $submission = $this->findSubmissionForUpdate($uuid);
-            if ($blocked = $this->draftConflict($submission, true)) {
-                $transaction->rollBack();
-                return $blocked;
+            if ((int)($submission->offering_id ?? 0) !== $offeringId) {
+                throw new ItemAssociationChanged('The submission offering changed during unlink.');
             }
+            if ($blocked = $this->draftConflict($submission, true)) return $blocked;
             if ($submission->link_state !== 'linked') {
-                $transaction->rollBack();
                 return ['status' => 409, 'body' => ['error_code' => 'submission_not_linked']];
             }
-            if ($this->hasMaterializedItems($submission->submission_id)) {
-                $transaction->rollBack();
+            if ($this->hasMaterializedItems($submission->submission_id) ||
+                (new SubmissionPublishedItemsGuard())->blocks($submission->submission_id)) {
                 return ['status' => 409, 'body' => ['error_code' => 'items_published']];
             }
 
@@ -167,12 +170,8 @@ class SubmissionLinkService
                 $before,
                 SubmissionLinkSnapshot::fromSubmission($submission)
             );
-            $transaction->commit();
             return ['status' => 200, 'body' => (new SubmissionLinkPresenter())->present($submission)];
-        } catch (\Throwable $exception) {
-            if ($transaction->isActive) $transaction->rollBack();
-            throw $exception;
-        }
+        });
     }
 
     private function linkListing($uuid, $listingId, array $actor, $reason, $override)

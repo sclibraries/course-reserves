@@ -86,6 +86,48 @@ class Api119A3SharedRowWritersCest extends Api116B1ConcurrencyCase
         Assert::assertSame(0, $attachments);
     }
 
+    public function unlinkTakesOfferingLockBeforeRegistryAttach(ConcurrencyTester $I)
+    {
+        $item = $this->item('unlink-attach-race');
+        $pointer = $this->electronic('unlink-attach-race');
+        $destinationId = $this->tracker->insertDestination($pointer);
+
+        $this->startOperation('a3-unlink-attach', 'shared_attach', [
+            'item' => ['kind' => $item['kind'], 'id' => $item['id']],
+            'destination_id' => $destinationId,
+            'pause_after' => 'destination_locked',
+        ]);
+        $locked = $this->supervisor->awaitPhase('a3-unlink-attach', 'locked', 1);
+        Assert::assertRegExp('/publication_destinations/', $locked['context']['sql']);
+        $this->startOperation('a3-unlink', 'shared_unlink', [
+            'uuid' => $item['uuid'],
+            'reason' => 'Synthetic unlink versus attach',
+            'actor' => ['username' => $this->prefix . 'staff', 'role' => 'staff'],
+        ]);
+        $this->awaitWorkerQuery('a3-unlink', '/FROM `?course_offerings`?.*FOR UPDATE/i');
+        $this->assertContended($this->lockProbe('offering', $this->offering));
+        $this->supervisor->release('a3-unlink-attach', 'locked', 1);
+
+        $attached = $this->supervisor->complete('a3-unlink-attach');
+        $unlinked = $this->supervisor->complete('a3-unlink');
+
+        Assert::assertTrue($attached['ok'], json_encode($attached));
+        Assert::assertTrue($unlinked['ok'], json_encode($unlinked));
+        Assert::assertSame(200, $attached['result']['status']);
+        Assert::assertSame(409, $unlinked['result']['status']);
+        Assert::assertSame('items_published', $unlinked['result']['body']['error_code']);
+        Assert::assertNotContains(1213, $attached['sql_failures']);
+        Assert::assertNotContains(1213, $unlinked['sql_failures']);
+        Assert::assertSame(1, (int)\Yii::$app->db->createCommand(
+            'SELECT COUNT(*) FROM publication_attachments WHERE destination_id = :id AND live = 1',
+            [':id' => $destinationId]
+        )->queryScalar());
+        Assert::assertSame('linked', \Yii::$app->db->createCommand(
+            'SELECT link_state FROM faculty_submissions WHERE submission_id = :id',
+            [':id' => $item['submission_id']]
+        )->queryScalar());
+    }
+
     public function resourceDeletionInvalidatesACommittedDependantOnce(ConcurrencyTester $I)
     {
         $pointer = $this->electronic('late-source-dependant');

@@ -27,6 +27,11 @@ class SharedRowConcurrencyWorkerOps
                 $registry = new \app\services\PublicationDestinationRegistry($db);
                 return $registry->attach($request['item'], (int)$request['destination_id']);
             }
+            if ($operation === 'shared_unlink') {
+                return (new \app\services\SubmissionLinkService(new \stdClass()))->unlink(
+                    $request['uuid'], $request['reason'], $request['actor']
+                );
+            }
             if ($operation === 'shared_create_version') {
                 return (new \app\services\FlowAdminService())->createVersion(
                     $request['flow_id'], $request['body'], $request['actor']
@@ -57,6 +62,7 @@ class SharedRowConcurrencyWorkerOps
         $patterns = [
             'offerings_discovered' => '/SELECT offering_id FROM course_resources WHERE resource_id = .*'
                 . 'ORDER BY offering_id/i',
+            'offering_locked' => '/SELECT `?offering_id`? FROM `?course_offerings`?.*FOR UPDATE/i',
             'destination_locked' => '/SELECT \* FROM publication_destinations WHERE id = .*FOR UPDATE/i',
             'resource_locked' => '/SELECT resource_id FROM resources WHERE resource_id = .*FOR UPDATE/i',
             'course_resource_locked' => '/SELECT course_resource_id, offering_id, resource_id, .* FROM course_resources WHERE course_resource_id = .*FOR UPDATE/i',
