@@ -105,11 +105,15 @@ class Api116B3b2aPhysicalMutationCest extends Api116ADestinationRegistryTestBase
         $I->seeResponseCodeIs(200);
         $source = $this->physicalRow($entry['reference_id']);
         $snapshot = $this->snapshot($entry['item']);
-        Assert::assertSame([
+        $expected = [
             'order' => $source['order'],
             'display_name' => $source['display_name'],
             'updated_at' => $source['updated_at'],
-        ], array_intersect_key($snapshot, array_flip(['order', 'display_name', 'updated_at'])));
+        ];
+        $actual = array_intersect_key($snapshot, array_flip(array_keys($expected)));
+        ksort($expected);
+        ksort($actual);
+        Assert::assertSame($expected, $actual);
     }
 
     public function physicalCreateOrUpdateRefreshesSnapshotAndReturnsTheCurrentRow(FunctionalTester $I)

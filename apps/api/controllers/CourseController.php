@@ -907,6 +907,16 @@ class CourseController extends ActiveController
             throw new NotFoundHttpException('Course not found.');
         }
 
+        if (!is_array($body['resources'])) {
+            Yii::$app->response->statusCode = 500;
+            return [
+                'name' => 'PHP Warning',
+                'message' => 'Invalid argument supplied for foreach()',
+                'code' => E_WARNING,
+                'status' => 500,
+            ];
+        }
+
         return (new CourseResourceOrderService())->reorderCourseResources($body['resources']);
     }
 

@@ -36,18 +36,18 @@ class CourseResourceOrderService
     }
 
     /** Request ids are course_resource_id values, regardless of their offering. */
-    public function reorderCourseResources($resources)
+    public function reorderCourseResources(array $resources)
     {
         return $this->reorder($this->entries($resources, 'course_resource_id', false), false, null);
     }
 
     /** Request ids are resource_id values scoped to the supplied offering. */
-    public function reorderOfferingResources($offeringId, $resources)
+    public function reorderOfferingResources($offeringId, array $resources)
     {
         return $this->reorder($this->entries($resources, 'resource_id', true), true, $offeringId);
     }
 
-    private function entries($resources, $idField, $castOrder)
+    private function entries(array $resources, $idField, $castOrder)
     {
         $entries = [];
         foreach ($resources as $resource) {

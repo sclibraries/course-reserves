@@ -246,6 +246,10 @@ class OfferingLinkController extends ActiveController
             throw new NotFoundHttpException('Course offering not found.');
         }
         
+        if (!is_array($body['resources'])) {
+            throw new BadRequestHttpException('Invalid argument supplied for foreach()');
+        }
+
         try {
             return (new CourseResourceOrderService())->reorderOfferingResources(
                 (int)$offering->offering_id,
