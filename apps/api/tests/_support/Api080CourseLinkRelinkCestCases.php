@@ -128,7 +128,7 @@ trait Api080CourseLinkRelinkCestCases
         ]);
 
         $I->seeResponseCodeIs(200);
-        Assert::assertSame($submissionId, $this->response($I)['submission']['submission_id']);
+        Assert::assertSame((string)$submissionId, $this->response($I)['submission']['submission_id']); // bigint unsigned columns come back as strings
         Assert::assertNull($this->response($I)['submission']['submission_uuid']);
     }
 
