@@ -3,7 +3,6 @@
 namespace app\services;
 
 use Yii;
-use app\models\CourseResources;
 use app\models\ResourceLinks;
 use app\models\ResourceMetadata;
 use yii\web\BadRequestHttpException;
@@ -19,6 +18,7 @@ class ResourceMutationService
     private $registry;
     private $removalReset;
     private $fingerprint;
+    private $validator;
     private $probe;
 
     public function __construct(
@@ -33,6 +33,7 @@ class ResourceMutationService
         $this->registry = $registry ?: new PublicationDestinationRegistry();
         $this->removalReset = $removalReset ?: new PublicationRemovalReset();
         $this->fingerprint = new ResourceMutationFingerprint();
+        $this->validator = new ResourceMutationValidator();
         $this->probe = $probe ?: new NullPublicationDestinationProbe();
         $this->mutationLock = new ResourceMutationLock($this->destinationLocks, null, $this->probe);
     }
@@ -43,8 +44,9 @@ class ResourceMutationService
         return Transactional::retrying(function () use ($id, $data, $publishingItem, &$attempt) {
             $attempt++;
             $this->probe->checkpoint('attempt_started', $attempt);
-            $courseResourceId = $data['course_resource_id'] ?? null;
-            $locked = $this->mutationLock->lock($id, $courseResourceId, $attempt);
+            $courseResourceRequested = array_key_exists('course_resource_id', $data);
+            $courseResourceId = $courseResourceRequested ? $data['course_resource_id'] : null;
+            $locked = $this->mutationLock->lock($id, $courseResourceId, $attempt, $courseResourceRequested);
             $resource = $locked['resource'];
             if (!$resource) {
                 throw new NotFoundHttpException('Resource not found');
@@ -65,23 +67,37 @@ class ResourceMutationService
 
             $resource->suppressSourceInvalidation = true;
             $resource->attributes = $data;
-            $saved = $resource->save();
+            $saved = $this->validator->validate($resource) && $resource->save(false);
             $resource->suppressSourceInvalidation = false;
             if (!$saved) {
                 throw new BadRequestHttpException('Failed to save resource: ' . json_encode($resource->errors));
             }
-            $this->saveVisibility($id, $courseResourceId, $visibilityData);
+            $this->saveVisibility(
+                $id,
+                $locked['course_resources'],
+                $locked['course_resource_id'],
+                $locked['course_resource_requested'],
+                $visibilityData
+            );
             $this->saveMetadata($id, $metadataData);
             $this->replaceLinks($id, $linksData);
+            $links = ResourceLinks::findBySql(
+                'SELECT * FROM resource_links WHERE resource_id = :id ORDER BY `order` FOR UPDATE',
+                [':id' => (int)$id]
+            )->all();
+            $metadata = ResourceMetadata::findBySql(
+                'SELECT * FROM resource_metadata WHERE resource_id = :id FOR UPDATE',
+                [':id' => (int)$id]
+            )->all();
             if ($before !== $this->fingerprint->forResource($id)) {
-                $this->invalidator->sourceResource($id, $publishingItem);
+                $this->invalidator->sourceResourceCurrent($id, [], $publishingItem);
             }
             $this->registry->refresh($locked['destination_ids']);
 
             $result = [
                 'resource' => $resource,
-                'links' => ResourceLinks::find()->where(['resource_id' => $id])->orderBy(['order' => SORT_ASC])->all(),
-                'metadata' => ResourceMetadata::findAll(['resource_id' => $id]),
+                'links' => $links,
+                'metadata' => $metadata,
             ];
             $this->probe->checkpoint('before_commit', $attempt);
             return $result;
@@ -109,14 +125,13 @@ class ResourceMutationService
                 )->queryScalar();
                 $link->order = $lastLink === false ? 1 : (int)$lastLink + 1;
             }
-            if ($link->save()) {
-                $this->invalidator->sourceResource($resourceId);
+            $saved = $link->save();
+            if ($saved) {
+                $this->invalidator->sourceResourceCurrent($resourceId);
                 $this->registry->refresh($locked['destination_ids']);
-                $this->probe->checkpoint('before_commit', $attempt);
-                return $link;
             }
             $this->probe->checkpoint('before_commit', $attempt);
-            return $link->errors;
+            return $saved ? $link : $link->errors;
         });
     }
 
@@ -142,7 +157,7 @@ class ResourceMutationService
                 throw new ItemAssociationChanged('The resource link moved while it was being deleted.');
             }
             if ($link->delete()) {
-                $this->invalidator->sourceResource($resourceId);
+                $this->invalidator->sourceResourceCurrent($resourceId);
                 $this->registry->refresh($locked['destination_ids']);
             }
             $this->probe->checkpoint('before_commit', $attempt);
@@ -188,21 +203,24 @@ class ResourceMutationService
         }
     }
 
-    private function saveVisibility($resourceId, $courseResourceId, array $visibility)
+    private function saveVisibility(
+        $resourceId,
+        array $lockedCourseResources,
+        $courseResourceId,
+        $courseResourceRequested,
+        array $visibility
+    )
     {
-        if (!$visibility) {
+        if (!$visibility || ($courseResourceRequested && $courseResourceId === null)) {
             return;
         }
-        $courseResources = $courseResourceId
-            ? array_filter([CourseResources::findBySql(
-                'SELECT * FROM course_resources WHERE course_resource_id = :id FOR UPDATE',
-                [':id' => (int)$courseResourceId]
-            )->one()])
-            : CourseResources::findBySql(
-                'SELECT * FROM course_resources WHERE resource_id = :id ORDER BY course_resource_id FOR UPDATE',
-                [':id' => (int)$resourceId]
-            )->all();
-        foreach ($courseResources as $courseResource) {
+        foreach ($lockedCourseResources as $courseResource) {
+            if ($courseResourceRequested
+                ? (int)$courseResource->course_resource_id !== (int)$courseResourceId
+                : (int)$courseResource->resource_id !== (int)$resourceId
+            ) {
+                continue;
+            }
             $courseResource->attributes = $visibility;
             if (!$courseResource->save()) {
                 throw new BadRequestHttpException(

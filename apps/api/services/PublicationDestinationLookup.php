@@ -16,13 +16,14 @@ class PublicationDestinationLookup
 
     public function forResource($resourceId, array $additionalCourseResourceIds = [])
     {
-        if (!is_numeric($resourceId) || (int)$resourceId < 1) {
+        $resourceId = PublicationDestinationLock::positiveId($resourceId);
+        if ($resourceId === null) {
             return [];
         }
         $courseResourceIds = $this->db->createCommand(
             'SELECT course_resource_id FROM course_resources WHERE resource_id = :id '
             . 'ORDER BY course_resource_id FOR UPDATE',
-            [':id' => (int)$resourceId]
+            [':id' => $resourceId]
         )->queryColumn();
         return $this->forCourseResources(array_merge($courseResourceIds, $additionalCourseResourceIds));
     }
@@ -39,8 +40,8 @@ class PublicationDestinationLookup
 
     private function destinationIds(array $courseResourceIds, array $referenceIds)
     {
-        $courseResourceIds = $this->ids($courseResourceIds);
-        $referenceIds = $this->ids($referenceIds);
+        $courseResourceIds = PublicationDestinationLock::ids($courseResourceIds);
+        $referenceIds = PublicationDestinationLock::ids($referenceIds);
         if (!$courseResourceIds && !$referenceIds) {
             return [];
         }
@@ -69,16 +70,4 @@ class PublicationDestinationLookup
         return $ids;
     }
 
-    private function ids(array $values)
-    {
-        $ids = [];
-        foreach ($values as $value) {
-            if (is_numeric($value) && (int)$value > 0) {
-                $ids[] = (int)$value;
-            }
-        }
-        $ids = array_values(array_unique($ids));
-        sort($ids, SORT_NUMERIC);
-        return $ids;
-    }
 }

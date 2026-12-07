@@ -104,13 +104,13 @@ class SubmissionPublicationInvalidator
         });
     }
 
-    public function sourceResourceCurrent($resourceId, array $excludedItems = [])
+    public function sourceResourceCurrent($resourceId, array $excludedItems = [], $publishingItem = null)
     {
         $resourceId = SourceResourceId::canonical($resourceId);
         if ($resourceId === null) {
             return;
         }
-        Transactional::run(function () use ($resourceId, $excludedItems) {
+        Transactional::run(function () use ($resourceId, $excludedItems, $publishingItem) {
             $newRows = Yii::$app->db->createCommand(
                 'SELECT item.id, item.submission_id FROM faculty_submissions s STRAIGHT_JOIN '
                 . 'submission_new_resources item ON item.submission_id = s.submission_id '
@@ -135,7 +135,7 @@ class SubmissionPublicationInvalidator
                     ];
                 }
             }
-            $this->invalidateRows($rows, true, null, $excludedItems, true);
+            $this->invalidateRows($rows, true, $publishingItem, $excludedItems, true);
         });
     }
 

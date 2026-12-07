@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . '/../_support/Api116B1CommittedConnection.php';
+
 use PHPUnit\Framework\Assert;
 use app\services\PublicationDestinationLock;
 use app\services\PublicationDestinationLookup;
@@ -33,6 +35,13 @@ class Api116ADestinationRefreshCest extends Api116ADestinationRegistryTestBase
         $changed = $this->attachedDestination('refresh-changed', $this->owner);
         $unchanged = $this->attachedDestination('refresh-unchanged', $this->attached);
         $retired = $this->attachedDestination('refresh-retired', $this->otherItem);
+        \Yii::$app->db->createCommand()->update('publication_destinations', [
+            'retired_at' => '2026-11-30 12:00:00',
+        ], ['id' => $retired['id']])->execute();
+        $retiredAttachment = $this->attachmentRows($this->otherItem)[0];
+        \Yii::$app->db->createCommand()->update('publication_attachments', [
+            'attached_snapshot_json' => '{"name":"Synthetic retired stale snapshot"}',
+        ], ['id' => $retiredAttachment['id']])->execute();
         $nulledItem = $this->fixtures->createItem('refresh-nulled-item', $this->offering);
         $nulled = $this->attachedDestination('refresh-nulled', $nulledItem);
         $detachedItem = $this->fixtures->createItem('refresh-detached-item', $this->offering);
@@ -52,16 +61,17 @@ class Api116ADestinationRefreshCest extends Api116ADestinationRegistryTestBase
             '99999999-9999-4999-8999-999999991166'
         );
         $physicalDestinationId = $this->insertDestination($physical);
-        $lookups = Transactional::run(function () use ($changed, $physical) {
+        $lookups = Transactional::run(function () use ($changed, $physical, $retired) {
             (new PublicationDestinationLock())->lock(['offering_ids' => [$this->offering]]);
             $lookup = new PublicationDestinationLookup();
             return [
                 $lookup->forResource($changed['pointer']['resource_id']),
                 $lookup->forCourseResources([$changed['pointer']['course_resource_id']]),
                 $lookup->forPhysicalReferences([$physical['physical_reference_id']]),
+                $lookup->forCourseResources([$retired['pointer']['course_resource_id']]),
             ];
         });
-        Assert::assertSame([[$changed['id']], [$changed['id']], [$physicalDestinationId]], $lookups);
+        Assert::assertSame([[$changed['id']], [$changed['id']], [$physicalDestinationId], []], $lookups);
 
         $this->insertPublicationState($this->owner);
         $ownerBefore = $this->fixtures->itemRow($this->owner);
@@ -79,9 +89,6 @@ class Api116ADestinationRefreshCest extends Api116ADestinationRegistryTestBase
         ], ['id' => $unchangedRow['id']])->execute();
         $unchangedBefore = $this->attachmentRows($this->attached)[0];
 
-        \Yii::$app->db->createCommand()->update('publication_destinations', [
-            'retired_at' => '2026-11-30 12:00:00',
-        ], ['id' => $retired['id']])->execute();
         $retiredBefore = $this->attachmentRows($this->otherItem)[0];
 
         \Yii::$app->db->createCommand()->delete('course_resources', [
@@ -92,6 +99,10 @@ class Api116ADestinationRefreshCest extends Api116ADestinationRegistryTestBase
         $this->success(Transactional::run(function () use ($detachedItem) {
             return $this->registry()->detach(Api116AFixture::itemKey($detachedItem));
         }));
+        $detachedAttachment = $this->attachmentRows($detachedItem)[0];
+        \Yii::$app->db->createCommand()->update('publication_attachments', [
+            'attached_snapshot_json' => '{"name":"Synthetic detached stale snapshot"}',
+        ], ['id' => $detachedAttachment['id']])->execute();
         $detachedBefore = $this->attachmentRows($detachedItem)[0];
 
         $caseBefore = $this->attachmentRows($caseItem)[0];
@@ -128,6 +139,19 @@ class Api116ADestinationRefreshCest extends Api116ADestinationRegistryTestBase
         $caseAfter = $this->attachmentRows($caseItem)[0];
         Assert::assertNotSame($caseOldJson, $caseAfter['attached_snapshot_json']);
         Assert::assertSame('Synthetic Case before', json_decode($caseAfter['attached_snapshot_json'], true)['name']);
+    }
+
+    public function refreshRequiresAnActiveTransaction(FunctionalTester $I)
+    {
+        $restore = Api116B1CommittedConnection::swap();
+        try {
+            $this->registry()->refresh([]);
+            Assert::fail('Refresh without a transaction must be refused.');
+        } catch (\LogicException $exception) {
+            Assert::assertSame('Current evidence reads require an active transaction.', $exception->getMessage());
+        } finally {
+            call_user_func($restore);
+        }
     }
 
     public function updateRefreshesAttachedSnapshotsOutsideTheFingerprintGate(FunctionalTester $I)
@@ -203,6 +227,40 @@ class Api116ADestinationRefreshCest extends Api116ADestinationRegistryTestBase
         $I->seeResponseCodeIs(200);
 
         Assert::assertSame('1', $this->snapshotFor($item)['use_resource_visibility']);
+    }
+
+    public function malformedCourseResourceIdsDoNotChangeAnyAssociation(FunctionalTester $I)
+    {
+        $pointer = $this->fixtures->createElectronicDestination($this->offering, 'malformed-course-resource');
+        $before = \Yii::$app->db->createCommand(
+            'SELECT * FROM course_resources WHERE resource_id = :id ORDER BY course_resource_id',
+            [':id' => $pointer['resource_id']]
+        )->queryAll();
+        $targetId = (int)$pointer['course_resource_id'];
+
+        foreach ([[$targetId], (string)$targetId . 'abc', (string)$targetId . '.9'] as $malformed) {
+            $this->request($I, 'PUT', 'resource/update', [
+                'course_resource_id' => $malformed,
+                'use_resource_visibility' => 1,
+                'external_note' => 'Synthetic malformed target edit',
+            ], ['id' => $pointer['resource_id']]);
+            $I->seeResponseCodeIs(200);
+            Assert::assertSame($before, \Yii::$app->db->createCommand(
+                'SELECT * FROM course_resources WHERE resource_id = :id ORDER BY course_resource_id',
+                [':id' => $pointer['resource_id']]
+            )->queryAll());
+        }
+
+        $this->request($I, 'PUT', 'resource/update', [
+            'course_resource_id' => $targetId + 1000000,
+            'use_resource_visibility' => 1,
+            'external_note' => 'Synthetic malformed target edit',
+        ], ['id' => $pointer['resource_id']]);
+        $I->seeResponseCodeIs(200);
+        Assert::assertSame($before, \Yii::$app->db->createCommand(
+            'SELECT * FROM course_resources WHERE resource_id = :id ORDER BY course_resource_id',
+            [':id' => $pointer['resource_id']]
+        )->queryAll());
     }
 
     private function attachedDestination($suffix, array $item)

@@ -69,6 +69,12 @@ class Api116AFixture
         $this->offerings[] = $offeringId;
         return ['course_id' => $courseId, 'offering_id' => $offeringId];
     }
+
+    public function trackCourseResource($courseResourceId)
+    {
+        $this->courseResourceIds[] = (int)$courseResourceId;
+    }
+
     public function createItem($suffix, $offeringId, $representation = 'new')
     {
         $uuid = $this->uuid();

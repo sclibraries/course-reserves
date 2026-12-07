@@ -103,12 +103,57 @@ class Api119A3SharedRowRetryCest extends BaseFunctionalCest
         $this->destinationFixture->trackDestination($destinationId);
         $registry->attach(Api116AFixture::itemKey($attached), $destinationId);
 
+        $beforeResource = $this->resource($pointer['resource_id']);
+        $beforeAttachment = \Yii::$app->db->createCommand(
+            'SELECT attached_snapshot_json FROM publication_attachments WHERE destination_id = :id AND live = 1',
+            [':id' => $destinationId]
+        )->queryScalar();
+        $db = \Yii::$app->db;
+        $db->beginTransaction();
+        $db->createCommand()->update('resources', [
+            'external_note' => 'Synthetic uncommitted deadlock edit',
+        ], ['resource_id' => $pointer['resource_id']])->execute();
         Api119A3MutationCommand::failNext('/UPDATE `?publication_attachments`?/i', 1);
+        try {
+            $registry->refresh([$destinationId]);
+            Assert::fail('Nested refresh deadlock must request a caller restart.');
+        } catch (\app\services\PublicationDestinationRestartRequired $exception) {
+            Assert::assertSame(1213, (int)$exception->getPrevious()->errorInfo[1]);
+        }
+        Assert::assertNull($db->getTransaction(), 'Nested refresh must roll back the complete caller transaction.');
+        Assert::assertSame($beforeResource['external_note'], $this->resource($pointer['resource_id'])['external_note']);
+        Assert::assertSame($beforeAttachment, \Yii::$app->db->createCommand(
+            'SELECT attached_snapshot_json FROM publication_attachments WHERE destination_id = :id AND live = 1',
+            [':id' => $destinationId]
+        )->queryScalar());
+        Assert::assertSame(1, Api119A3MutationCommand::matches());
+        Api119A3MutationCommand::clearConfiguration();
+
+        $rolledBackNote = null;
+        Api119A3MutationCommand::failNext(
+            '/UPDATE `?publication_attachments`?/i',
+            1,
+            function () use (&$rolledBackNote, $pointer) {
+                $rolledBackNote = \Yii::$app->db->createCommand(
+                    'SELECT external_note FROM resources WHERE resource_id = :id',
+                    [':id' => $pointer['resource_id']]
+                )->queryScalar();
+            }
+        );
         $this->request($I, 'PUT', 'resource/update', [
             'external_note' => 'Synthetic replayed external note',
         ], 'staff', ['id' => $pointer['resource_id']]);
         $I->seeResponseCodeIs(200);
         Assert::assertSame(1, Api119A3MutationCommand::matches());
+        Assert::assertSame($beforeResource['external_note'], $rolledBackNote, 'Attempt one writes must be rolled back.');
+        $resourceUpdates = array_filter(Api119A3MutationCommand::queries(), function ($sql) {
+            return preg_match('/^UPDATE `?resources`?\s/i', $sql);
+        });
+        $attachmentUpdates = array_filter(Api119A3MutationCommand::queries(), function ($sql) {
+            return preg_match('/^UPDATE `?publication_attachments`?\s/i', $sql);
+        });
+        Assert::assertCount(2, $resourceUpdates, 'The outer mutation must replay as attempt two.');
+        Assert::assertCount(2, $attachmentUpdates, 'Both refresh attempts reach the nested write.');
         Assert::assertSame(
             'Synthetic replayed external note',
             $this->resource($pointer['resource_id'])['external_note']

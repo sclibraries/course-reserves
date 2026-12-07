@@ -239,11 +239,15 @@ function runConcurrencyOperation($operation, array $request, $db, &$attempt)
     PublicationDestinationConcurrencyWorkerOps::assertFixtureManifest($request['manifest'] ?? [], $db);
     $depth = (int)($request['nest'] ?? 0);
     $calls = 0;
-    $probe = new PublicationDestinationConcurrencyProbe($operation, function ($phase, $value) use (&$attempt, &$calls, $depth) {
-        $attempt = (int)$value;
+    $lastAttempt = 0;
+    $probe = new PublicationDestinationConcurrencyProbe($operation, function ($phase, $value) use (&$attempt, &$calls, &$lastAttempt, $depth) {
         $context = ['query_offset' => count(PublicationDestinationConcurrencyCommand::queries())];
         if ($phase === 'attempt_started') {
-            $calls += $attempt === 1 ? 1 : 0;
+            if ((int)$value > $lastAttempt) {
+                $attempt = (int)$value;
+                $lastAttempt = (int)$value;
+                $calls++;
+            }
             $context += ['call_id' => $calls, 'depth' => $depth];
         }
         return $context;
@@ -291,11 +295,15 @@ function runConcurrencyOperation($operation, array $request, $db, &$attempt)
             return $registry->follow((int)$request['destination_id'], $request['pointer']);
         },
         'refresh' => function () use ($mutation, $probe, $request, &$attempt) {
-            $mutation->update((int)$request['resource_id'], [
-                'external_note' => $request['external_note'],
-            ]);
+            $body = $mutation->update(
+                (int)$request['resource_id'],
+                $request['data'] ?? ['external_note' => $request['external_note']]
+            );
             $probe->checkpoint('committed', $attempt);
-            return ['status' => 200];
+            return ['status' => 200, 'body' => [
+                'links' => ArrayHelper::toArray($body['links']),
+                'metadata' => ArrayHelper::toArray($body['metadata']),
+            ]];
         },
     ];
     if (!isset($operations[$operation])) {

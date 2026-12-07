@@ -41,10 +41,7 @@ class PublicationDestinationRegistryLifecycle extends PublicationDestinationRegi
     /** Retires destinations in one coordinated removal transaction and returns their live item keys. */
     public function retireMany(array $destinationIds)
     {
-        $ids = array_values(array_unique(array_filter(array_map('intval', $destinationIds), function ($id) {
-            return $id > 0;
-        })));
-        sort($ids, SORT_NUMERIC);
+        $ids = PublicationDestinationLock::ids($destinationIds);
         if (!$ids) {
             return $this->success(['destination_ids' => [], 'items' => []]);
         }
@@ -168,33 +165,33 @@ class PublicationDestinationRegistryLifecycle extends PublicationDestinationRegi
     /** Refreshes live attachment snapshots without changing publication state or attachment history. */
     public function refresh(array $destinationIds)
     {
-        $ids = array_values(array_unique(array_filter(array_map('intval', $destinationIds), function ($id) {
-            return $id > 0;
-        })));
-        sort($ids, SORT_NUMERIC);
-        $updated = 0;
-        foreach ($ids as $id) {
-            $destination = $this->destination($id, true);
-            if (!$destination || !PublicationItemStatusReader::hasCurrentPointer($destination)) {
-                continue;
-            }
-            $pointer = $this->pointerKey($destination);
-            $entry = $pointer ? $this->loadPointer($pointer) : null;
-            if ($entry === null) {
-                continue;
-            }
-
-            $snapshot = $this->snapshotJson($entry['snapshot']);
-            foreach ($this->liveAttachments($id) as $attachment) {
-                if ($attachment['attached_snapshot_json'] === $snapshot) {
+        PublicationItemStatusReader::requireTransaction();
+        $ids = PublicationDestinationLock::ids($destinationIds);
+        return PublicationDestinationTransaction::run(function () use ($ids) {
+            $updated = 0;
+            foreach ($ids as $id) {
+                $destination = $this->destination($id, true);
+                if (!$destination || !PublicationItemStatusReader::hasCurrentPointer($destination)) {
                     continue;
                 }
-                $updated += $this->db->createCommand()->update('publication_attachments', [
-                    'attached_snapshot_json' => $snapshot,
-                ], ['id' => (int)$attachment['id']])->execute();
+                $pointer = $this->pointerKey($destination);
+                $entry = $pointer ? $this->loadPointer($pointer) : null;
+                if ($entry === null) {
+                    continue;
+                }
+
+                $snapshot = $this->snapshotJson($entry['snapshot']);
+                foreach ($this->liveAttachments($id) as $attachment) {
+                    if ($attachment['attached_snapshot_json'] === $snapshot) {
+                        continue;
+                    }
+                    $updated += $this->db->createCommand()->update('publication_attachments', [
+                        'attached_snapshot_json' => $snapshot,
+                    ], ['id' => (int)$attachment['id']])->execute();
+                }
             }
-        }
-        return $updated;
+            return $updated;
+        }, $this->probe);
     }
 
     /** Checks all item offerings first, then physical identity for the live owner. */

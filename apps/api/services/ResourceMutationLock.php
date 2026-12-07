@@ -3,6 +3,7 @@
 namespace app\services;
 
 use Yii;
+use app\models\CourseResources;
 use app\models\Resources;
 
 /** Locks a resource's offerings, associations and current publication destinations in order. */
@@ -21,8 +22,9 @@ class ResourceMutationLock
         $this->probe = $probe ?: new NullPublicationDestinationProbe();
     }
 
-    public function lock($resourceId, $courseResourceId, $attempt)
+    public function lock($resourceId, $courseResourceId, $attempt, $courseResourceRequested = false)
     {
+        $courseResourceId = PublicationDestinationLock::positiveId($courseResourceId);
         $offeringIds = $this->db->createCommand(
             'SELECT offering_id FROM course_resources WHERE resource_id = :id '
             . 'ORDER BY offering_id, course_resource_id',
@@ -30,12 +32,10 @@ class ResourceMutationLock
         )->queryColumn();
         $knownOfferings = array_values(array_unique(array_map('intval', $offeringIds)));
         $targetOffering = false;
-        $targetIds = [];
-        if (is_numeric($courseResourceId) && (int)$courseResourceId > 0) {
-            $targetIds[] = (int)$courseResourceId;
+        if ($courseResourceId !== null) {
             $targetOffering = $this->db->createCommand(
                 'SELECT offering_id FROM course_resources WHERE course_resource_id = :id',
-                [':id' => (int)$courseResourceId]
+                [':id' => $courseResourceId]
             )->queryScalar();
             if ($targetOffering !== false) {
                 $offeringIds[] = (int)$targetOffering;
@@ -51,29 +51,38 @@ class ResourceMutationLock
 
         $params = [':resource_id' => (int)$resourceId];
         $where = 'resource_id = :resource_id';
-        if ($targetIds) {
+        if ($courseResourceId !== null) {
             $where .= ' OR course_resource_id = :course_resource_id';
-            $params[':course_resource_id'] = $targetIds[0];
+            $params[':course_resource_id'] = $courseResourceId;
         }
-        $rows = $this->db->createCommand(
-            'SELECT course_resource_id, resource_id, offering_id FROM course_resources WHERE ' . $where
+        $courseResources = CourseResources::findBySql(
+            'SELECT * FROM course_resources WHERE ' . $where
             . ' ORDER BY course_resource_id FOR UPDATE',
             $params
-        )->queryAll();
-        foreach ($rows as $row) {
-            if ((int)$row['resource_id'] === (int)$resourceId
-                && !in_array((int)$row['offering_id'], $knownOfferings, true)
+        )->all();
+        foreach ($courseResources as $courseResource) {
+            if ((int)$courseResource->resource_id === (int)$resourceId
+                && !in_array((int)$courseResource->offering_id, $knownOfferings, true)
             ) {
                 throw new ItemAssociationChanged('The resource offerings changed during mutation.');
             }
-            if ($targetIds && (int)$row['course_resource_id'] === $targetIds[0]
-                && ($targetOffering === false || (int)$row['offering_id'] !== (int)$targetOffering)
+            if ($courseResourceId !== null && (int)$courseResource->course_resource_id === $courseResourceId
+                && ($targetOffering === false || (int)$courseResource->offering_id !== (int)$targetOffering)
             ) {
                 throw new ItemAssociationChanged('The course resource moved during mutation.');
             }
         }
-        $destinationIds = $this->destinationLookup->forResource($resourceId, $targetIds);
+        $courseResourceIds = array_map(function ($courseResource) {
+            return (int)$courseResource->course_resource_id;
+        }, $courseResources);
+        $destinationIds = $this->destinationLookup->forCourseResources($courseResourceIds);
         $this->probe->checkpoint('locked', $attempt);
-        return ['resource' => $resource, 'destination_ids' => $destinationIds];
+        return [
+            'resource' => $resource,
+            'course_resource_id' => $courseResourceId,
+            'course_resource_requested' => $courseResourceRequested,
+            'course_resources' => $courseResources,
+            'destination_ids' => $destinationIds,
+        ];
     }
 }

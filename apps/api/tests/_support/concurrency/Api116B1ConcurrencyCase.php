@@ -190,6 +190,7 @@ abstract class Api116B1ConcurrencyCase
     protected function assertHistory($label, array $expected)
     {
         $events = [];
+        $lastCallId = null;
         foreach ($this->supervisor->history($label) as $frame) {
             if (in_array($frame['phase'], ['ready', 'result'], true)) {
                 continue;
@@ -206,6 +207,10 @@ abstract class Api116B1ConcurrencyCase
                 foreach (['query_offset', 'call_id', 'depth'] as $key) {
                     Assert::assertTrue(is_int($context[$key] ?? null), 'attempt_started lacks ' . $key);
                 }
+                if ($context['call_id'] === $lastCallId) {
+                    continue;
+                }
+                $lastCallId = $context['call_id'];
             }
             $events[] = $event;
         }
@@ -216,8 +221,14 @@ abstract class Api116B1ConcurrencyCase
     protected function attemptQueries($label, array $resultFrame)
     {
         $offsets = [];
+        $lastCallId = null;
         foreach ($this->supervisor->history($label) as $frame) {
             if ($frame['phase'] === 'attempt_started') {
+                $callId = $frame['context']['call_id'] ?? null;
+                if ($callId === $lastCallId) {
+                    continue;
+                }
+                $lastCallId = $callId;
                 $offsets[] = (int)$frame['context']['query_offset'];
             }
         }
@@ -244,8 +255,10 @@ abstract class Api116B1ConcurrencyCase
     /** C6: discovery included, every attempt's first locking statement is the ascending course lock. */
     protected function assertCourseLockFirst($label, array $resultFrame, array $offeringIds)
     {
-        sort($offeringIds, SORT_NUMERIC);
+        $perAttempt = isset($offeringIds[0]) && is_array($offeringIds[0]);
         foreach ($this->attemptQueries($label, $resultFrame) as $index => $queries) {
+            $expectedOfferingIds = $perAttempt ? $offeringIds[$index] : $offeringIds;
+            sort($expectedOfferingIds, SORT_NUMERIC);
             $first = (string)$this->firstLockingStatement($queries);
             Assert::assertSame(1, preg_match(
                 '/\bFROM\s+`?course_offerings`?\s+WHERE\s+`?offering_id`?\s+IN\s*\(([^)]*)\)\s+ORDER\s+BY\s+`?offering_id`?\s+FOR\s+UPDATE\b/i',
@@ -253,7 +266,7 @@ abstract class Api116B1ConcurrencyCase
                 $match
             ), $label . ' attempt ' . ($index + 1) . ' must lock its course first, got: ' . $first);
             preg_match_all('/\d+/', $match[1], $ids);
-            Assert::assertSame($offeringIds, array_map('intval', $ids[0]), 'Course lock ids, ascending: ' . $first);
+            Assert::assertSame($expectedOfferingIds, array_map('intval', $ids[0]), 'Course lock ids, ascending: ' . $first);
         }
     }
 
