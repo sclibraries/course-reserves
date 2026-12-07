@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/../_support/Api116AFixture.php';
+require_once __DIR__ . '/../_support/Api080CourseLinkRelinkCestCases.php';
 
 use app\services\FolioService;
 use PHPUnit\Framework\Assert;
@@ -8,6 +9,8 @@ use PHPUnit\Framework\Assert;
 /** Locks down the two existing course-link action response contracts for API-080. */
 class Api080CourseLinkCharacterizationCest extends BaseFunctionalCest
 {
+    use Api080CourseLinkRelinkCestCases;
+
     private $prefix = 'test-api080-characterization-';
     private $staffToken;
     private $folio;
@@ -25,8 +28,9 @@ class Api080CourseLinkCharacterizationCest extends BaseFunctionalCest
 
     public function _after(FunctionalTester $I)
     {
+        $this->cleanupSubmissionRows();
         $this->publishedFixtures->cleanup();
-        $this->cleanup();
+        $this->cleanupCourses();
         \Yii::$container->clear(FolioService::class);
     }
 
@@ -84,38 +88,6 @@ class Api080CourseLinkCharacterizationCest extends BaseFunctionalCest
         Assert::assertArrayHasKey('folder_scaffold', $response);
     }
 
-    public function courseRelinkRejectsMarkerFreeOwnersAndAttachments(FunctionalTester $I)
-    {
-        foreach (['owner', 'attachment'] as $mode) {
-            $suffix = 'published-' . $mode . '-' . bin2hex(random_bytes(3));
-            $uuid = $this->insertSubmission($suffix);
-            $listing = $this->listing();
-            $this->linkCourseSubmission($I, $uuid, $listing);
-            $itemId = $this->insertNewItem($this->submissionId($uuid));
-            $offeringId = $this->offeringId($uuid);
-            $pointer = $this->publishedFixtures->createElectronicDestination($offeringId, $suffix);
-            $item = ['kind' => 'new', 'id' => $itemId];
-            $registry = new \app\services\PublicationDestinationRegistry();
-            $result = $mode === 'owner'
-                ? $registry->registerOwned($item, $pointer)
-                : $registry->attach($item, $pointer);
-            Assert::assertSame(200, $result['status']);
-
-            $this->post($I, 'course/link-course-offering', [
-                'submission_id' => $this->submissionId($uuid),
-                'selectedCourse' => $listing,
-            ]);
-
-            $I->seeResponseCodeIs(409);
-            Assert::assertSame('items_published', $this->response($I)['error_code']);
-            $itemRow = $this->itemRow($itemId);
-            Assert::assertNull($itemRow['materialized_resource_id']);
-            Assert::assertNull($itemRow['materialized_course_resource_id']);
-            Assert::assertNull($itemRow['materialized_physical_reference_id']);
-            Assert::assertNull($itemRow['materialized_at']);
-        }
-    }
-
     public function courseRelinkAllowsRetiredAndOtherSubmissionItems(FunctionalTester $I)
     {
         $suffix = 'retired-' . bin2hex(random_bytes(3));
@@ -129,13 +101,13 @@ class Api080CourseLinkCharacterizationCest extends BaseFunctionalCest
             ['kind' => 'new', 'id' => $itemId], $pointer
         );
         Assert::assertSame(200, $owner['status']);
-        $retired = (new \app\services\PublicationDestinationRegistry())->retire(
-            (int)$owner['body']['destination']['id']
-        );
+        $destinationId = (int)$owner['body']['destination']['id'];
+        $this->publishedFixtures->trackDestination($destinationId);
+        $retired = (new \app\services\PublicationDestinationRegistry())->retire($destinationId);
         Assert::assertSame(200, $retired['status']);
 
         $this->post($I, 'course/link-course-offering', [
-            'submission_id' => $this->submissionId($uuid), 'selectedCourse' => $listing,
+            'submission_id' => $this->submissionId($uuid), 'selectedCourse' => $this->targetListing($suffix),
         ]);
         $I->seeResponseCodeIs(200);
 
@@ -144,8 +116,8 @@ class Api080CourseLinkCharacterizationCest extends BaseFunctionalCest
         $listing = $this->listing();
         $this->linkCourseSubmission($I, $uuid, $listing);
         $offeringId = $this->offeringId($uuid);
-        $collisionId = $this->collisionItemId();
-        $this->insertNewItem($this->submissionId($uuid), $collisionId);
+        $newItemId = $this->insertNewItem($this->submissionId($uuid));
+        $collisionId = $this->publishedFixtures->collisionItemId($newItemId);
         $otherUuid = $this->insertSubmission($suffix . '-other');
         $otherSubmissionId = $this->submissionId($otherUuid);
         \Yii::$app->db->createCommand()->update('faculty_submissions', [
@@ -164,9 +136,10 @@ class Api080CourseLinkCharacterizationCest extends BaseFunctionalCest
             'kind' => 'reuse', 'id' => $collisionId,
         ], $pointer);
         Assert::assertSame(200, $owner['status']);
+        $this->publishedFixtures->trackDestination((int)$owner['body']['destination']['id']);
 
         $this->post($I, 'course/link-course-offering', [
-            'submission_id' => $this->submissionId($uuid), 'selectedCourse' => $listing,
+            'submission_id' => $this->submissionId($uuid), 'selectedCourse' => $this->targetListing($suffix . '-other'),
         ]);
         $I->seeResponseCodeIs(200);
     }
@@ -273,25 +246,6 @@ class Api080CourseLinkCharacterizationCest extends BaseFunctionalCest
         )->queryScalar();
     }
 
-    private function itemRow($itemId)
-    {
-        return \Yii::$app->db->createCommand(
-            'SELECT materialized_resource_id, materialized_course_resource_id, '
-            . 'materialized_physical_reference_id, materialized_at '
-            . 'FROM submission_new_resources WHERE id = :id',
-            [':id' => (int)$itemId]
-        )->queryOne();
-    }
-
-    private function collisionItemId()
-    {
-        $max = (int)\Yii::$app->db->createCommand(
-            'SELECT GREATEST((SELECT COALESCE(MAX(id), 0) FROM submission_new_resources), '
-            . '(SELECT COALESCE(MAX(id), 0) FROM submission_reuse_resources))'
-        )->queryScalar();
-        return max(999000000, $max) + 1;
-    }
-
     private function submissionId($uuid)
     {
         return (int)\Yii::$app->db->createCommand(
@@ -301,6 +255,12 @@ class Api080CourseLinkCharacterizationCest extends BaseFunctionalCest
     }
 
     private function cleanup()
+    {
+        $this->cleanupSubmissionRows();
+        $this->cleanupCourses();
+    }
+
+    private function cleanupSubmissionRows()
     {
         $db = \Yii::$app->db;
         $submissionIds = $db->createCommand(
@@ -314,10 +274,19 @@ class Api080CourseLinkCharacterizationCest extends BaseFunctionalCest
             }
             $db->createCommand()->delete('faculty_submissions', ['submission_id' => $submissionIds])->execute();
         }
+    }
+
+    private function cleanupCourses()
+    {
+        $db = \Yii::$app->db;
         $courseIds = $db->createCommand(
             'SELECT course_id FROM courses WHERE course_number LIKE :prefix '
-            . 'OR location_id = :folio_location',
-            [':prefix' => $this->prefix . '%', ':folio_location' => 'test-api080-folio-location']
+            . 'OR location_id = :folio_location OR location_id LIKE :location_prefix',
+            [
+                ':prefix' => $this->prefix . '%',
+                ':folio_location' => 'test-api080-folio-location',
+                ':location_prefix' => $this->prefix . '%',
+            ]
         )->queryColumn();
         if ($courseIds) {
             $db->createCommand()->delete('course_offerings', ['course_id' => $courseIds])->execute();
@@ -337,10 +306,11 @@ class Api080CourseLinkCharacterizationCest extends BaseFunctionalCest
 class TestApi080CharacterizationFolioService
 {
     public $onFetch;
+    public $listings = [];
 
     public function fetchCourseById($id)
     {
-        $listing = self::listing();
+        $listing = $this->listings[$id] ?? self::listing();
         $listing['courseListingId'] = $id;
         $listing['id'] = $id;
         return $listing;
@@ -356,7 +326,7 @@ class TestApi080CharacterizationFolioService
         if (!preg_match('/^\(courseListingId=="([^"]+)"\)$/', $query, $matches)) {
             return null;
         }
-        $listing = self::listing();
+        $listing = $this->listings[$matches[1]] ?? self::listing();
         $listing['courseListingId'] = $matches[1];
         $listing['id'] = $matches[1];
         if ($this->onFetch !== null) {

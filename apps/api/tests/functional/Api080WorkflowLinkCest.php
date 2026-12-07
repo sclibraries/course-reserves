@@ -30,8 +30,9 @@ class Api080WorkflowLinkCest extends BaseFunctionalCest
 
     public function _after(FunctionalTester $I)
     {
+        $this->cleanupSubmissionRows();
         $this->publishedFixtures->cleanup();
-        $this->cleanup();
+        $this->cleanupOtherRows();
         \Yii::$container->clear(FolioService::class);
     }
 
@@ -390,7 +391,7 @@ class Api080WorkflowLinkCest extends BaseFunctionalCest
 
             $I->seeResponseCodeIs(409);
             Assert::assertSame('items_published', $this->response($I)['error_code']);
-            $item = $this->itemRow($itemId);
+            $item = $this->publishedFixtures->itemRow(['kind' => 'new', 'id' => $itemId]);
             foreach ([
                 'materialized_resource_id', 'materialized_course_resource_id',
                 'materialized_physical_reference_id', 'materialized_at',
@@ -398,6 +399,29 @@ class Api080WorkflowLinkCest extends BaseFunctionalCest
                 Assert::assertNull($item[$marker]);
             }
         }
+    }
+
+    public function unlinkRejectsMarkerFreeReuseOwnerOfSameSubmission(FunctionalTester $I)
+    {
+        $uuid = $this->linkForUnlink($I, 'guard-same-reuse-owner');
+        $offeringId = (int)\Yii::$app->db->createCommand(
+            'SELECT offering_id FROM faculty_submissions WHERE submission_uuid = :uuid', [':uuid' => $uuid]
+        )->queryScalar();
+        \Yii::$app->db->createCommand()->insert('submission_reuse_resources', [
+            'submission_id' => $this->submissionId($uuid),
+            'faculty_notes' => 'Synthetic same-submission reuse item',
+            'source_snapshot_json' => '{"title":"Synthetic reuse"}',
+            'item_status' => 'pending',
+        ])->execute();
+        $itemId = (int)\Yii::$app->db->getLastInsertID();
+        $this->registerPublishedOwner($itemId, $offeringId, 'guard-same-reuse-owner', 'reuse');
+
+        $this->post($I, 'workflow/submission/' . $uuid . '/unlink', [
+            'reason' => 'Synthetic reuse publication must remain linked',
+        ], $this->staffToken);
+
+        $I->seeResponseCodeIs(409);
+        Assert::assertSame('items_published', $this->response($I)['error_code']);
     }
 
     public function unlinkAllowsRetiredAndOtherSubmissionItemsWithCollidingKinds(FunctionalTester $I)
@@ -420,8 +444,8 @@ class Api080WorkflowLinkCest extends BaseFunctionalCest
         $offeringId = (int)\Yii::$app->db->createCommand(
             'SELECT offering_id FROM faculty_submissions WHERE submission_uuid = :uuid', [':uuid' => $uuid]
         )->queryScalar();
-        $collisionId = $this->collisionItemId();
-        $itemId = $this->insertItem($uuid, ['id' => $collisionId]);
+        $itemId = $this->insertItem($uuid);
+        $collisionId = $this->publishedFixtures->collisionItemId($itemId);
         $otherUuid = $this->insertSubmission('guard-other-owner-reuse', [
             'offering_id' => $offeringId,
             'link_state' => 'linked',
@@ -439,7 +463,6 @@ class Api080WorkflowLinkCest extends BaseFunctionalCest
             'reason' => 'Synthetic other item must not block unlink',
         ], $this->staffToken);
         $I->seeResponseCodeIs(200);
-        Assert::assertGreaterThan(0, $itemId);
     }
 
     public function allWorkflowAndChecklistWritesRejectAnUnlinkedSubmission(FunctionalTester $I)
@@ -550,6 +573,9 @@ class Api080WorkflowLinkCest extends BaseFunctionalCest
             ? $registry->registerOwned($item, $pointer)
             : $registry->attach($item, $pointer);
         Assert::assertSame(200, $result['status']);
+        if ($mode === 'owner') {
+            $this->publishedFixtures->trackDestination((int)$result['body']['destination']['id']);
+        }
     }
 
     private function registerPublishedOwner($itemId, $offeringId, $suffix, $kind = 'new')
@@ -560,26 +586,9 @@ class Api080WorkflowLinkCest extends BaseFunctionalCest
             'id' => (int)$itemId,
         ], $pointer);
         Assert::assertSame(200, $result['status']);
-        return (int)$result['body']['destination']['id'];
-    }
-
-    private function itemRow($itemId)
-    {
-        return \Yii::$app->db->createCommand(
-            'SELECT materialized_resource_id, materialized_course_resource_id, '
-            . 'materialized_physical_reference_id, materialized_at '
-            . 'FROM submission_new_resources WHERE id = :id',
-            [':id' => (int)$itemId]
-        )->queryOne();
-    }
-
-    private function collisionItemId()
-    {
-        $max = (int)\Yii::$app->db->createCommand(
-            'SELECT GREATEST((SELECT COALESCE(MAX(id), 0) FROM submission_new_resources), '
-            . '(SELECT COALESCE(MAX(id), 0) FROM submission_reuse_resources))'
-        )->queryScalar();
-        return max(999000000, $max) + 1;
+        $destinationId = (int)$result['body']['destination']['id'];
+        $this->publishedFixtures->trackDestination($destinationId);
+        return $destinationId;
     }
 
     private function request(FunctionalTester $I, $method, $route, array $payload, $token, array $routeParams = [])
@@ -753,6 +762,12 @@ class Api080WorkflowLinkCest extends BaseFunctionalCest
 
     private function cleanup()
     {
+        $this->cleanupSubmissionRows();
+        $this->cleanupOtherRows();
+    }
+
+    private function cleanupSubmissionRows()
+    {
         $db = \Yii::$app->db;
         $submissionIds = $db->createCommand(
             'SELECT submission_id FROM faculty_submissions WHERE course_title LIKE :prefix',
@@ -786,7 +801,11 @@ class Api080WorkflowLinkCest extends BaseFunctionalCest
             }
             $db->createCommand()->delete('faculty_submissions', ['submission_id' => $submissionIds])->execute();
         }
+    }
 
+    private function cleanupOtherRows()
+    {
+        $db = \Yii::$app->db;
         $templateIds = (new \yii\db\Query())->select('id')->from('checklist_templates')->where(['like', 'name', $this->prefix . '%', false])->column($db);
         if ($templateIds) {
             $db->createCommand()->delete('checklist_template_tasks', ['template_id' => $templateIds])->execute();

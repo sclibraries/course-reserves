@@ -11,6 +11,13 @@ use yii\web\NotFoundHttpException;
 /** Links a staff-selected FOLIO listing to a submission under the publication lock order. */
 class CourseSubmissionLinkService
 {
+    private $offeringLinks;
+
+    public function __construct(?CourseOfferingLinkService $offeringLinks = null)
+    {
+        $this->offeringLinks = $offeringLinks ?: new CourseOfferingLinkService();
+    }
+
     public function link($submissionId, $listingId, $identity)
     {
         $initial = FacultySubmission::findOne((int)$submissionId);
@@ -18,20 +25,21 @@ class CourseSubmissionLinkService
             throw new NotFoundHttpException('Faculty submission not found.');
         }
 
-        $offeringLinks = new CourseOfferingLinkService();
+        $offeringLinks = $this->offeringLinks;
         $listing = $offeringLinks->fetchListing((string)$listingId, $initial->course_code);
-        return Transactional::retrying(function () use ($initial, $listing, $offeringLinks, $identity) {
+        return Transactional::retrying(function () use ($initial, $listing, $listingId, $offeringLinks, $identity) {
             $sourceOfferingId = Yii::$app->db->createCommand(
                 'SELECT offering_id FROM faculty_submissions WHERE submission_id = :id',
                 [':id' => (int)$initial->submission_id]
             )->queryScalar();
-            $offeringIds = $this->existingOfferingIds($listing);
+            $offeringIds = $offeringLinks->existingOfferingIdsFromListing($listing);
             if ($sourceOfferingId !== false && $sourceOfferingId !== null) {
                 $offeringIds[] = (int)$sourceOfferingId;
             }
+            $offeringIds = array_values(array_unique(array_map('intval', $offeringIds)));
             (new PublicationDestinationLock())->lock(['offering_ids' => $offeringIds]);
 
-            $submission = (new SubmissionLinkRepository())->findForUpdate($initial->submission_uuid);
+            $submission = (new SubmissionLinkRepository())->findByIdForUpdate($initial->submission_id);
             if ((int)($submission->offering_id ?? 0) !== (int)($sourceOfferingId ?? 0)) {
                 throw new ItemAssociationChanged('The submission offering changed during relink.');
             }
@@ -39,12 +47,32 @@ class CourseSubmissionLinkService
             if ($match['match'] !== 'exact') {
                 return ['status' => 409, 'body' => ['error_code' => 'not_exact_match', 'fields' => $match['fields']]];
             }
-            if ((new SubmissionPublishedItemsGuard())->blocks($submission->submission_id)) {
+
+            if ($submission->link_state === 'linked'
+                && (int)$submission->offering_id > 0
+                && trim((string)$submission->folio_course_listing_id) === trim((string)$listingId)
+                && in_array((int)$submission->offering_id, $offeringIds, true)) {
+                $offering = CourseOfferings::findOne((int)$submission->offering_id);
+                $course = $offering ? Courses::findOne((int)$offering->course_id) : null;
+                if ($offering && $course) {
+                    $folderScaffold = (new SubmissionCourseScaffoldService())
+                        ->ensureSubmissionCourseScaffold($submission, true);
+                    return $this->success($submission, $course, $offering, $folderScaffold);
+                }
+            }
+
+            $guard = new SubmissionPublishedItemsGuard();
+            $itemState = $guard->itemsForSubmission($submission->submission_id);
+            if ($guard->blocks($itemState['items'])) {
                 return ['status' => 409, 'body' => ['error_code' => 'items_published']];
             }
 
             $before = $this->snapshot($submission);
-            $result = $offeringLinks->findOrCreateFromListing($listing);
+            $result = $offeringLinks->findOrCreateFromListing($listing, true);
+            $targetOfferingId = (int)$result['offering']->offering_id;
+            if (empty($result['offering_created']) && !in_array($targetOfferingId, $offeringIds, true)) {
+                throw new ItemAssociationChanged('The target offering changed during relink.');
+            }
             $submission->offering_id = $result['offering']->offering_id;
             $submission->folio_course_listing_id = $result['offering']->folio_course_id;
             $submission->link_state = 'linked';
@@ -57,7 +85,7 @@ class CourseSubmissionLinkService
                 );
             }
 
-            $folderScaffold = (new SubmissionCourseScaffoldService())->ensureSubmissionCourseScaffold($submission);
+            $folderScaffold = (new SubmissionCourseScaffoldService())->ensureSubmissionCourseScaffold($submission, true);
             (new WorkflowEventLog())->record(
                 $submission->submission_id,
                 null,
@@ -68,53 +96,27 @@ class CourseSubmissionLinkService
                 $this->snapshot($submission)
             );
 
-            return [
-                'status' => 200,
-                'body' => [
-                    'success' => true,
-                    'course' => $result['course']->toArray(),
-                    'offering' => $result['offering']->toArray(),
-                    'submission' => [
-                        'submission_id' => $submission->submission_id,
-                        'submission_uuid' => $submission->submission_uuid,
-                        'offering_id' => $submission->offering_id,
-                        'folio_course_listing_id' => $submission->folio_course_listing_id,
-                    ],
-                    'folder_scaffold' => $folderScaffold,
-                ],
-            ];
+            return $this->success($submission, $result['course'], $result['offering'], $folderScaffold);
         });
     }
 
-    private function existingOfferingIds(array $listing)
+    private function success(FacultySubmission $submission, Courses $course, CourseOfferings $offering, array $folderScaffold)
     {
-        $listingObject = $listing['courseListingObject'] ?? [];
-        $listingId = $listing['courseListingId'] ?? $listingObject['id'] ?? $listing['id'] ?? null;
-        $offeringIds = $listingId
-            ? CourseOfferings::find()->select('offering_id')->where(['folio_course_id' => $listingId])->column()
-            : [];
-
-        $courseNumber = trim((string)($listing['courseNumber'] ?? ''));
-        $termId = $listingObject['termId'] ?? null;
-        if ($courseNumber === '' || $termId === null || $termId === '') {
-            return $offeringIds;
-        }
-        $courseQuery = Courses::find()->select('course_id')->where(['course_number' => $courseNumber]);
-        $locationId = $listingObject['locationId'] ?? null;
-        if ($locationId !== null && $locationId !== '') {
-            $courseQuery->andWhere(['location_id' => (string)$locationId]);
-        }
-        $courseIds = $courseQuery->column();
-        if ($courseIds) {
-            $section = (string)($listing['sectionName'] ?? $listingObject['sectionName'] ?? '');
-            $pairIds = CourseOfferings::find()->select('offering_id')->where([
-                'course_id' => $courseIds,
-                'term_id' => (string)$termId,
-                'section_name' => $section,
-            ])->column();
-            $offeringIds = array_merge($offeringIds, $pairIds);
-        }
-        return array_values(array_unique(array_map('intval', $offeringIds)));
+        return [
+            'status' => 200,
+            'body' => [
+                'success' => true,
+                'course' => $course->toArray(),
+                'offering' => $offering->toArray(),
+                'submission' => [
+                    'submission_id' => $submission->submission_id,
+                    'submission_uuid' => $submission->submission_uuid,
+                    'offering_id' => $submission->offering_id,
+                    'folio_course_listing_id' => $submission->folio_course_listing_id,
+                ],
+                'folder_scaffold' => $folderScaffold,
+            ],
+        ];
     }
 
     private function snapshot(FacultySubmission $submission)

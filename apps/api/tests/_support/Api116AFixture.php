@@ -13,6 +13,7 @@ class Api116AFixture
     private $courseResourceIds = [];
     private $physicalReferenceIds = [];
     private $flowIds = [];
+    private $destinationIds = [];
     private $autoIncrements = [];
 
     public function __construct($prefix = 'test-api116a-')
@@ -54,6 +55,19 @@ class Api116AFixture
         $offeringId = (int)$db->getLastInsertID();
         $this->offerings[] = $offeringId;
         return $offeringId;
+    }
+
+    public function createCourseOffering(array $course, array $offering)
+    {
+        $db = \Yii::$app->db;
+        $db->createCommand()->insert('courses', $course)->execute();
+        $courseId = (int)$db->getLastInsertID();
+        $this->courseIds[] = $courseId;
+        $offering['course_id'] = $courseId;
+        $db->createCommand()->insert('course_offerings', $offering)->execute();
+        $offeringId = (int)$db->getLastInsertID();
+        $this->offerings[] = $offeringId;
+        return ['course_id' => $courseId, 'offering_id' => $offeringId];
     }
     public function createItem($suffix, $offeringId, $representation = 'new')
     {
@@ -115,6 +129,21 @@ class Api116AFixture
         return \Yii::$app->db->createCommand(
             'SELECT * FROM ' . $table . ' WHERE id = :id', [':id' => $item['id']]
         )->queryOne();
+    }
+
+    public function collisionItemId($naturalId = null)
+    {
+        if ($naturalId !== null) return (int)$naturalId;
+        $max = (int)\Yii::$app->db->createCommand(
+            'SELECT GREATEST((SELECT COALESCE(MAX(id), 0) FROM submission_new_resources), '
+            . '(SELECT COALESCE(MAX(id), 0) FROM submission_reuse_resources))'
+        )->queryScalar();
+        return $max + 1;
+    }
+
+    public function trackDestination($destinationId)
+    {
+        $this->destinationIds[] = (int)$destinationId;
     }
 
     public function createFinishedRun(array $item, $suffix)
@@ -226,6 +255,11 @@ class Api116AFixture
     public function cleanup()
     {
         $db = \Yii::$app->db;
+        if ($this->destinationIds) {
+            $ids = array_values(array_unique(array_map('intval', $this->destinationIds)));
+            $db->createCommand()->delete('publication_attachments', ['destination_id' => $ids])->execute();
+            $db->createCommand()->delete('publication_destinations', ['id' => $ids])->execute();
+        }
         Api116ARegistryFixtureCleanup::deleteForPointers($this->courseResourceIds, $this->physicalReferenceIds);
         foreach (array_keys($this->submissions) as $submissionId) {
             foreach ([
@@ -281,6 +315,7 @@ class Api116AFixture
         $this->courseResourceIds = [];
         $this->physicalReferenceIds = [];
         $this->flowIds = [];
+        $this->destinationIds = [];
         $this->autoIncrements = [];
     }
     public static function itemKey(array $item)

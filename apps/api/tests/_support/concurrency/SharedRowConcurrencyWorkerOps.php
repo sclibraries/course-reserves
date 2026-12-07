@@ -32,6 +32,31 @@ class SharedRowConcurrencyWorkerOps
                     $request['uuid'], $request['reason'], $request['actor']
                 );
             }
+            if ($operation === 'shared_course_relink') {
+                $folioService = new class($request['listing']) {
+                    private $listing;
+
+                    public function __construct(array $listing)
+                    {
+                        $this->listing = $listing;
+                    }
+
+                    public function searchCoursesStrict($query)
+                    {
+                        return [$this->listing];
+                    }
+                };
+                $offeringLinks = new \app\services\CourseOfferingLinkService($folioService);
+                try {
+                    return (new \app\services\CourseSubmissionLinkService($offeringLinks))->link(
+                        $request['submission_id'],
+                        $request['listing']['courseListingId'],
+                        (object)$request['identity']
+                    );
+                } catch (\yii\web\ConflictHttpException $exception) {
+                    return ['status' => 409, 'conflict' => $exception->getMessage()];
+                }
+            }
             if ($operation === 'shared_create_version') {
                 return (new \app\services\FlowAdminService())->createVersion(
                     $request['flow_id'], $request['body'], $request['actor']

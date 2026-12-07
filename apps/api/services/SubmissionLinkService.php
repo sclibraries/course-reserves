@@ -5,8 +5,6 @@ namespace app\services;
 use Yii;
 use app\models\FacultySubmission;
 use app\models\SubmissionCommunication;
-use app\models\SubmissionNewResource;
-use app\models\SubmissionReuseResource;
 use yii\db\IntegrityException;
 use yii\web\BadRequestHttpException;
 use yii\web\ConflictHttpException;
@@ -146,8 +144,9 @@ class SubmissionLinkService
             if ($submission->link_state !== 'linked') {
                 return ['status' => 409, 'body' => ['error_code' => 'submission_not_linked']];
             }
-            if ($this->hasMaterializedItems($submission->submission_id) ||
-                (new SubmissionPublishedItemsGuard())->blocks($submission->submission_id)) {
+            $guard = new SubmissionPublishedItemsGuard();
+            $itemState = $guard->itemsForSubmission($submission->submission_id);
+            if ($itemState['has_materialized_marker'] || $guard->blocks($itemState['items'])) {
                 return ['status' => 409, 'body' => ['error_code' => 'items_published']];
             }
 
@@ -254,17 +253,6 @@ class SubmissionLinkService
         }
     }
 
-    private function hasMaterializedItems($submissionId)
-    {
-        $newItems = SubmissionNewResource::find()->where(['submission_id' => $submissionId])
-            ->andWhere('(materialized_resource_id IS NOT NULL OR materialized_course_resource_id IS NOT NULL '
-                . 'OR materialized_physical_reference_id IS NOT NULL OR materialized_at IS NOT NULL)')->exists();
-        $reuseItems = SubmissionReuseResource::find()->where(['submission_id' => $submissionId])
-            ->andWhere('(materialized_resource_id IS NOT NULL OR materialized_course_resource_id IS NOT NULL '
-                . 'OR materialized_physical_reference_id IS NOT NULL OR materialized_at IS NOT NULL)')->exists();
-        return $newItems || $reuseItems;
-    }
-
     private function findSubmission($uuid)
     {
         $submission = FacultySubmission::find()->where(['submission_uuid' => $uuid])->one();
@@ -289,6 +277,4 @@ class SubmissionLinkService
         $body = (new SubmittedSubmissionScope())->guardStatus($submission->status);
         return $body === null ? null : ($asResult ? ['status' => 409, 'body' => $body] : $body);
     }
-
-
 }

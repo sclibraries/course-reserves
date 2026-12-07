@@ -53,7 +53,7 @@ class CourseOfferingLinkService
         return reset($courses);
     }
 
-    public function findOrCreateFromListing(array $listing)
+    public function findOrCreateFromListing(array $listing, $currentReads = false)
     {
         $listingObject = $listing['courseListingObject'] ?? [];
         $term = $listingObject['termObject'] ?? [];
@@ -63,29 +63,26 @@ class CourseOfferingLinkService
             throw new BadRequestHttpException('FOLIO listing is missing required course or term data.');
         }
 
-        return $this->findOrCreate(
-            [
-                'course_number' => $listing['courseNumber'],
-                'course_name' => $listing['name'],
-                'department_id' => $listing['departmentId'],
-                'department_name' => $listing['departmentObject']['name'] ?? null,
-                'location_id' => $listingObject['locationId'] ?? null,
-                'location_name' => $listingObject['locationObject']['name'] ?? null,
-            ],
-            [
-                'folio_course_id' => $listingId,
-                'term_id' => $listingObject['termId'],
-                'term_name' => $term['name'],
-                'section_name' => $listing['sectionName'] ?? $listingObject['sectionName'] ?? '',
-                'start_date' => $term['startDate'] ?? null,
-                'end_date' => $term['endDate'] ?? null,
-            ]
-        );
+        list($courseData, $offeringData) = $this->listingData($listing);
+        return $this->findOrCreate($courseData, $offeringData, $currentReads);
     }
 
-    public function findOrCreate(array $courseData, array $offeringData)
+    public function existingOfferingIdsFromListing(array $listing)
+    {
+        list($courseData, $offeringData) = $this->listingData($listing);
+        $criteria = $this->lookupCriteria($courseData, $offeringData);
+        $course = $this->findCourse($criteria['course'], false);
+        $offerings = [];
+        foreach ($this->findExistingOfferings($criteria, $course ? $course->course_id : null, false) as $offering) {
+            if ($offering) $offerings[] = (int)$offering->offering_id;
+        }
+        return array_values(array_unique($offerings));
+    }
+
+    public function findOrCreate(array $courseData, array $offeringData, $currentReads = false)
     {
         $this->validateData($courseData, $offeringData);
+        $criteria = $this->lookupCriteria($courseData, $offeringData);
         $courseNumber = trim((string)$courseData['course_number']);
         $courseName = trim((string)$courseData['course_name']);
         $departmentId = (string)$courseData['department_id'];
@@ -99,11 +96,7 @@ class CourseOfferingLinkService
         $startDate = $this->isoToMysql($offeringData['start_date'] ?? null);
         $endDate = $this->isoToMysql($offeringData['end_date'] ?? null);
 
-        $courseLookup = ['course_number' => $courseNumber];
-        if ($locationId !== null && $locationId !== '') {
-            $courseLookup['location_id'] = $locationId;
-        }
-        $course = Courses::findOne($courseLookup);
+        $course = $this->findCourse($criteria['course'], $currentReads);
         if (!$course) {
             $course = new Courses();
             $course->course_number = $courseNumber;
@@ -119,17 +112,22 @@ class CourseOfferingLinkService
             throw new ServerErrorHttpException('Course save failed: ' . json_encode($course->getErrors()));
         }
 
-        $existingByFolio = CourseOfferings::findOne(['folio_course_id' => $folioId]);
+        list($existingByFolio, $existingPair) = $this->findExistingOfferings(
+            $criteria,
+            $course->course_id,
+            $currentReads
+        );
         if ($existingByFolio && (int)$existingByFolio->course_id !== (int)$course->course_id) {
             throw new ConflictHttpException('FOLIO course is already linked to a different course.');
         }
-        $pair = ['course_id' => $course->course_id, 'term_id' => $termId, 'section_name' => $section];
-        $existingPair = CourseOfferings::findOne($pair);
+        $pair = $criteria['pair'];
+        $pair['course_id'] = (int)$course->course_id;
         if ($existingPair && $existingPair->folio_course_id && $existingPair->folio_course_id !== $folioId) {
             throw new ConflictHttpException('This course already has an offering for this term and section.');
         }
 
         $offering = $existingByFolio ?: $existingPair;
+        $created = false;
         if (!$offering) {
             $offering = new CourseOfferings();
             $offering->course_id = $course->course_id;
@@ -137,6 +135,7 @@ class CourseOfferingLinkService
             $offering->term_id = $termId;
             $offering->term_name = $termName;
             $offering->section_name = $section;
+            $created = true;
         } else {
             $offering->section_name = $section;
             if (empty($offering->folio_course_id)) $offering->folio_course_id = $folioId;
@@ -152,7 +151,8 @@ class CourseOfferingLinkService
             $saved = false;
         }
         if (!$saved) {
-            $winner = CourseOfferings::findOne(['folio_course_id' => $folioId]) ?: CourseOfferings::findOne($pair);
+            $winner = $this->findOffering($criteria['folio'], $currentReads)
+                ?: $this->findOffering($pair, $currentReads);
             if (!$winner) {
                 throw new ConflictHttpException('Course offering was created concurrently; retry the link.');
             }
@@ -161,9 +161,108 @@ class CourseOfferingLinkService
                 throw new ConflictHttpException('Course offering conflicts with another FOLIO listing.');
             }
             $offering = $winner;
+            $created = false;
         }
 
-        return ['course' => $course, 'offering' => $offering];
+        return ['course' => $course, 'offering' => $offering, 'offering_created' => $created];
+    }
+
+    private function listingData(array $listing)
+    {
+        $listingObject = $listing['courseListingObject'] ?? [];
+        $term = $listingObject['termObject'] ?? [];
+        $listingId = $listing['courseListingId'] ?? $listingObject['id'] ?? $listing['id'] ?? null;
+        return [
+            [
+                'course_number' => $listing['courseNumber'] ?? null,
+                'course_name' => $listing['name'] ?? null,
+                'department_id' => $listing['departmentId'] ?? null,
+                'department_name' => $listing['departmentObject']['name'] ?? null,
+                'location_id' => $listingObject['locationId'] ?? null,
+                'location_name' => $listingObject['locationObject']['name'] ?? null,
+            ],
+            [
+                'folio_course_id' => $listingId,
+                'term_id' => $listingObject['termId'] ?? null,
+                'term_name' => $term['name'] ?? null,
+                'section_name' => $listing['sectionName'] ?? $listingObject['sectionName'] ?? '',
+                'start_date' => $term['startDate'] ?? null,
+                'end_date' => $term['endDate'] ?? null,
+            ],
+        ];
+    }
+
+    private function lookupCriteria(array $courseData, array $offeringData)
+    {
+        $course = ['course_number' => trim((string)($courseData['course_number'] ?? ''))];
+        $locationId = isset($courseData['location_id']) ? (string)$courseData['location_id'] : null;
+        if ($locationId !== null && $locationId !== '') $course['location_id'] = $locationId;
+        $folioId = trim((string)($offeringData['folio_course_id'] ?? ''));
+        $termId = $offeringData['term_id'] ?? null;
+        $pair = null;
+        if ($termId !== null && $termId !== '') {
+            $pair = [
+                'term_id' => (string)$termId,
+                'section_name' => isset($offeringData['section_name']) ? (string)$offeringData['section_name'] : '',
+            ];
+        }
+        return [
+            'course' => $course,
+            'folio' => $folioId !== '' ? ['folio_course_id' => $folioId] : null,
+            'pair' => $pair,
+        ];
+    }
+
+    private function findCourse(array $criteria, $forUpdate)
+    {
+        return $forUpdate
+            ? $this->findCurrent(Courses::class, 'courses', $criteria)
+            : Courses::findOne($criteria);
+    }
+
+    private function findOffering($criteria, $forUpdate)
+    {
+        if ($criteria === null) return null;
+        return $forUpdate
+            ? $this->findCurrent(CourseOfferings::class, 'course_offerings', $criteria)
+            : CourseOfferings::findOne($criteria);
+    }
+
+    private function findExistingOfferings(array $criteria, $courseId, $currentReads)
+    {
+        $pair = $criteria['pair'];
+        if ($pair && $courseId) $pair['course_id'] = (int)$courseId;
+        return [
+            $this->findOffering($criteria['folio'], $currentReads),
+            $pair && $courseId ? $this->findOffering($pair, $currentReads) : null,
+        ];
+    }
+
+    private function findCurrent($class, $table, array $criteria)
+    {
+        $where = [];
+        $params = [];
+        $index = 0;
+        foreach ($criteria as $column => $value) {
+            if ($value === null) {
+                $where[] = '[[' . $column . ']] IS NULL';
+                $index++;
+                continue;
+            }
+            $parameter = ':lookup' . $index;
+            $where[] = '[[' . $column . ']] = ' . $parameter;
+            $params[$parameter] = $value;
+            $index++;
+        }
+        $row = Yii::$app->db->createCommand(
+            'SELECT * FROM {{%' . $table . '}} WHERE ' . implode(' AND ', $where) . ' LIMIT 1 FOR UPDATE',
+            $params
+        )->queryOne();
+        if (!$row) return null;
+        $model = $class::instantiate($row);
+        $class::populateRecord($model, $row);
+        $model->afterFind();
+        return $model;
     }
 
     private function validateData(array $course, array $offering)

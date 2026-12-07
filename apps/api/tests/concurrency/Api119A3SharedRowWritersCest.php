@@ -128,6 +128,102 @@ class Api119A3SharedRowWritersCest extends Api116B1ConcurrencyCase
         )->queryScalar());
     }
 
+    public function unlinkReadsMarkersCommittedWhileWaitingForOffering(ConcurrencyTester $I)
+    {
+        $item = $this->item('unlink-marker-current-read');
+        $pointer = $this->electronic('unlink-marker-current-read');
+        $destinationId = $this->tracker->insertDestination($pointer);
+
+        $this->startOperation('a3-marker-attach', 'shared_attach', [
+            'item' => ['kind' => $item['kind'], 'id' => $item['id']],
+            'destination_id' => $destinationId,
+            'pause_after' => 'destination_locked',
+        ]);
+        $this->supervisor->awaitPhase('a3-marker-attach', 'locked', 1);
+        $this->startOperation('a3-marker-unlink', 'shared_unlink', [
+            'uuid' => $item['uuid'],
+            'reason' => 'Synthetic marker committed during unlink wait',
+            'actor' => ['username' => $this->prefix . 'staff', 'role' => 'staff'],
+        ]);
+        $this->awaitWorkerQuery('a3-marker-unlink', '/FROM `?course_offerings`?.*FOR UPDATE/i');
+        $this->assertContended($this->lockProbe('offering', $this->offering));
+
+        $this->tracker->fixture()->setMarkers($item, ['materialized_at' => '2026-11-01 00:00:00']);
+        $this->supervisor->release('a3-marker-attach', 'locked', 1);
+        $attached = $this->supervisor->complete('a3-marker-attach');
+        $unlinked = $this->supervisor->complete('a3-marker-unlink');
+
+        Assert::assertSame(200, $attached['result']['status']);
+        Assert::assertSame(409, $unlinked['result']['status']);
+        Assert::assertSame('items_published', $unlinked['result']['body']['error_code']);
+        Assert::assertNotContains(1213, $unlinked['sql_failures']);
+        Assert::assertSame('linked', \Yii::$app->db->createCommand(
+            'SELECT link_state FROM faculty_submissions WHERE submission_id = :id',
+            [':id' => $item['submission_id']]
+        )->queryScalar());
+    }
+
+    public function relinksToAnUnboundPairSerializeAndRejectTheSecondListing(ConcurrencyTester $I)
+    {
+        $courseNumber = 'TST 116B3A2 RACE';
+        $locationId = $this->prefix . 'race-location';
+        $termId = $this->prefix . 'race-term';
+        $target = $this->tracker->fixture()->createCourseOffering([
+            'course_number' => $courseNumber,
+            'course_name' => 'Synthetic concurrent relink course',
+            'department_id' => $this->prefix . 'department',
+            'location_id' => $locationId,
+        ], [
+            'folio_course_id' => null,
+            'term_id' => $termId,
+            'term_name' => 'Fall 2027',
+            'section_name' => '01',
+        ]);
+        $targetOfferingId = $target['offering_id'];
+        $first = $this->relinkItem('race-first', $this->offering, $courseNumber);
+        $second = $this->relinkItem('race-second', $this->otherOffering, $courseNumber);
+        $firstListing = $this->relinkListing('first-listing', $courseNumber, $locationId, $termId);
+        $secondListing = $this->relinkListing('second-listing', $courseNumber, $locationId, $termId);
+
+        $this->startOperation('a3-relink-first', 'shared_course_relink', [
+            'submission_id' => $first['submission_id'],
+            'listing' => $firstListing,
+            'identity' => ['username' => $this->prefix . 'staff', 'role' => 'staff', 'id' => $this->prefix . 'staff'],
+            'pause_after' => 'offering_locked',
+        ]);
+        $locked = $this->supervisor->awaitPhase('a3-relink-first', 'locked', 1);
+        Assert::assertRegExp('/course_offerings/', $locked['context']['sql']);
+        $this->startOperation('a3-relink-second', 'shared_course_relink', [
+            'submission_id' => $second['submission_id'],
+            'listing' => $secondListing,
+            'identity' => ['username' => $this->prefix . 'staff', 'role' => 'staff', 'id' => $this->prefix . 'staff'],
+        ]);
+        $this->awaitWorkerQuery('a3-relink-second', '/FROM `?course_offerings`?.*FOR UPDATE/i');
+        $this->assertContended($this->lockProbe('offering', $targetOfferingId));
+        $this->supervisor->release('a3-relink-first', 'locked', 1);
+
+        $firstResult = $this->supervisor->complete('a3-relink-first');
+        $secondResult = $this->supervisor->complete('a3-relink-second');
+
+        Assert::assertSame(200, $firstResult['result']['status']);
+        Assert::assertSame(409, $secondResult['result']['status']);
+        Assert::assertStringContainsString('already has an offering', $secondResult['result']['conflict']);
+        Assert::assertNotContains(1213, $firstResult['sql_failures']);
+        Assert::assertNotContains(1213, $secondResult['sql_failures']);
+        Assert::assertSame($firstListing['courseListingId'], \Yii::$app->db->createCommand(
+            'SELECT folio_course_id FROM course_offerings WHERE offering_id = :id',
+            [':id' => $targetOfferingId]
+        )->queryScalar());
+        Assert::assertSame($targetOfferingId, (int)\Yii::$app->db->createCommand(
+            'SELECT offering_id FROM faculty_submissions WHERE submission_id = :id',
+            [':id' => $first['submission_id']]
+        )->queryScalar());
+        Assert::assertSame($second['source_offering_id'], (int)\Yii::$app->db->createCommand(
+            'SELECT offering_id FROM faculty_submissions WHERE submission_id = :id',
+            [':id' => $second['submission_id']]
+        )->queryScalar());
+    }
+
     public function resourceDeletionInvalidatesACommittedDependantOnce(ConcurrencyTester $I)
     {
         $pointer = $this->electronic('late-source-dependant');
@@ -245,6 +341,45 @@ class Api119A3SharedRowWritersCest extends Api116B1ConcurrencyCase
             'created_by' => $this->prefix . 'admin',
         ])->execute();
         return $flowId;
+    }
+
+    private function relinkItem($suffix, $sourceOfferingId, $courseNumber)
+    {
+        $item = $this->tracker->fixture()->createItem($suffix, $sourceOfferingId);
+        $this->tracker->trackItem($item);
+        \Yii::$app->db->createCommand()->update('faculty_submissions', [
+            'course_code' => $courseNumber,
+            'term_code' => 'Fall 2027',
+            'section' => '01',
+            'roster_term_id' => null,
+            'link_state' => 'linked',
+        ], ['submission_id' => $item['submission_id']])->execute();
+        $item['source_offering_id'] = (int)$sourceOfferingId;
+        return $item;
+    }
+
+    private function relinkListing($suffix, $courseNumber, $locationId, $termId)
+    {
+        $listingId = $this->prefix . 'listing-' . $suffix;
+        return [
+            'id' => $listingId,
+            'courseListingId' => $listingId,
+            'courseNumber' => $courseNumber,
+            'name' => 'Synthetic concurrent relink course',
+            'departmentId' => $this->prefix . 'department',
+            'departmentObject' => ['name' => 'Synthetic Department'],
+            'courseListingObject' => [
+                'termId' => $termId,
+                'termObject' => [
+                    'name' => 'Fall 2027',
+                    'startDate' => '2027-01-01T00:00:00.000Z',
+                    'endDate' => '2027-06-01T00:00:00.000Z',
+                ],
+                'locationId' => $locationId,
+                'locationObject' => ['name' => 'Synthetic Location'],
+            ],
+            'sectionName' => '01',
+        ];
     }
 
     private function awaitWorkerQuery($label, $pattern)

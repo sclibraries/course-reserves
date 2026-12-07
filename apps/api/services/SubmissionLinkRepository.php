@@ -17,6 +17,22 @@ class SubmissionLinkRepository
         )->queryOne();
         if (!$row) throw new NotFoundHttpException('Submission not found.');
 
+        return $this->submissionFromRow($row);
+    }
+
+    public function findByIdForUpdate($submissionId)
+    {
+        $row = Yii::$app->db->createCommand(
+            'SELECT * FROM {{%faculty_submissions}} WHERE [[submission_id]] = :id FOR UPDATE',
+            [':id' => (int)$submissionId]
+        )->queryOne();
+        if (!$row) throw new NotFoundHttpException('Faculty submission not found.');
+
+        return $this->submissionFromRow($row);
+    }
+
+    private function submissionFromRow(array $row)
+    {
         $submission = FacultySubmission::instantiate($row);
         FacultySubmission::populateRecord($submission, $row);
         $submission->afterFind();
