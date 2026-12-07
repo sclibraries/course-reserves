@@ -351,7 +351,7 @@ class Api119A3SharedRowWritersCest extends Api116B1ConcurrencyCase
             'course_code' => $courseNumber,
             'term_code' => 'Fall 2027',
             'section' => '01',
-            'roster_term_id' => null,
+            'roster_term_id' => null, 'shibboleth_user_id' => $this->prefix . $suffix . '-faculty',
             'link_state' => 'linked',
         ], ['submission_id' => $item['submission_id']])->execute();
         $item['source_offering_id'] = (int)$sourceOfferingId;
