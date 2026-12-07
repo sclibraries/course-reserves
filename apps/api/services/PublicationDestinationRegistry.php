@@ -5,6 +5,11 @@ namespace app\services;
 /** Owns destination and attachment history without changing publication state. */
 class PublicationDestinationRegistry extends PublicationDestinationRegistryLifecycle
 {
+    public function refresh(array $destinationIds)
+    {
+        return parent::refresh($destinationIds);
+    }
+
     public function registerOwned(array $item, array $destination)
     {
         $key = $this->itemKey($item);

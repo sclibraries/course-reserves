@@ -249,6 +249,7 @@ function runConcurrencyOperation($operation, array $request, $db, &$attempt)
         return $context;
     });
     $registry = new PublicationDestinationRegistry($db, null, null, $probe);
+    $mutation = new \app\services\ResourceMutationService(null, null, $registry, null, $probe);
     $item = $request['item'] ?? [];
     $operations = [
         'step_result' => function () use ($request) {
@@ -288,6 +289,13 @@ function runConcurrencyOperation($operation, array $request, $db, &$attempt)
         },
         'follow' => function () use ($registry, $request) {
             return $registry->follow((int)$request['destination_id'], $request['pointer']);
+        },
+        'refresh' => function () use ($mutation, $probe, $request, &$attempt) {
+            $mutation->update((int)$request['resource_id'], [
+                'external_note' => $request['external_note'],
+            ]);
+            $probe->checkpoint('committed', $attempt);
+            return ['status' => 200];
         },
     ];
     if (!isset($operations[$operation])) {

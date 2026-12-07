@@ -1,12 +1,14 @@
 <?php
 
 require_once __DIR__ . '/../_support/Api116B1CommittedConnection.php';
+require_once __DIR__ . '/../_support/Api116AFixture.php';
 require_once __DIR__ . '/../_support/Api119A3MutationCommand.php';
 require_once __DIR__ . '/../_support/concurrency/PublicationDestinationConcurrencyCommand.php';
 require_once __DIR__ . '/../_support/concurrency/SharedRowConcurrencyWorkerOps.php';
 
 use PHPUnit\Framework\Assert;
 use app\services\ItemClaimService;
+use app\services\PublicationDestinationRegistry;
 
 class Api119A3SharedRowRetryCest extends BaseFunctionalCest
 {
@@ -23,6 +25,7 @@ class Api119A3SharedRowRetryCest extends BaseFunctionalCest
     private $savedAccessMappings;
     private $staffToken;
     private $adminToken;
+    private $destinationFixture;
 
     public function _before(FunctionalTester $I)
     {
@@ -55,6 +58,10 @@ class Api119A3SharedRowRetryCest extends BaseFunctionalCest
         \Yii::$app->db->commandClass = $this->commandClass;
         \Yii::$app->get('workflowNotificationQueue')->discard();
         $this->cleanup();
+        if ($this->destinationFixture !== null) {
+            $this->destinationFixture->cleanup();
+            $this->destinationFixture = null;
+        }
         \Yii::$container->clear(ItemClaimService::class);
         call_user_func($this->restore);
     }
@@ -81,6 +88,39 @@ class Api119A3SharedRowRetryCest extends BaseFunctionalCest
             Assert::assertSame($before, $this->writerSnapshot($operation, $case), $operation);
             Api119A3MutationCommand::clearConfiguration();
         }
+    }
+
+    public function resourceUpdateRetriesTheWholeWriteWhenAttachmentRefreshDeadlocks(FunctionalTester $I)
+    {
+        $this->destinationFixture = new Api116AFixture($this->prefix);
+        $offeringId = $this->destinationFixture->createOffering('refresh-retry');
+        $owner = $this->destinationFixture->createItem('refresh-retry-owner', $offeringId);
+        $attached = $this->destinationFixture->createItem('refresh-retry-attached', $offeringId);
+        $pointer = $this->destinationFixture->createElectronicDestination($offeringId, 'refresh-retry');
+        $registry = new PublicationDestinationRegistry();
+        $owned = $registry->registerOwned(Api116AFixture::itemKey($owner), $pointer);
+        $destinationId = (int)$owned['body']['destination']['id'];
+        $this->destinationFixture->trackDestination($destinationId);
+        $registry->attach(Api116AFixture::itemKey($attached), $destinationId);
+
+        Api119A3MutationCommand::failNext('/UPDATE `?publication_attachments`?/i', 1);
+        $this->request($I, 'PUT', 'resource/update', [
+            'external_note' => 'Synthetic replayed external note',
+        ], 'staff', ['id' => $pointer['resource_id']]);
+        $I->seeResponseCodeIs(200);
+        Assert::assertSame(1, Api119A3MutationCommand::matches());
+        Assert::assertSame(
+            'Synthetic replayed external note',
+            $this->resource($pointer['resource_id'])['external_note']
+        );
+        $attachment = \Yii::$app->db->createCommand(
+            'SELECT attached_snapshot_json FROM publication_attachments WHERE destination_id = :id '
+            . 'AND item_kind = :kind AND item_id = :item AND live = 1',
+            [':id' => $destinationId, ':kind' => $attached['kind'], ':item' => $attached['id']]
+        )->queryOne();
+        $snapshot = json_decode($attachment['attached_snapshot_json'], true);
+        Assert::assertSame('Synthetic replayed external note', $snapshot['external_note']);
+        Api119A3MutationCommand::clearConfiguration();
     }
 
     public function mappingAndSwitchRetriesUseCurrentCommittedState(FunctionalTester $I)

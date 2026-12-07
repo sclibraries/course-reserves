@@ -6,7 +6,6 @@ use Yii;
 use app\models\CourseResources;
 use app\models\ResourceLinks;
 use app\models\ResourceMetadata;
-use app\models\Resources;
 use yii\web\BadRequestHttpException;
 use yii\web\NotFoundHttpException;
 use yii\web\UnprocessableEntityHttpException;
@@ -14,40 +13,49 @@ use yii\web\UnprocessableEntityHttpException;
 /** Applies resource and child-row edits atomically, then invalidates dependent drafts once. */
 class ResourceMutationService
 {
-    private const SOURCE_FIELDS = [
-        'name', 'item_url', 'description', 'material_type_id', 'start_visibility', 'end_visibility', 'use_proxy',
-        'use_primary_link_visibility', 'primary_link_start_visibility', 'primary_link_end_visibility',
-    ];
-
     private $invalidator;
     private $destinationLocks;
+    private $mutationLock;
     private $registry;
     private $removalReset;
+    private $fingerprint;
+    private $probe;
 
-    public function __construct($invalidator = null, $destinationLocks = null, $registry = null, $removalReset = null)
-    {
+    public function __construct(
+        $invalidator = null,
+        $destinationLocks = null,
+        $registry = null,
+        $removalReset = null,
+        $probe = null
+    ) {
         $this->invalidator = $invalidator ?: new SubmissionPublicationInvalidator();
         $this->destinationLocks = $destinationLocks ?: new PublicationDestinationLock();
         $this->registry = $registry ?: new PublicationDestinationRegistry();
         $this->removalReset = $removalReset ?: new PublicationRemovalReset();
+        $this->fingerprint = new ResourceMutationFingerprint();
+        $this->probe = $probe ?: new NullPublicationDestinationProbe();
+        $this->mutationLock = new ResourceMutationLock($this->destinationLocks, null, $this->probe);
     }
 
     public function update($id, array $data, $publishingItem = null)
     {
-        return Transactional::retrying(function () use ($id, $data, $publishingItem) {
-            $this->lockResource($id);
-            $resource = Resources::findOne($id);
+        $attempt = 0;
+        return Transactional::retrying(function () use ($id, $data, $publishingItem, &$attempt) {
+            $attempt++;
+            $this->probe->checkpoint('attempt_started', $attempt);
+            $courseResourceId = $data['course_resource_id'] ?? null;
+            $locked = $this->mutationLock->lock($id, $courseResourceId, $attempt);
+            $resource = $locked['resource'];
             if (!$resource) {
                 throw new NotFoundHttpException('Resource not found');
             }
-            $before = $this->fingerprint($id);
+            $before = $this->fingerprint->forResource($id);
             $metadataData = $data['metadata'] ?? [];
             $linksData = $data['links'] ?? [];
             if (!is_array($metadataData) || !is_array($linksData)) {
                 throw new BadRequestHttpException('Metadata and links must be arrays.');
             }
             $visibilityData = $this->visibilityData($data);
-            $courseResourceId = $data['course_resource_id'] ?? null;
             unset(
                 $data['metadata'], $data['links'], $data['course_resource_id'], $data['start_visibility'],
                 $data['end_visibility'], $data['use_resource_visibility'], $data['primary_link_start_visibility'],
@@ -65,50 +73,65 @@ class ResourceMutationService
             $this->saveVisibility($id, $courseResourceId, $visibilityData);
             $this->saveMetadata($id, $metadataData);
             $this->replaceLinks($id, $linksData);
-            if ($before !== $this->fingerprint($id)) {
+            if ($before !== $this->fingerprint->forResource($id)) {
                 $this->invalidator->sourceResource($id, $publishingItem);
             }
+            $this->registry->refresh($locked['destination_ids']);
 
-            return [
+            $result = [
                 'resource' => $resource,
                 'links' => ResourceLinks::find()->where(['resource_id' => $id])->orderBy(['order' => SORT_ASC])->all(),
                 'metadata' => ResourceMetadata::findAll(['resource_id' => $id]),
             ];
+            $this->probe->checkpoint('before_commit', $attempt);
+            return $result;
         });
     }
 
     public function addLink($resourceId, array $data)
     {
-        return Transactional::retrying(function () use ($resourceId, $data) {
-            $this->lockResource($resourceId);
-            if (!Resources::findOne($resourceId)) {
+        $attempt = 0;
+        return Transactional::retrying(function () use ($resourceId, $data, &$attempt) {
+            $attempt++;
+            $this->probe->checkpoint('attempt_started', $attempt);
+            $locked = $this->mutationLock->lock($resourceId, null, $attempt);
+            if (!$locked['resource']) {
                 throw new NotFoundHttpException('Resource not found');
             }
             $link = new ResourceLinks();
             $link->load($data, '');
             $link->resource_id = $resourceId;
             if (!$link->order) {
-                $lastLink = ResourceLinks::find()->where(['resource_id' => $resourceId])
-                    ->orderBy(['order' => SORT_DESC])->one();
-                $link->order = $lastLink ? $lastLink->order + 1 : 1;
+                $lastLink = Yii::$app->db->createCommand(
+                    'SELECT `order` FROM resource_links WHERE resource_id = :id ORDER BY `order` DESC '
+                    . 'LIMIT 1 FOR UPDATE',
+                    [':id' => (int)$resourceId]
+                )->queryScalar();
+                $link->order = $lastLink === false ? 1 : (int)$lastLink + 1;
             }
             if ($link->save()) {
                 $this->invalidator->sourceResource($resourceId);
+                $this->registry->refresh($locked['destination_ids']);
+                $this->probe->checkpoint('before_commit', $attempt);
                 return $link;
             }
+            $this->probe->checkpoint('before_commit', $attempt);
             return $link->errors;
         });
     }
 
     public function deleteLink($id)
     {
-        return Transactional::retrying(function () use ($id) {
+        $attempt = 0;
+        return Transactional::retrying(function () use ($id, &$attempt) {
+            $attempt++;
+            $this->probe->checkpoint('attempt_started', $attempt);
             $link = ResourceLinks::findOne($id);
             if (!$link) {
                 throw new NotFoundHttpException('Link not found');
             }
             $resourceId = (int)$link->resource_id;
-            $this->lockResource($resourceId);
+            $locked = $this->mutationLock->lock($resourceId, null, $attempt);
             $link = ResourceLinks::findBySql(
                 'SELECT * FROM resource_links WHERE link_id = :id FOR UPDATE', [':id' => (int)$id]
             )->one();
@@ -120,7 +143,9 @@ class ResourceMutationService
             }
             if ($link->delete()) {
                 $this->invalidator->sourceResource($resourceId);
+                $this->registry->refresh($locked['destination_ids']);
             }
+            $this->probe->checkpoint('before_commit', $attempt);
             return ['success' => true];
         });
     }
@@ -132,14 +157,6 @@ class ResourceMutationService
             $this->removalReset,
             $this->destinationLocks
         ))->deleteResource($id, $actor);
-    }
-
-    private function lockResource($resourceId)
-    {
-        return Yii::$app->db->createCommand(
-            'SELECT resource_id FROM resources WHERE resource_id = :id FOR UPDATE',
-            [':id' => (int)$resourceId]
-        )->queryScalar();
     }
 
     private function visibilityData(array $data)
@@ -177,8 +194,14 @@ class ResourceMutationService
             return;
         }
         $courseResources = $courseResourceId
-            ? array_filter([CourseResources::findOne($courseResourceId)])
-            : CourseResources::findAll(['resource_id' => $resourceId]);
+            ? array_filter([CourseResources::findBySql(
+                'SELECT * FROM course_resources WHERE course_resource_id = :id FOR UPDATE',
+                [':id' => (int)$courseResourceId]
+            )->one()])
+            : CourseResources::findBySql(
+                'SELECT * FROM course_resources WHERE resource_id = :id ORDER BY course_resource_id FOR UPDATE',
+                [':id' => (int)$resourceId]
+            )->all();
         foreach ($courseResources as $courseResource) {
             $courseResource->attributes = $visibility;
             if (!$courseResource->save()) {
@@ -201,7 +224,10 @@ class ResourceMutationService
                     'Invalid value for metadata field "' . $field . '".'
                 );
             }
-            $meta = ResourceMetadata::find()->where(['resource_id' => $resourceId, 'field_name' => $field])->one();
+            $meta = ResourceMetadata::findBySql(
+                'SELECT * FROM resource_metadata WHERE resource_id = :resource AND field_name = :field FOR UPDATE',
+                [':resource' => (int)$resourceId, ':field' => $field]
+            )->one();
             if (!$meta) {
                 $meta = new ResourceMetadata();
                 $meta->resource_id = $resourceId;
@@ -235,7 +261,7 @@ class ResourceMutationService
                 'end_visibility' => !empty($data['end_visibility']) ? $data['end_visibility'] : null,
             ];
         }
-        if ($desired === $this->links($resourceId)) {
+        if ($desired === $this->fingerprint->links($resourceId)) {
             return;
         }
         ResourceLinks::deleteAll(['resource_id' => $resourceId]);
@@ -246,34 +272,5 @@ class ResourceMutationService
                 throw new BadRequestHttpException('Failed to save link: ' . json_encode($link->errors));
             }
         }
-    }
-
-    private function fingerprint($resourceId)
-    {
-        $fields = implode(', ', self::SOURCE_FIELDS);
-        $resource = Yii::$app->db->createCommand(
-            'SELECT ' . $fields . ' FROM resources WHERE resource_id = :id', [':id' => (int)$resourceId]
-        )->queryOne();
-        $metadata = Yii::$app->db->createCommand(
-            'SELECT field_name, field_value FROM resource_metadata WHERE resource_id = :id '
-            . 'ORDER BY field_name, field_value', [':id' => (int)$resourceId]
-        )->queryAll();
-        return ['resource' => $resource, 'metadata' => $metadata, 'links' => $this->links($resourceId)];
-    }
-
-    private function links($resourceId)
-    {
-        $rows = Yii::$app->db->createCommand(
-            'SELECT url, title, description, use_proxy, `order`, use_link_visibility, start_visibility, end_visibility '
-            . 'FROM resource_links WHERE resource_id = :id '
-            . 'ORDER BY `order`, url, title, description, use_proxy, use_link_visibility, start_visibility, end_visibility',
-            [':id' => (int)$resourceId]
-        )->queryAll();
-        return array_map(function ($row) {
-            $row['use_proxy'] = (int)$row['use_proxy'];
-            $row['use_link_visibility'] = (int)$row['use_link_visibility'];
-            $row['order'] = $row['order'] === null ? null : (int)$row['order'];
-            return $row;
-        }, $rows);
     }
 }

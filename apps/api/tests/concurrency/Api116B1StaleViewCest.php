@@ -87,6 +87,60 @@ class Api116B1StaleViewCest extends Api116B1ConcurrencyCase
         $this->assertHistory('c9-content', $this->attempt(1, ['dest', 'attach']));
     }
 
+    public function testAttachmentCommittedBeforeResourceEditGetsRefreshed(ConcurrencyTester $I)
+    {
+        $item = $this->item('refresh-attach-first');
+        $pointer = $this->electronic('refresh-attach-first-entry');
+        $destinationId = $this->tracker->insertDestination($pointer);
+        $this->pauseAt('refresh-edit-first', 'refresh', [
+            'resource_id' => $pointer['resource_id'],
+            'external_note' => 'Synthetic edit after attachment',
+        ], 'discovered');
+
+        $attached = $this->runOperation('refresh-attach-first', 'attach_by_id', [
+            'item' => $item,
+            'destination_id' => $destinationId,
+        ]);
+        $this->assertStatus($attached, 200);
+        $this->supervisor->release('refresh-edit-first', 'discovered', 1);
+        $edited = $this->supervisor->complete('refresh-edit-first');
+        $this->assertStatus($edited, 200);
+        Assert::assertSame(
+            'Synthetic edit after attachment',
+            json_decode($this->attachmentRows($item)[0]['attached_snapshot_json'], true)['external_note']
+        );
+        $this->assertHistory('refresh-edit-first', array_merge(
+            $this->attempt(1, [], false), ['before_commit:1', 'committed:1']
+        ));
+    }
+
+    public function testResourceEditCommittedBeforeAttachmentIsInAttachedSnapshot(ConcurrencyTester $I)
+    {
+        $item = $this->item('refresh-edit-first');
+        $pointer = $this->electronic('refresh-edit-first-entry');
+        $destinationId = $this->tracker->insertDestination($pointer);
+        $this->pauseAt('refresh-attach-second', 'attach_by_id', [
+            'item' => $item,
+            'destination_id' => $destinationId,
+        ], 'discovered');
+
+        $edited = $this->runOperation('refresh-edit-second', 'refresh', [
+            'resource_id' => $pointer['resource_id'],
+            'external_note' => 'Synthetic edit before attachment',
+        ]);
+        $this->assertStatus($edited, 200);
+        $this->supervisor->release('refresh-attach-second', 'discovered', 1);
+        $attached = $this->supervisor->complete('refresh-attach-second');
+        $this->assertStatus($attached, 200);
+        Assert::assertSame(
+            'Synthetic edit before attachment',
+            json_decode($this->attachmentRows($item)[0]['attached_snapshot_json'], true)['external_note']
+        );
+        $this->assertHistory('refresh-edit-second', array_merge(
+            $this->attempt(1, [], false), ['before_commit:1', 'committed:1']
+        ));
+    }
+
     public function testC9NewPhysicalAmbiguityReturnsCurrentAmbiguous(ConcurrencyTester $I)
     {
         $item = $this->item('c9-ambiguous');
