@@ -106,7 +106,7 @@ class SharedRowConcurrencyWorkerOps
         }
         $selector = self::$request['pause_after'];
         $patterns = [
-            'target_discovered' => '/SELECT \* FROM `?courses`?.*LIMIT 1(?!.*FOR UPDATE)/i',
+            'target_discovered' => '/^SELECT \* FROM `?courses`? WHERE (?!.*FOR UPDATE)/i', // findOne adds no LIMIT
             'offerings_discovered' => '/SELECT offering_id FROM course_resources WHERE resource_id = .*'
                 . 'ORDER BY offering_id/i',
             'offering_locked' => '/SELECT `?offering_id`? FROM `?course_offerings`?.*FOR UPDATE/i',
