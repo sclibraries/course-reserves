@@ -167,7 +167,7 @@ class PhysicalResourceController extends Controller
             Yii::error(
                 'Failed to cleanup physical resource references: ' . $this->exceptionChain($exception)
             );
-            throw new ServerErrorHttpException('Failed to cleanup physical resource references', 0, $exception);
+            throw new ServerErrorHttpException('Failed to cleanup physical resource references');
         }
     }
 
