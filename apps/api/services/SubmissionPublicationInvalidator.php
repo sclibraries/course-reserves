@@ -9,12 +9,14 @@ class SubmissionPublicationInvalidator
 {
     private $publication;
     private $itemLock;
+    private $candidateRows;
 
     public function __construct($items = null, $publication = null)
     {
         $items = $items ?: new ItemClaimRepository();
         $this->publication = $publication ?: Yii::$container->get(SubmissionPublicationStateService::class);
         $this->itemLock = new ItemWriteLock($items);
+        $this->candidateRows = new SubmissionPublicationCandidateRows();
     }
 
     public function materialTypes(array $materialTypeIds)
@@ -23,22 +25,8 @@ class SubmissionPublicationInvalidator
         if (!$ids) {
             return;
         }
-        $params = [];
-        $newHolders = SqlInList::placeholders($ids, 'new_type_', $params);
-        $reuseHolders = SqlInList::placeholders($ids, 'reuse_type_', $params);
-        $newSourceId = SourceResourceId::sqlValue('item.source_resource_id');
-        $newType = EffectiveMaterialType::sql('item', 'source');
-        $reuseType = EffectiveMaterialType::sql('item', 'source');
-        $rows = Yii::$app->db->createCommand(
-            'SELECT "new" AS kind, item.id, item.submission_id FROM submission_new_resources item '
-            . 'LEFT JOIN resources source ON source.resource_id = ' . $newSourceId . ' '
-            . 'WHERE ' . $newType . ' IN (' . $newHolders . ') UNION ALL '
-            . 'SELECT "reuse" AS kind, item.id, item.submission_id FROM submission_reuse_resources item '
-            . 'LEFT JOIN resources source ON source.resource_id = item.source_resource_id '
-            . 'WHERE ' . $reuseType . ' IN (' . $reuseHolders . ') ORDER BY kind, id',
-            $params
-        )->queryAll();
-        $this->invalidateRows($rows);
+        $rows = $this->candidateRows->materialTypes($ids);
+        $this->invalidateRows($rows, false, null, [], true);
     }
 
     public function accessPaths(array $accessPaths)
@@ -47,38 +35,14 @@ class SubmissionPublicationInvalidator
         if (!$paths) {
             return;
         }
-        $params = [];
-        $newHolders = SqlInList::placeholders($paths, 'new_path_', $params);
-        $reuseHolders = SqlInList::placeholders($paths, 'reuse_path_', $params);
-        $rows = Yii::$app->db->createCommand(
-            'SELECT "new" AS kind, id, submission_id FROM submission_new_resources '
-            . 'WHERE access_path IN (' . $newHolders . ') UNION ALL '
-            . 'SELECT "reuse" AS kind, id, submission_id FROM submission_reuse_resources '
-            . 'WHERE access_path IN (' . $reuseHolders . ') ORDER BY kind, id',
-            $params
-        )->queryAll();
-        $this->invalidateRows($rows);
+        $rows = $this->candidateRows->accessPaths($paths);
+        $this->invalidateRows($rows, false, null, [], true);
     }
 
     public function unpinnedFlowItems($flowId)
     {
-        $newType = EffectiveMaterialType::sql('item', 'source');
-        $reuseType = EffectiveMaterialType::sql('item', 'source');
-        $newSourceId = SourceResourceId::sqlValue('item.source_resource_id');
-        $rows = Yii::$app->db->createCommand(
-            'SELECT "new" AS kind, item.id, item.submission_id FROM submission_new_resources item '
-            . 'LEFT JOIN resources source ON source.resource_id = ' . $newSourceId . ' '
-            . 'INNER JOIN material_type_flows mapping ON mapping.material_type_id = ' . $newType . ' '
-            . 'WHERE mapping.flow_id = :flow_id AND NOT EXISTS (SELECT 1 FROM item_flow_runs run '
-            . 'WHERE run.item_kind = "new" AND run.item_id = item.id) UNION ALL '
-            . 'SELECT "reuse" AS kind, item.id, item.submission_id FROM submission_reuse_resources item '
-            . 'LEFT JOIN resources source ON source.resource_id = item.source_resource_id '
-            . 'INNER JOIN material_type_flows mapping ON mapping.material_type_id = ' . $reuseType . ' '
-            . 'WHERE mapping.flow_id = :flow_id AND NOT EXISTS (SELECT 1 FROM item_flow_runs run '
-            . 'WHERE run.item_kind = "reuse" AND run.item_id = item.id) ORDER BY kind, id',
-            [':flow_id' => (int)$flowId]
-        )->queryAll();
-        $this->invalidateRows($rows);
+        $rows = $this->candidateRows->unpinnedFlowItems($flowId);
+        $this->invalidateRows($rows, false, null, [], true);
     }
 
     public function sourceResource($resourceId, $publishingItem = null, array $excludedItems = [])
@@ -88,8 +52,8 @@ class SubmissionPublicationInvalidator
             return;
         }
         Transactional::run(function () use ($resourceId, $publishingItem, $excludedItems) {
-            $rows = $this->sourceResourceRows($resourceId);
-            $this->invalidateRows($rows, true, $publishingItem, $excludedItems);
+            $rows = $this->currentSourceResourceRows($resourceId);
+            $this->invalidateRows($rows, true, $publishingItem, $excludedItems, true);
         });
     }
 

@@ -2,6 +2,8 @@
 
 namespace app\services;
 
+use Yii;
+
 /** Validates and audits the admin mapping for access paths. */
 class AccessPathMappingService
 {
@@ -108,7 +110,16 @@ class AccessPathMappingService
             return false;
         }
         $id = (int)$value;
-        return $id > 0 && $this->mappings->$existsMethod($id) ? $id : false;
+        return $id > 0 && $this->referenceExistsCurrent($existsMethod, $id) ? $id : false;
+    }
+
+    private function referenceExistsCurrent($method, $id)
+    {
+        $table = $method === 'groupExists' ? 'staff_groups' : 'flows';
+        return (bool)Yii::$app->db->createCommand(
+            'SELECT 1 FROM ' . $table . ' WHERE id = :id LIMIT 1 LOCK IN SHARE MODE',
+            [':id' => $id]
+        )->queryScalar();
     }
 
     private function format(array $row)

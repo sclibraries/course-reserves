@@ -2,6 +2,8 @@
 
 namespace app\services;
 
+use Yii;
+
 /** Owns admin writes for flow definitions and the complete material type mapping. */
 class FlowAdminService
 {
@@ -156,7 +158,7 @@ class FlowAdminService
                     return $this->result(400, ['error_code' => 'invalid_mapping']);
                 }
                 $flowId = $row['flow_id'] ?? null;
-                if ($flowId !== null && (!is_scalar($flowId) || !$this->flows->flow($flowId))) {
+                if ($flowId !== null && (!is_scalar($flowId) || !$this->flows->flow($flowId, true))) {
                     return $this->result(400, ['error_code' => 'invalid_mapping']);
                 }
                 $normalized[$name] = [
@@ -189,7 +191,10 @@ class FlowAdminService
 
     private function validate(array $steps)
     {
-        return $this->validator->validate($steps, $this->flows->groupNames());
+        $groups = Yii::$app->db->createCommand(
+            'SELECT name FROM staff_groups ORDER BY name LOCK IN SHARE MODE'
+        )->queryColumn();
+        return $this->validator->validate($steps, $groups);
     }
 
     private function normalizeSteps($steps)

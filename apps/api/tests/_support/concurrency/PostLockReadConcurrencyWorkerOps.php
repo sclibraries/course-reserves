@@ -33,6 +33,12 @@ class PostLockReadConcurrencyWorkerOps
         });
 
         try {
+            if ($request['op'] === 'item_lock_a5_invalidator_sweep') {
+                return self::invalidatorSweep($request, $db);
+            }
+            if ($request['op'] === 'item_lock_a5_resource_insert') {
+                return self::resourceInsert($request, $db);
+            }
             if (isset($request['caller_read'])) {
                 return self::nested($request, $db);
             }
@@ -40,6 +46,62 @@ class PostLockReadConcurrencyWorkerOps
             return self::includeNotifications($result);
         } finally {
             Api119A4ItemLockConcurrencyCommand::setObserver(null);
+        }
+    }
+
+    private static function invalidatorSweep(array $request, $db)
+    {
+        $transaction = $db->beginTransaction();
+        try {
+            $snapshotCount = (int)$db->createCommand('SELECT COUNT(*) FROM faculty_submissions')->queryScalar();
+            self::checkpoint($request['op'], 'SELECT COUNT(*) FROM faculty_submissions', 'snapshot_ready');
+            $actor = ['username' => $request['actor'], 'role' => 'admin'];
+            if ($request['case'] === 'material_types') {
+                $result = (new \app\services\FlowAdminService())->putMapping(
+                    ['mapping' => $request['mapping']], $actor
+                );
+            } elseif ($request['case'] === 'access_paths') {
+                $result = (new \app\services\AccessPathMappingService())->putMapping(
+                    ['mapping' => $request['mapping']], $actor
+                );
+            } else {
+                $result = (new \app\services\FlowAdminService())->createVersion(
+                    $request['flow_id'], ['steps' => $request['steps']], $actor
+                );
+            }
+            $transaction->commit();
+            return [
+                'status' => $result['status'],
+                'body' => $result['body'] ?? [],
+                'snapshot_count' => $snapshotCount,
+            ];
+        } catch (\Throwable $exception) {
+            if ($transaction->isActive) {
+                $transaction->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
+    private static function resourceInsert(array $request, $db)
+    {
+        $transaction = $db->beginTransaction();
+        try {
+            $snapshotCount = (int)$db->createCommand('SELECT COUNT(*) FROM faculty_submissions')->queryScalar();
+            self::checkpoint($request['op'], 'SELECT COUNT(*) FROM faculty_submissions', 'snapshot_ready');
+            $created = (new \app\services\CourseResourceCreateService())->create(
+                $request['course_id'], $request['folio_data'], $request['body']
+            );
+            $transaction->commit();
+            return [
+                'resource_id' => (int)$created['resource']->resource_id,
+                'snapshot_count' => $snapshotCount,
+            ];
+        } catch (\Throwable $exception) {
+            if ($transaction->isActive) {
+                $transaction->rollBack();
+            }
+            throw $exception;
         }
     }
 
