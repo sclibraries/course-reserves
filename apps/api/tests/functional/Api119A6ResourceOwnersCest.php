@@ -147,8 +147,7 @@ class Api119A6ResourceOwnersCest extends BaseFunctionalCest
     private function failAtInvalidation($attempts)
     {
         Api119A3MutationCommand::failNext(
-            '/SELECT item\.id, item\.submission_id FROM faculty_submissions s STRAIGHT_JOIN '
-                . 'submission_new_resources item ON item\.submission_id = s\.submission_id '
+            '/SELECT "new" AS kind, item\.id, item\.submission_id FROM submission_new_resources item '
                 . 'WHERE item\.source_resource_id =/i',
             $attempts
         );

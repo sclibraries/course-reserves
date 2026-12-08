@@ -51,10 +51,7 @@ class SubmissionPublicationInvalidator
         if ($resourceId === null) {
             return;
         }
-        Transactional::run(function () use ($resourceId, $publishingItem, $excludedItems) {
-            $rows = $this->currentSourceResourceRows($resourceId);
-            $this->invalidateRows($rows, true, $publishingItem, $excludedItems, true);
-        });
+        $this->sourceResourceCurrent($resourceId, $excludedItems, $publishingItem);
     }
 
     public function sourceResourceCurrent($resourceId, array $excludedItems = [], $publishingItem = null)

@@ -8,10 +8,7 @@ class ResourceOwnerConcurrencyWorkerOps
         $paused = false;
         Api119A4ItemLockConcurrencyCommand::setObserver(function ($sql) use ($request, &$paused) {
             if ($paused || !preg_match(
-                '/FROM faculty_submissions s STRAIGHT_JOIN submission_new_resources item '
-                    . 'ON item\.submission_id = s\.submission_id '
-                    . 'WHERE item\.source_resource_id = \''
-                    . (int)$request['resource_id'] . '\'/i',
+                '/FROM submission_new_resources item WHERE item\.source_resource_id = \'' . (int)$request['resource_id'] . '\'/i',
                 $sql
             )) {
                 return;

@@ -51,13 +51,7 @@ class Api119A6SeedOwnerCest extends Api116B1ConcurrencyCase
         $result = $this->supervisor->complete($label);
         Assert::assertSame(9, $result['result']['assignment_count']);
         $discoveries = array_filter($result['queries'], function ($sql) use ($resourceId) {
-            return preg_match(
-                '/FROM faculty_submissions s STRAIGHT_JOIN submission_new_resources item '
-                    . 'ON item\.submission_id = s\.submission_id '
-                    . 'WHERE item\.source_resource_id = \''
-                    . $resourceId . '\'/i',
-                $sql
-            );
+            return strpos($sql, 'FROM submission_new_resources item WHERE item.source_resource_id = \'' . $resourceId . '\'') !== false;
         });
         Assert::assertCount(2, $discoveries, 'one hook discovery per seed attempt');
         Assert::assertSame(1, (int)$db->createCommand(

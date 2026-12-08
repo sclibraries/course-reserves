@@ -15,7 +15,7 @@ trait Api116B3c3d1InvalidatorSupport
     private function stateWriteCount(array $queries, array $item)
     {
         $pattern = '/^UPDATE `?submission_publication_state`?.*item_kind`?\s*=\s*[\'"]?'
-            . preg_quote($item['kind'], '/') . '[\'"]?\s+AND\s+`?item_id`?\s*=\s*[\'"]?'
+            . preg_quote($item['kind'], '/') . '[\'"]?.*AND .*item_id`?\s*=\s*[\'"]?'
             . (int)$item['id'] . '[\'"]?/i';
         return count(array_filter($queries, function ($sql) use ($pattern) {
             return preg_match($pattern, $sql);
