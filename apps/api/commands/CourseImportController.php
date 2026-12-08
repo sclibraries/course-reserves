@@ -442,7 +442,7 @@ private function queryFolioApi($courseNumber, $instructor = null)
 
 /**
  * Import resources from CSV and link to courses
- * 
+ *
  * @param string $file Path to resources CSV file
  * @return int Exit code
  */
@@ -454,30 +454,18 @@ public function actionImportResources($file = null)
     }
 
     try {
-        // Open CSV file
         $handle = fopen($file, "r");
         if ($handle === false) {
             throw new \Exception("Could not open file");
         }
-        
-        // Read header row and detect delimiter
         $firstLine = fgets($handle);
         rewind($handle);
-        
-        $delimiter = ",";  // Default to comma
-        if (strpos($firstLine, "\t") !== false) {
-            $delimiter = "\t"; // Use tab if detected
-            $this->stdout("Using tab delimiter\n", Console::FG_YELLOW);
-        } else {
-            $this->stdout("Using comma delimiter\n", Console::FG_YELLOW);
-        }
-        
+        $delimiter = strpos($firstLine, "\t") !== false ? "\t" : ",";
+        $this->stdout($delimiter === "\t" ? "Using tab delimiter\n" : "Using comma delimiter\n", Console::FG_YELLOW);
         $headers = fgetcsv($handle, 0, $delimiter);
         if ($headers === false) {
             throw new \Exception("Empty or invalid CSV file");
         }
-        
-        // Find column indexes
         $headers = array_map('strtolower', $headers);
         $idColIndex = array_search('id', $headers);
         $typeColIndex = array_search('type', $headers);
@@ -486,239 +474,65 @@ public function actionImportResources($file = null)
         $urlColIndex = array_search('url', $headers);
         $proxyColIndex = array_search('proxy', $headers);
         $courseIdsColIndex = array_search('course_ids', $headers);
-        
         if ($idColIndex === false || $nameColIndex === false || $urlColIndex === false) {
-            $this->stderr("Error: Required columns not found. Need 'id', 'name', and 'url' columns.\n", Console::FG_RED);
+            $this->stderr("Error: Required columns not found. Need 'id', 'name', and 'url' columns.\n",
+                Console::FG_RED);
             fclose($handle);
             return ExitCode::DATAERR;
         }
-        
-        // Read all rows
+
         $rows = [];
         while (($row = fgetcsv($handle, 0, $delimiter)) !== false) {
-            if (!empty($row[$idColIndex])) {
-                $rows[] = $row;
+            if (empty($row[$idColIndex])) {
+                continue;
             }
+            $courseIds = isset($row[$courseIdsColIndex]) ? trim($row[$courseIdsColIndex]) : null;
+            $legacyCourseIds = [];
+            foreach (explode(',', (string)$courseIds) as $legacyCourseId) {
+                $legacyCourseId = trim($legacyCourseId);
+                if (!empty($legacyCourseId)) {
+                    $legacyCourseIds[] = $legacyCourseId;
+                }
+            }
+            $rows[] = [
+                'legacy_resource_id' => intval(trim($row[$idColIndex])),
+                'type' => isset($row[$typeColIndex]) ? trim($row[$typeColIndex]) : null,
+                'name' => trim($row[$nameColIndex]),
+                'description' => isset($row[$descriptionColIndex]) ? trim($row[$descriptionColIndex]) : null,
+                'url' => isset($row[$urlColIndex]) ? trim($row[$urlColIndex]) : null,
+                'use_proxy' => isset($row[$proxyColIndex]) && intval(trim($row[$proxyColIndex])) === 1,
+                'course_ids' => $legacyCourseIds,
+            ];
         }
         fclose($handle);
-        
-        $this->stdout("Starting import of " . count($rows) . " resources...\n", Console::FG_GREEN);
-        
-        $processed = 0;
-        $linked = 0;
-        $notLinked = 0;
-        
-        $transaction = Yii::$app->db->beginTransaction();
-        
-        try {
-            foreach ($rows as $i => $row) {
-                $legacyResourceId = intval(trim($row[$idColIndex]));
-                $resourceName = trim($row[$nameColIndex]);
-                $resourceType = isset($row[$typeColIndex]) ? trim($row[$typeColIndex]) : null;
-                $resourceDescription = isset($row[$descriptionColIndex]) ? trim($row[$descriptionColIndex]) : null;
-                $resourceUrl = isset($row[$urlColIndex]) ? trim($row[$urlColIndex]) : null;
-                $useProxy = isset($row[$proxyColIndex]) ? (intval(trim($row[$proxyColIndex])) === 1) : false;
-                $courseIds = isset($row[$courseIdsColIndex]) ? trim($row[$courseIdsColIndex]) : null;
-                
-                $this->stdout("\nProcessing resource [{$processed}]: {$resourceName}\n", Console::FG_YELLOW);
-                
-                // Check if resource already exists
-                $existingResource = Yii::$app->db->createCommand("
-                    SELECT resource_id FROM resources WHERE legacy_resource_id = :legacyId
-                ")->bindValue(':legacyId', $legacyResourceId)->queryOne();
-                
-                $resourceId = null;
-                if ($existingResource) {
-                    $resourceId = $existingResource['resource_id'];
-                    $this->stdout("  Resource already exists (ID: {$resourceId})\n", Console::FG_BLUE);
-                } else {
-                    // Determine material type ID based on type string
-                    $materialTypeId = $this->getMaterialTypeId($resourceType);
-                    
-                    // Create the resource
-                    Yii::$app->db->createCommand()->insert('resources', [
-                        'legacy_resource_id' => $legacyResourceId,
-                        'name' => $this->sanitizeText($resourceName),
-                        'item_url' => $resourceUrl,
-                        'use_proxy' => $useProxy ? 1 : 0,
-                        'description' => $this->sanitizeText($resourceDescription),
-                        'material_type_id' => $materialTypeId,
-                    ])->execute();
-                    
-                    $resourceId = Yii::$app->db->getLastInsertID();
-                    $this->stdout("  Created resource (ID: {$resourceId})\n", Console::FG_GREEN);
-                }
-                
-                // Link the resource to courses
-                if (!empty($courseIds)) {
-                    $courseIdArray = explode(',', $courseIds);
-                    
-                    foreach ($courseIdArray as $legacyCourseId) {
-                        $legacyCourseId = trim($legacyCourseId);
-                        if (empty($legacyCourseId)) continue;
-                        
-                        // Find the course by legacy ID
-                        $course = Yii::$app->db->createCommand("
-                            SELECT course_id FROM courses WHERE legacy_course_id = :legacyId
-                        ")->bindValue(':legacyId', $legacyCourseId)->queryOne();
-                        
-                        if ($course) {
-                            $courseId = $course['course_id'];
-                            
-                            // Get all offerings for this course
-                            $offerings = Yii::$app->db->createCommand("
-                                SELECT offering_id FROM course_offerings WHERE course_id = :courseId
-                            ")->bindValue(':courseId', $courseId)->queryAll();
-                            
-                            if (!empty($offerings)) {
-                                foreach ($offerings as $offering) {
-                                    $offeringId = $offering['offering_id'];
-                                    
-                                    // Check if link already exists
-                                    $existingLink = Yii::$app->db->createCommand("
-                                        SELECT course_resource_id FROM course_resources 
-                                        WHERE offering_id = :offeringId AND resource_id = :resourceId
-                                    ")->bindValues([
-                                        ':offeringId' => $offeringId,
-                                        ':resourceId' => $resourceId
-                                    ])->queryOne();
-                                    
-                                    if (!$existingLink) {
-                                        // Create the link
-                                        Yii::$app->db->createCommand()->insert('course_resources', [
-                                            'offering_id' => $offeringId,
-                                            'resource_id' => $resourceId
-                                        ])->execute();
-                                        
-                                        $linked++;
-                                        $this->stdout("  Linked resource to course offering ID: {$offeringId}\n", Console::FG_GREEN);
-                                    } else {
-                                        $this->stdout("  Resource already linked to offering ID: {$offeringId}\n", Console::FG_BLUE);
-                                    }
-                                }
-                            } else {
-                                $this->stdout("  No offerings found for course ID: {$courseId} (legacy ID: {$legacyCourseId})\n", Console::FG_YELLOW);
-                                $notLinked++;
-                            }
-                        } else {
-                            $this->stdout("  No course found with legacy ID: {$legacyCourseId}\n", Console::FG_RED);
-                            $notLinked++;
-                        }
-                    }
-                }
-                
-                $processed++;
-                
-                // Show progress
-                if ($processed % 10 == 0) {
-                    $this->stdout("Processed: $processed / " . count($rows) . "\n");
-                }
-            }
-            
-            $transaction->commit();
-            $this->stdout("\nResource import completed successfully!\n", Console::FG_GREEN);
-            $this->stdout("Processed: $processed, Linked: $linked, Not linked: $notLinked\n");
-            
-            return ExitCode::OK;
-            
-        } catch (\Exception $e) {
-            $transaction->rollBack();
-            $this->stderr("Error during resource import: " . $e->getMessage() . "\n", Console::FG_RED);
-            return ExitCode::SOFTWARE;
-        }
-    } catch (\Exception $e) {
-        $this->stderr("Error reading resource CSV file: " . $e->getMessage() . "\n", Console::FG_RED);
+    } catch (\Throwable $exception) {
+        $this->stderr("Error reading resource CSV file: " . $exception->getMessage() . "\n", Console::FG_RED);
         return ExitCode::IOERR;
     }
+
+    $this->stdout("Starting import of " . count($rows) . " resources...\n", Console::FG_GREEN);
+    try {
+        $result = $this->createResourceImportService()->import($rows);
+    } catch (\app\services\ItemContention $exception) {
+        $this->stderr("Error during resource import: batch rolled back after three contended attempts. reference="
+            . $exception->reference . "\n", Console::FG_RED);
+        return ExitCode::SOFTWARE;
+    } catch (\Throwable $exception) {
+        $this->stderr("Error during resource import: " . $exception->getMessage() . "\n", Console::FG_RED);
+        return ExitCode::SOFTWARE;
+    }
+
+    foreach ($result['lines'] as list($line, $color)) {
+        $this->stdout($line, $color);
+    }
+    $this->stdout("\nResource import completed successfully!\n", Console::FG_GREEN);
+    $this->stdout("Processed: {$result['processed']}, Linked: {$result['linked']}, Not linked: "
+        . $result['not_linked'] . "\n");
+    return ExitCode::OK;
 }
 
-/**
- * Get material type ID based on type string
- * Creates a new material type if not found
- * 
- * @param string|null $typeString Type string from CSV
- * @return int|null Material type ID or null if no type provided
- */
-private function getMaterialTypeId($typeString)
+protected function createResourceImportService()
 {
-    if (empty($typeString)) {
-        return null;
-    }
-    
-    // Try to map the type string to existing material types
-    $mappings = [
-        'book' => ['book', 'ebook', 'e-book', 'chapter'],
-        'article' => ['article', 'journal', 'paper'],
-        'media' => ['media', 'audio', 'video', 'dvd', 'cd'],
-        'website' => ['website', 'web', 'online', 'url'],
-        'instructor' => ['instructor', 'syllabus', 'handout']
-    ];
-    
-    $typeStringLower = strtolower($typeString);
-    $typeToUse = null;
-    
-    // Try to match with existing types
-    foreach ($mappings as $materialType => $keywords) {
-        foreach ($keywords as $keyword) {
-            if (strpos($typeStringLower, $keyword) !== false) {
-                $typeToUse = $materialType;
-                break 2;
-            }
-        }
-    }
-    
-    // If we found a matching type, get its ID
-    if ($typeToUse) {
-        $this->stdout("  Mapped '{$typeString}' to existing type '{$typeToUse}'\n", Console::FG_BLUE);
-        $materialType = Yii::$app->db->createCommand("
-            SELECT material_type_id FROM material_types WHERE name = :name
-        ")->bindValue(':name', $typeToUse)->queryOne();
-        
-        if ($materialType) {
-            return $materialType['material_type_id'];
-        }
-    }
-    
-    // If no existing type matched, try to find the exact type
-    $materialType = Yii::$app->db->createCommand("
-        SELECT material_type_id FROM material_types WHERE name = :name
-    ")->bindValue(':name', $typeString)->queryOne();
-    
-    if ($materialType) {
-        return $materialType['material_type_id'];
-    }
-    
-    // Create new material type with just name and description
-    $this->stdout("  Creating new material type: '{$typeString}'\n", Console::FG_GREEN);
-    Yii::$app->db->createCommand()->insert('material_types', [
-        'name' => $typeString,
-        'description' => $typeString
-    ])->execute();
-    
-    return Yii::$app->db->getLastInsertID();
-    }
-
-        /**
-         * Sanitize text for safe database insertion
-         * 
-         * @param string|null $text Text to sanitize
-         * @return string|null Sanitized text
-         */
-        private function sanitizeText($text)
-        {
-            if ($text === null) {
-                return null;
-            }
-            
-            // Replace problematic invisible characters (like LINE SEPARATOR \u2028 causing the issue)
-            $text = preg_replace('/\p{C}/u', ' ', $text);
-            
-            // Remove any non-UTF8 sequences
-            $text = iconv('UTF-8', 'UTF-8//IGNORE', $text);
-            
-            // Additional cleanup if needed
-            $text = str_replace(["\r", "\n\n\n"], ["\n", "\n\n"], $text);
-            
-            return $text;
-        }
+    return new \app\services\CourseResourceImportService();
+}
 }
