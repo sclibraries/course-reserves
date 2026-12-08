@@ -89,7 +89,7 @@ class SharedRowConcurrencyWorkerOps
                 . 'ORDER BY offering_id/i',
             'offering_locked' => '/SELECT `?offering_id`? FROM `?course_offerings`?.*FOR UPDATE/i',
             'destination_locked' => '/SELECT \* FROM publication_destinations WHERE id = .*FOR UPDATE/i',
-            'resource_locked' => '/SELECT resource_id FROM resources WHERE resource_id = .*FOR UPDATE/i',
+            'resource_locked' => '/SELECT (?:resource_id|\*) FROM resources WHERE resource_id = .*FOR UPDATE/i',
             'course_resource_locked' => '/SELECT course_resource_id, offering_id, resource_id, .* FROM course_resources WHERE course_resource_id = .*FOR UPDATE/i',
             'flow_locked' => '/SELECT \* FROM flows WHERE id = .*FOR UPDATE/i',
             'item_locked' => '/SELECT .* FROM submission_(?:new|reuse)_resources WHERE id = .*FOR UPDATE/i',
