@@ -342,7 +342,7 @@ function runConcurrencyOperation($operation, array $request, $db, &$attempt)
                 $db,
                 $probe
             ))->mutate(
-                $request['offering_id'],
+                $request['data']['offering_id'],
                 [$request['data']],
                 \app\services\PhysicalResourceReferenceMutationService::MODE_UPSERT
             )[0];
