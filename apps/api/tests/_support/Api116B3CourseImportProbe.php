@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/Api119A3MutationCommand.php';
+require_once __DIR__ . '/../../services/PublicationDestinationProbe.php'; // loaded with the Cest, before Yii's autoloader
 
 class Api116B3CourseImportProbe implements \app\services\PublicationDestinationProbe
 {

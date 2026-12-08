@@ -104,7 +104,7 @@ class Api116B3CourseImportCest extends BaseFunctionalCest
         $initialOfferingIds = $this->fixture->expectedOfferingIds();
         $probe = new Api116B3CourseImportProbe(function ($attempt) use (&$offeringId) {
             Assert::assertSame(1, $attempt);
-            $connection = Api116B1CommittedConnection::open(Yii::$app->db, [PDO::ATTR_CASE => PDO::CASE_UPPER]);
+            $connection = Api116B1CommittedConnection::unforced(Yii::$app->db);
             try {
                 $connection->createCommand()->insert('course_offerings', [
                     'offering_uuid' => $this->syntheticUuid(), 'course_id' => $this->fixture->courseIds[0],
