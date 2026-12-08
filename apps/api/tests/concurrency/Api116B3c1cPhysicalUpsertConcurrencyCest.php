@@ -17,8 +17,8 @@ class Api116B3c1cPhysicalUpsertConcurrencyCest extends Api116B1ConcurrencyCase
             'display_name' => 'Synthetic concurrent physical upsert',
         ]];
 
-        $this->pauseAt('physical-create-a', 'physical_upsert', $payload, 'locked');
-        $this->pauseAt('physical-create-b', 'physical_upsert', $payload, 'discovered');
+        $this->pauseUpsertAt('physical-create-a', $payload, 'locked');
+        $this->pauseUpsertAt('physical-create-b', $payload, 'discovered');
         $this->releaseIntoBlock('physical-create-b', 'offering', $this->offering);
 
         $this->supervisor->release('physical-create-a', 'locked', 1);
@@ -57,7 +57,7 @@ class Api116B3c1cPhysicalUpsertConcurrencyCest extends Api116B1ConcurrencyCase
             'item' => $item,
             'pointer' => $pointer,
         ], 'locked');
-        $this->pauseAt('physical-upsert-writer', 'physical_upsert', ['data' => [
+        $this->pauseUpsertAt('physical-upsert-writer', ['data' => [
             'external_resource_id' => $externalId,
             'offering_id' => $this->offering,
             'resource_type' => 'physical',
@@ -82,5 +82,17 @@ class Api116B3c1cPhysicalUpsertConcurrencyCest extends Api116B1ConcurrencyCase
         $this->assertHistory('physical-upsert-writer', [
             'attempt_started:1', 'discovered:1', 'locked:1', 'committed:1',
         ]);
+    }
+
+    private function pauseUpsertAt($label, array $payload, $phase)
+    {
+        try {
+            return $this->pauseAt($label, 'physical_upsert', $payload, $phase);
+        } catch (\RuntimeException $exception) {
+            $history = $this->supervisor->history($label);
+            $result = end($history);
+            $details = $result && isset($result['error']) ? $result['error'] : 'no worker error frame';
+            throw new \RuntimeException($exception->getMessage() . ' (' . $details . ')', 0, $exception);
+        }
     }
 }

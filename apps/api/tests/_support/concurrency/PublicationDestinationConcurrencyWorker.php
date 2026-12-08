@@ -332,14 +332,15 @@ function runConcurrencyOperation($operation, array $request, $db, &$attempt)
             ]);
         },
         'physical_upsert' => function () use ($db, $probe, $request, &$attempt) {
-            $lock = new Api116B3c1cPhysicalUpsertLock($probe);
+            $lock = new \app\services\PublicationDestinationLock();
             $physicalRegistry = new PublicationDestinationRegistry($db, $lock, null, $probe);
             $result = (new \app\services\PhysicalResourceReferenceMutationService(
                 $lock,
                 null,
                 $physicalRegistry,
                 null,
-                $db
+                $db,
+                $probe
             ))->mutate(
                 $request['offering_id'],
                 [$request['data']],

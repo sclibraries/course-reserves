@@ -18,13 +18,15 @@ class PhysicalResourceReferenceMutationService
     private $registry;
     private $identity;
     private $validator;
+    private $probe;
 
     public function __construct(
         $destinationLocks = null,
         $destinationLookup = null,
         $registry = null,
         $identity = null,
-        $db = null
+        $db = null,
+        ?PublicationDestinationProbe $probe = null
     ) {
         $this->db = $db ?: Yii::$app->db;
         $this->destinationLocks = $destinationLocks ?: new PublicationDestinationLock();
@@ -32,6 +34,7 @@ class PhysicalResourceReferenceMutationService
         $this->registry = $registry ?: new PublicationDestinationRegistry($this->db, $this->destinationLocks);
         $this->identity = $identity ?: new PhysicalResourceReferenceIdentity();
         $this->validator = new ResourceMutationValidator();
+        $this->probe = $probe ?: new NullPublicationDestinationProbe();
     }
 
     /** One transaction and one request-ordered pass for an upsert or reorder. */
@@ -44,8 +47,13 @@ class PhysicalResourceReferenceMutationService
             throw new \InvalidArgumentException('Unknown physical reference mutation mode.');
         }
 
-        return Transactional::retrying(function () use ($offeringId, $resources, $mode) {
+        $attempt = 0;
+        return Transactional::retrying(function () use ($offeringId, $resources, $mode, &$attempt) {
+            $attempt++;
+            $this->probe->checkpoint('attempt_started', $attempt);
+            $this->probe->checkpoint('discovered', $attempt);
             $this->destinationLocks->lock(['offering_ids' => [$offeringId]]);
+            $this->probe->checkpoint('locked', $attempt);
             $results = [];
             foreach ($resources as $data) {
                 $externalId = $data['external_resource_id'];
