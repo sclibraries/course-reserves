@@ -4,6 +4,7 @@ require_once __DIR__ . '/../_support/Api116B1CommittedConnection.php';
 require_once __DIR__ . '/../_support/Api119A3MutationCommand.php';
 
 use PHPUnit\Framework\Assert;
+use app\services\ResourceReuseService;
 
 /** Retry ownership for resource creation and the synthetic development seed. */
 class Api119A6ResourceOwnersCest extends BaseFunctionalCest
@@ -15,6 +16,8 @@ class Api119A6ResourceOwnersCest extends BaseFunctionalCest
     private $resourceNames = [];
     private $courseId;
     private $offeringId;
+    private $folderId;
+    private $materialTypeId;
     private $seedTouched = false;
 
     public function _before(FunctionalTester $I)
@@ -22,6 +25,8 @@ class Api119A6ResourceOwnersCest extends BaseFunctionalCest
         parent::_before($I);
         $this->restore = Api116B1CommittedConnection::swap();
         $db = Yii::$app->db;
+        $this->folderId = null;
+        $this->materialTypeId = null;
         $this->commandClass = $db->commandClass;
         $db->commandClass = Api119A3MutationCommand::class;
         Api119A3MutationCommand::clearConfiguration();
@@ -47,6 +52,14 @@ class Api119A6ResourceOwnersCest extends BaseFunctionalCest
             $seed->seed(); // other suites rely on the runner's seeded Print book mapping
         }
         $this->cleanupResources();
+        if ($this->folderId) {
+            Yii::$app->db->createCommand()->delete('folders', ['folder_id' => $this->folderId])->execute();
+        }
+        if ($this->materialTypeId) {
+            Yii::$app->db->createCommand()->delete('material_types', [
+                'material_type_id' => $this->materialTypeId,
+            ])->execute();
+        }
         if ($this->courseId) {
             Yii::$app->db->createCommand()->delete('course_offerings', ['course_id' => $this->courseId])->execute();
             Yii::$app->db->createCommand()->delete('courses', ['course_id' => $this->courseId])->execute();
@@ -82,20 +95,30 @@ class Api119A6ResourceOwnersCest extends BaseFunctionalCest
     public function courseResourceCreateRetriesAndExhaustsAtomically(FunctionalTester $I)
     {
         $this->createCourseOffering();
+        $db = Yii::$app->db;
+        $db->createCommand()->insert('folders', ['name' => $this->prefix . 'folder'])->execute();
+        $this->folderId = (int)$db->getLastInsertID();
+        $db->createCommand()->insert('material_types', ['name' => $this->prefix . 'material-type'])->execute();
+        $this->materialTypeId = (int)$db->getLastInsertID();
         $name = $this->resourceName('course-retry');
         $payload = $this->courseResourcePayload($name);
+        $registryBeforeCreate = $this->publicationRegistryCounts();
+        Api119A3MutationCommand::resetQueries();
         $this->failAtInvalidation(2);
         $this->post($I, 'course/create-resource', $payload);
         $I->seeResponseCodeIs(200);
+        $this->assertCourseLockBeforeReferenceValidation(Api119A3MutationCommand::queries());
         Assert::assertSame(2, Api119A3MutationCommand::matches());
         $body = $I->grabJsonResponse();
         Assert::assertTrue($body['success']);
         Assert::assertSame($this->offeringId, (int)$body['course_offering']);
         Assert::assertSame(1, $this->resourceCount($name));
         $this->assertCourseResourceChildren($name, 1);
+        Assert::assertSame($registryBeforeCreate, $this->publicationRegistryCounts());
         Assert::assertSame(0, Api116B1CommittedConnection::level());
 
         $failedName = $this->resourceName('course-exhausted');
+        $registryBeforeExhaustion = $this->publicationRegistryCounts();
         $this->failAtInvalidation(3);
         $this->post($I, 'course/create-resource', $this->courseResourcePayload($failedName));
         $I->seeResponseCodeIs(409);
@@ -103,7 +126,58 @@ class Api119A6ResourceOwnersCest extends BaseFunctionalCest
         Assert::assertSame(3, Api119A3MutationCommand::matches());
         Assert::assertSame(0, $this->resourceCount($failedName));
         $this->assertCourseResourceChildren($failedName, 0);
+        Assert::assertSame($registryBeforeExhaustion, $this->publicationRegistryCounts());
         Assert::assertSame(0, Api116B1CommittedConnection::level());
+    }
+
+    public function reuseInsertRetriesAfterWritingAndSurfacesExhaustedContention(FunctionalTester $I)
+    {
+        $this->createCourseOffering();
+        $resourceId = $this->createReuseResource('reuse-retry');
+        $registryBefore = $this->publicationRegistryCounts();
+        $container = Yii::$container;
+        $definitions = $container->getDefinitions();
+        $hadDefinition = array_key_exists(ResourceReuseService::class, $definitions);
+        $previous = $definitions[ResourceReuseService::class] ?? null;
+        $probe = $this->deadlockProbe(2);
+        $container->set(ResourceReuseService::class, function ($container, $params, $config) use (&$probe) {
+            return new ResourceReuseService($probe);
+        });
+        try {
+            $this->post($I, 'offering-link/link-existing-resources', [
+                'offering_id' => $this->offeringId,
+                'resource_id' => $resourceId,
+            ]);
+            $I->seeResponseCodeIs(201);
+            Assert::assertSame(2, $probe->injected);
+            Assert::assertSame(1, (int)Yii::$app->db->createCommand(
+                'SELECT COUNT(*) FROM course_resources WHERE offering_id = :offering AND resource_id = :resource',
+                [':offering' => $this->offeringId, ':resource' => $resourceId]
+            )->queryScalar());
+            Assert::assertSame($registryBefore, $this->publicationRegistryCounts());
+
+            $failedResourceId = $this->createReuseResource('reuse-exhausted');
+            $probe = $this->deadlockProbe(3);
+            $registryBeforeFailure = $this->publicationRegistryCounts();
+            $this->post($I, 'offering-link/link-existing-resources', [
+                'offering_id' => $this->offeringId,
+                'resource_id' => $failedResourceId,
+            ]);
+            $I->seeResponseCodeIs(409);
+            $this->assertContention($I->grabJsonResponse());
+            Assert::assertSame(3, $probe->injected);
+            Assert::assertSame(0, (int)Yii::$app->db->createCommand(
+                'SELECT COUNT(*) FROM course_resources WHERE offering_id = :offering AND resource_id = :resource',
+                [':offering' => $this->offeringId, ':resource' => $failedResourceId]
+            )->queryScalar());
+            Assert::assertSame($registryBeforeFailure, $this->publicationRegistryCounts());
+        } finally {
+            if ($hadDefinition) {
+                $container->set(ResourceReuseService::class, $previous);
+            } else {
+                $container->clear(ResourceReuseService::class);
+            }
+        }
     }
 
     public function devSeedRetriesAndReportsContentionAfterExhaustion(FunctionalTester $I)
@@ -170,6 +244,101 @@ class Api119A6ResourceOwnersCest extends BaseFunctionalCest
         )->queryScalar();
     }
 
+    private function createReuseResource($suffix)
+    {
+        $name = $this->resourceName($suffix);
+        Yii::$app->db->createCommand()->insert('resources', [
+            'name' => $name,
+            'item_url' => 'https://example.test/' . $name,
+        ])->execute();
+        return (int)Yii::$app->db->getLastInsertID();
+    }
+
+    private function deadlockProbe($failures)
+    {
+        return new class($failures) implements \app\services\PublicationDestinationProbe {
+            private $remaining;
+            public $injected = 0;
+
+            public function __construct($remaining)
+            {
+                $this->remaining = $remaining;
+            }
+
+            public function checkpoint($phase, $attempt, array $context = [])
+            {
+                if ($phase !== 'after_insert' || $this->remaining === 0) {
+                    return;
+                }
+                $this->remaining--;
+                $this->injected++;
+                $previous = new \PDOException('Synthetic deadlock after the course-resource insert.');
+                $previous->errorInfo = ['40001', 1213, 'Deadlock found when trying to get lock'];
+                throw \Yii::$app->db->getSchema()->convertException(
+                    $previous,
+                    'INSERT INTO course_resources'
+                );
+            }
+        };
+    }
+
+    private function publicationRegistryCounts()
+    {
+        $counts = [];
+        foreach ([
+            'publication_destinations', 'publication_attachments', 'submission_publication_state', 'workflow_events',
+        ] as $table) {
+            $counts[$table] = (int)Yii::$app->db->createCommand('SELECT COUNT(*) FROM `' . $table . '`')->queryScalar();
+        }
+        return $counts;
+    }
+
+    private function assertCourseLockBeforeReferenceValidation(array $queries)
+    {
+        $offeringLocks = [];
+        $materialReads = [];
+        $folderReads = [];
+        foreach ($queries as $index => $sql) {
+            if (preg_match(
+                '/FROM `?course_offerings`? WHERE `?offering_id`? IN \([^)]*\) '
+                . 'ORDER BY `?offering_id`? FOR UPDATE/i',
+                $sql
+            )) {
+                $offeringLocks[] = $index;
+            }
+            if (preg_match('/FROM `?material_types`?.*FOR UPDATE/i', $sql)) {
+                $materialReads[] = $index;
+            }
+            if (preg_match('/FROM `?folders`?.*FOR UPDATE/i', $sql)) {
+                $folderReads[] = $index;
+            }
+        }
+        Assert::assertCount(3, $offeringLocks, 'Each create attempt must take the offering lock.');
+        Assert::assertCount(3, $materialReads, 'Each material type check must use a locking read.');
+        Assert::assertCount(3, $folderReads, 'Each folder check must use a locking read.');
+        Assert::assertSame(1, preg_match(
+            '/FROM `?course_offerings`? WHERE `?offering_id`? IN \([^)]*\) '
+            . 'ORDER BY `?offering_id`? FOR UPDATE/i',
+            $this->firstLockingStatement($queries)
+        ), 'The first locking statement must be the offering lock.');
+        foreach (array_merge($materialReads, $folderReads) as $index) {
+            Assert::assertNotEmpty(array_filter($offeringLocks, function ($lockIndex) use ($index) {
+                return $lockIndex < $index;
+            }), 'Folder/material validation ran before the offering lock.');
+        }
+    }
+
+    private function firstLockingStatement(array $queries)
+    {
+        foreach ($queries as $sql) {
+            if (preg_match('/\bFOR\s+UPDATE\b/i', $sql)
+                || preg_match('/^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i', $sql)) {
+                return $sql;
+            }
+        }
+        return '';
+    }
+
     private function createCourseOffering()
     {
         $db = Yii::$app->db;
@@ -198,6 +367,8 @@ class Api119A6ResourceOwnersCest extends BaseFunctionalCest
             'title' => $name,
             'link' => 'https://example.test/' . $name,
             'notes' => 'Synthetic course resource',
+            'folder' => $this->folderId,
+            'material_type_id' => $this->materialTypeId,
             'folioData' => ['courseListingId' => $this->prefix . 'folio-course'],
             'links' => [['url' => 'https://example.test/' . $name . '/alternate', 'title' => 'Synthetic link']],
             'metadata' => ['synthetic-field' => 'Synthetic metadata'],

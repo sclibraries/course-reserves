@@ -325,6 +325,12 @@ function runConcurrencyOperation($operation, array $request, $db, &$attempt)
             $probe->checkpoint('committed', $attempt);
             return ['status' => 200, 'body' => $body];
         },
+        'resource_reuse' => function () use ($probe, $request) {
+            return (new \app\services\ResourceReuseService($probe))->create([
+                'offering_id' => $request['offering_id'],
+                'resource_id' => $request['resource_id'],
+            ]);
+        },
     ];
     if (!isset($operations[$operation])) {
         throw new \RuntimeException('Unknown concurrency worker operation: ' . $operation);

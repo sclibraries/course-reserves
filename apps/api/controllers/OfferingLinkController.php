@@ -8,7 +8,6 @@ use yii\web\NotFoundHttpException;
 use app\models\OfferingLink;
 use app\models\CourseOfferings;
 use app\models\Courses;
-use app\models\CourseResources;
 use yii\filters\Cors;
 use yii\filters\VerbFilter;
 use yii\filters\auth\HttpBearerAuth;
@@ -16,6 +15,7 @@ use app\components\Roles;
 use app\filters\RoleAccessFilter;
 use app\services\PublicResourceFields;
 use app\services\CourseResourceOrderService;
+use app\services\ItemContention;
 use app\services\ResourceReuseService;
 
 class OfferingLinkController extends ActiveController
@@ -171,33 +171,19 @@ class OfferingLinkController extends ActiveController
 
     public function actionLinkExistingResources()
     {
-        $offeringId = Yii::$app->request->get('offering_id');
-        $resourceId = Yii::$app->request->get('resource_id');
-        
-        $transaction = Yii::$app->db->beginTransaction();
         try {
-            // Check if a specific order was provided
-            $order = Yii::$app->request->get('order', null);
-            
-            $model = new CourseResources([
-                'offering_id' => $offeringId,
-                'resource_id' => $resourceId,
+            $request = Yii::$app->request;
+            $result = Yii::$container->get(ResourceReuseService::class)->createFromLegacyGet([
+                'offering_id' => $request->get('offering_id'),
+                'resource_id' => $request->get('resource_id'),
+                'order' => $request->get('order', null),
             ]);
-            
-            // Assign order if provided, otherwise it will use the default (999)
-            if ($order !== null) {
-                $model->order = (int)$order;
-            }
-            
-            $model->save();
-            
-            $transaction->commit();
-            Yii::$app->response->setStatusCode(201);
-            return $model;
-            
-        } catch (\Exception $e) {
-            $transaction->rollBack();
-            throw new BadRequestHttpException($e->getMessage());
+            Yii::$app->response->setStatusCode($result['status']);
+            return $result['body'];
+        } catch (ItemContention $exception) {
+            throw $exception;
+        } catch (\Exception $exception) {
+            throw new BadRequestHttpException($exception->getMessage());
         }
     }
 
@@ -207,6 +193,8 @@ class OfferingLinkController extends ActiveController
             $result = Yii::$container->get(ResourceReuseService::class)->create(Yii::$app->request->post());
             Yii::$app->response->setStatusCode($result['status']);
             return $result['body'];
+        } catch (ItemContention $exception) {
+            throw $exception;
         } catch (NotFoundHttpException $exception) {
             return $this->resourceReuseFailure(404, $exception->getMessage(), $exception);
         } catch (\Throwable $exception) {

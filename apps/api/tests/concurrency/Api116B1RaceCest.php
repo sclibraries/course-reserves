@@ -47,6 +47,41 @@ class Api116B1RaceCest extends Api116B1ConcurrencyCase
         $this->runReorderVersusAttach(false);
     }
 
+    public function testReuseWaitsForAnAttachmentOnTheSameOffering(ConcurrencyTester $I)
+    {
+        $pointer = $this->electronic('reuse-attach-target', $this->offering);
+        $source = $this->electronic('reuse-attach-source', $this->otherOffering);
+        $item = $this->item('reuse-attach-item', $this->offering);
+
+        $this->pauseAt('reuse-attach-holder', 'attach_by_pointer', [
+            'item' => $item,
+            'pointer' => $pointer,
+        ], 'locked');
+        $this->pauseAt('reuse-writer', 'resource_reuse', [
+            'offering_id' => $this->offering,
+            'resource_id' => $source['resource_id'],
+        ], 'discovered');
+        $this->releaseIntoBlock('reuse-writer', 'offering', $this->offering);
+
+        $this->supervisor->release('reuse-attach-holder', 'locked', 1);
+        $attached = $this->supervisor->complete('reuse-attach-holder');
+        $reused = $this->supervisor->complete('reuse-writer');
+
+        $this->assertStatus($attached, 200);
+        Assert::assertTrue($reused['ok'], json_encode($reused));
+        Assert::assertSame(201, $reused['result']['status']);
+        Assert::assertSame(1, (int)Yii::$app->db->createCommand(
+            'SELECT COUNT(*) FROM course_resources WHERE offering_id = :offering AND resource_id = :resource',
+            [':offering' => $this->offering, ':resource' => $source['resource_id']]
+        )->queryScalar());
+        Assert::assertCount(1, $this->attachmentRows($item));
+        $this->assertCourseLockFirst('reuse-writer', $reused, [$this->offering]);
+        $this->assertHistory('reuse-writer', [
+            'attempt_started:1', 'discovered:1', 'locked:1', 'after_insert:1',
+        ]);
+        $this->assertHistory('reuse-attach-holder', $this->attempt(1, ['dest', 'attach']));
+    }
+
     private function runIdenticalRace($operation, $lazy)
     {
         $item = $this->item('race-' . $operation);

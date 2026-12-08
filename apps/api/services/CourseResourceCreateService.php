@@ -17,8 +17,44 @@ class CourseResourceCreateService
 {
     public function create($courseId, $folioData, $body)
     {
-        [$resource, $offeringId] = Transactional::retrying(function () use ($courseId, $folioData, $body) {
-            $offering = $this->findOffering($courseId, $folioData, $body);
+        $courseId = PublicationDestinationLock::positiveId($courseId);
+        $offeringId = PublicationDestinationLock::positiveId($body['offering_id'] ?? null);
+        if ($offeringId === null) {
+            if (!$courseId || !Courses::findOne($courseId)) {
+                throw new NotFoundHttpException('Course not found.');
+            }
+            throw new BadRequestHttpException('A valid "offering_id" is required.');
+        }
+
+        [$resource, $offeringId, $links, $metadata] = Transactional::retrying(function () use (
+            $courseId,
+            $offeringId,
+            $folioData,
+            $body
+        ) {
+            (new PublicationDestinationLock())->lock(['offering_ids' => [$offeringId]]);
+            $course = $courseId === null ? null : Courses::findBySql(
+                'SELECT * FROM courses WHERE course_id = :id FOR UPDATE', [':id' => $courseId]
+            )->one();
+            if (!$course) {
+                throw new NotFoundHttpException('Course not found.');
+            }
+            $offering = CourseOfferings::findBySql(
+                'SELECT * FROM course_offerings WHERE offering_id = :id FOR UPDATE', [':id' => $offeringId]
+            )->one();
+            if (!$offering) {
+                throw new NotFoundHttpException('Course offering not found.');
+            }
+            if ((int)$offering->course_id !== (int)$courseId) {
+                throw new BadRequestHttpException('The selected offering does not belong to this course.');
+            }
+            $folioCourseId = $folioData['courseListingId'] ?? null;
+            if (!$folioCourseId) {
+                throw new BadRequestHttpException('A FOLIO course listing is required.');
+            }
+            if ((string)$offering->folio_course_id !== (string)$folioCourseId) {
+                throw new BadRequestHttpException('The selected offering does not match the FOLIO course listing.');
+            }
             if (!($body['title'] ?? null)) {
                 throw new BadRequestHttpException('Resource "title" is required.');
             }
@@ -34,7 +70,7 @@ class CourseResourceCreateService
             $resource->end_visibility = $body['end_visibility'] ?? null;
             $resource->use_proxy = (int)($body['use_proxy'] ?? 0);
             $resource->folder_id = $body['folder'] ?? null;
-            $this->saveOrFail($resource, 'Failed to create resource: ');
+            $this->saveResourceOrFail($resource);
 
             $links = $body['links'] ?? [];
             if (!empty($links) && is_array($links)) {
@@ -51,45 +87,46 @@ class CourseResourceCreateService
             $courseResource->primary_link_start_visibility = $body['primary_link_start_visibility'] ?? null;
             $courseResource->primary_link_end_visibility = $body['primary_link_end_visibility'] ?? null;
             $courseResource->use_primary_link_visibility = (int)($body['use_primary_link_visibility'] ?? 0);
-            $this->saveOrFail($courseResource, 'Failed to link resource: ');
+            if (!$courseResource->validate([
+                'resource_id', 'order', 'start_visibility', 'end_visibility', 'use_resource_visibility',
+                'primary_link_start_visibility', 'primary_link_end_visibility', 'use_primary_link_visibility',
+            ])) {
+                throw new ServerErrorHttpException('Failed to link resource: ' . json_encode($courseResource->getErrors()));
+            }
+            if (!$courseResource->save(false)) {
+                throw new ServerErrorHttpException('Failed to link resource: ' . json_encode($courseResource->getErrors()));
+            }
 
-            return [$resource, $offering->offering_id];
+            $links = ResourceLinks::findBySql(
+                'SELECT * FROM resource_links WHERE resource_id = :id ORDER BY link_id FOR UPDATE',
+                [':id' => $resource->resource_id]
+            )->all();
+            $metadata = ResourceMetadata::findBySql(
+                'SELECT * FROM resource_metadata WHERE resource_id = :id ORDER BY metadata_id FOR UPDATE',
+                [':id' => $resource->resource_id]
+            )->all();
+            $resource->populateRelation('links', $links);
+            $resource->populateRelation('metadata', $metadata);
+            return [$resource, $offering->offering_id, $links, $metadata];
         });
 
         return [
             'resource' => $resource,
             'course_offering' => $offeringId,
-            'links' => ResourceLinks::findAll(['resource_id' => $resource->resource_id]),
-            'metadata' => ResourceMetadata::findAll(['resource_id' => $resource->resource_id]),
+            'links' => $links,
+            'metadata' => $metadata,
             'success' => true,
         ];
     }
 
-    /** Uses the exact offering selected in the form: course and term alone are ambiguous across sections. */
-    private function findOffering($courseId, $folioData, $body)
+    private function saveResourceOrFail(Resources $resource)
     {
-        if (!Courses::findOne($courseId)) {
-            throw new NotFoundHttpException('Course not found.');
+        if (!(new ResourceMutationValidator())->validate($resource)) {
+            throw new ServerErrorHttpException('Failed to create resource: ' . json_encode($resource->getErrors()));
         }
-        $offeringId = filter_var($body['offering_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-        if ($offeringId === false) {
-            throw new BadRequestHttpException('A valid "offering_id" is required.');
+        if (!$resource->save(false)) {
+            throw new ServerErrorHttpException('Failed to create resource: ' . json_encode($resource->getErrors()));
         }
-        $offering = CourseOfferings::findOne($offeringId);
-        if (!$offering) {
-            throw new NotFoundHttpException('Course offering not found.');
-        }
-        if ((int)$offering->course_id !== (int)$courseId) {
-            throw new BadRequestHttpException('The selected offering does not belong to this course.');
-        }
-        $folioCourseId = $folioData['courseListingId'] ?? null;
-        if (!$folioCourseId) {
-            throw new BadRequestHttpException('A FOLIO course listing is required.');
-        }
-        if ((string)$offering->folio_course_id !== (string)$folioCourseId) {
-            throw new BadRequestHttpException('The selected offering does not match the FOLIO course listing.');
-        }
-        return $offering;
     }
 
     private function saveMetadata($resourceId, $metadata)
@@ -112,4 +149,5 @@ class CourseResourceCreateService
             throw new ServerErrorHttpException($message . json_encode($model->getErrors()));
         }
     }
+
 }
