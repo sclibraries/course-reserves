@@ -53,6 +53,36 @@ class Api116B3b2aPhysicalMutationCest extends Api116ADestinationRegistryTestBase
             $I->seeResponseCodeIs(200);
             Assert::assertSame(['success' => true], $this->response($I));
         }
+
+        $pointer = $this->fixtures->createElectronicDestination($this->otherOffering, 'reorder-contention');
+        $db = \Yii::$app->db;
+        $beforeOrder = (string)$db->createCommand(
+            'SELECT `order` FROM course_resources WHERE course_resource_id = :id',
+            [':id' => $pointer['course_resource_id']]
+        )->queryScalar();
+        $this->originalCommandClass = $db->commandClass;
+        $db->commandClass = Api119A3MutationCommand::class;
+        Api119A3MutationCommand::clearConfiguration();
+        Api119A3MutationCommand::failNext('/UPDATE `?course_resources`?/i', 3);
+        try {
+            $this->request($I, 'POST', 'offering-link/update-resource-order', [
+                'offering_id' => $this->otherOffering,
+                'resources' => [['resource_id' => $pointer['resource_id'], 'order' => 24]],
+            ]);
+            $I->seeResponseCodeIs(409);
+            $contention = $this->response($I);
+            Assert::assertSame(['error_code', 'reference'], array_keys($contention));
+            Assert::assertSame('item_contention', $contention['error_code']);
+            Assert::assertRegExp('/^[A-HJ-NP-Z2-9]{6}$/', $contention['reference']);
+            Assert::assertSame(3, Api119A3MutationCommand::matches());
+            Assert::assertSame($beforeOrder, (string)$db->createCommand(
+                'SELECT `order` FROM course_resources WHERE course_resource_id = :id',
+                [':id' => $pointer['course_resource_id']]
+            )->queryScalar());
+        } finally {
+            Api119A3MutationCommand::clearConfiguration();
+            $db->commandClass = $this->originalCommandClass;
+        }
     }
 
     public function physicalReorderUsesDatabaseEqualityInRequestOrder(FunctionalTester $I)

@@ -195,14 +195,23 @@ class Api127E1ResourceReuseCest extends BaseFunctionalCest
         Assert::assertSame($registryBeforeGet, $this->publicationRegistryCounts());
 
         foreach ([
-            ['offering_id' => '', 'resource_id' => $this->resourceIds[6]],
-            ['offering_id' => $this->targetOfferingId, 'resource_id' => 'invalid'],
-            ['offering_id' => $this->targetOfferingId],
-        ] as $query) {
+            [
+                'query' => ['offering_id' => '', 'resource_id' => $this->resourceIds[6]],
+                'errors' => [['field' => 'offering_id', 'message' => 'Course Offering ID cannot be blank.']],
+            ],
+            [
+                'query' => ['offering_id' => $this->targetOfferingId, 'resource_id' => 'invalid'],
+                'errors' => [['field' => 'resource_id', 'message' => 'Resource ID must be an integer.']],
+            ],
+            [
+                'query' => ['offering_id' => $this->targetOfferingId],
+                'errors' => [['field' => 'resource_id', 'message' => 'Resource ID cannot be blank.']],
+            ],
+        ] as $case) {
             $registryBeforeInvalidGet = $this->publicationRegistryCounts();
-            $this->request($I, 'GET', $path, [], $this->staffToken, $query);
-            Assert::assertSame(201, $this->status, 'Malformed legacy GET values retain their model response.');
-            Assert::assertNotEmpty($I->grabJsonResponse()['errors']);
+            $this->request($I, 'GET', $path, [], $this->staffToken, $case['query']);
+            Assert::assertSame(422, $this->status);
+            Assert::assertSame($case['errors'], $I->grabJsonResponse());
             Assert::assertSame($registryBeforeInvalidGet, $this->publicationRegistryCounts());
         }
 

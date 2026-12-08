@@ -15,6 +15,7 @@ use app\components\Roles;
 use app\filters\RoleAccessFilter;
 use app\services\PublicResourceFields;
 use app\services\CourseResourceOrderService;
+use app\services\FailureReference;
 use app\services\ItemContention;
 use app\services\ResourceReuseService;
 
@@ -243,9 +244,13 @@ class OfferingLinkController extends ActiveController
                 (int)$offering->offering_id,
                 $body['resources']
             );
+        } catch (ItemContention $e) {
+            throw $e;
         } catch (\Exception $e) {
-            $previous = $e instanceof \app\services\PublicationDestinationRestartRequired ? $e->getPrevious() : null;
-            throw new BadRequestHttpException($previous ? $previous->getMessage() : $e->getMessage());
+            $reference = FailureReference::generate();
+            $detail = get_class($e) . ': ' . str_replace(["\r", "\n"], ' ', $e->getMessage());
+            Yii::error('Resource order update failed. reference=' . $reference . ' detail=' . $detail, __METHOD__);
+            throw new BadRequestHttpException('Unable to update resource order. Reference: ' . $reference);
         }
     }
 

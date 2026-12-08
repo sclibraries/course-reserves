@@ -148,7 +148,12 @@ class Api119A6ResourceOwnersCest extends BaseFunctionalCest
                 'offering_id' => $this->offeringId,
                 'resource_id' => $resourceId,
             ]);
-            $I->seeResponseCodeIs(201);
+            $response = $I->grabJsonResponse();
+            Assert::assertSame(
+                201,
+                (int)Yii::$app->response->statusCode,
+                'Reuse response: ' . json_encode($response)
+            );
             Assert::assertSame(2, $probe->injected);
             Assert::assertSame(1, (int)Yii::$app->db->createCommand(
                 'SELECT COUNT(*) FROM course_resources WHERE offering_id = :offering AND resource_id = :resource',

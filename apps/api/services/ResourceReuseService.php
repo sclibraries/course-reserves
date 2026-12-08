@@ -113,7 +113,7 @@ class ResourceReuseService
                 $model->addError('offering_id', $isInteger
                     ? 'Course Offering ID is invalid.' : 'Course Offering ID must be an integer.');
             }
-            return ['status' => 201, 'body' => $model];
+            return ['status' => 422, 'body' => $model];
         }
 
         return $this->insertAssociation($offeringId, $resourceId, $attributes, true);
@@ -122,8 +122,16 @@ class ResourceReuseService
     private function insertAssociation($offeringId, $resourceId, array $attributes, $legacy)
     {
         $attempt = 0;
+        $modelValidated = false;
         try {
-            return Transactional::retrying(function () use ($offeringId, $resourceId, $attributes, $legacy, &$attempt) {
+            return Transactional::retrying(function () use (
+                $offeringId,
+                $resourceId,
+                $attributes,
+                $legacy,
+                &$attempt,
+                &$modelValidated
+            ) {
                 $model = new CourseResources($attributes);
                 $attempt++;
                 $this->probe->checkpoint('attempt_started', $attempt);
@@ -138,14 +146,14 @@ class ResourceReuseService
                     if ($legacy) {
                         $model->validate(['resource_id', 'order']);
                         $model->addError('offering_id', 'Course Offering ID is invalid.');
-                        return ['status' => 201, 'body' => $model];
+                        return ['status' => 422, 'body' => $model];
                     }
                     throw new NotFoundHttpException('Course offering not found.');
                 }
                 if ($resourceId === null && $legacy) {
                     $model->validate(['resource_id', 'order']);
                     if ($model->hasErrors()) {
-                        return ['status' => 201, 'body' => $model];
+                        return ['status' => 422, 'body' => $model];
                     }
                     throw new NotFoundHttpException('Resource not found.');
                 }
@@ -168,11 +176,15 @@ class ResourceReuseService
                     return $this->errorResult(409, 'Already on this course');
                 }
 
-                if (!$legacy && !$model->validate([
-                    'order', 'start_visibility', 'end_visibility', 'use_resource_visibility',
-                    'primary_link_start_visibility', 'primary_link_end_visibility', 'use_primary_link_visibility',
-                ])) {
-                    return $this->errorResult(422, 'Please correct the highlighted fields.', $model->errors);
+                if (!$legacy && !$modelValidated) {
+                    if (!$model->validate([
+                        'order', 'start_visibility', 'end_visibility', 'use_resource_visibility',
+                        'primary_link_start_visibility', 'primary_link_end_visibility', 'use_primary_link_visibility',
+                    ])) {
+                        return $this->errorResult(422, 'Please correct the highlighted fields.', $model->errors);
+                    }
+                    // These are immutable request fields; validate once, then replay only the locked write path.
+                    $modelValidated = true;
                 }
                 if (!$model->save(false)) {
                     if ($model->hasErrors()) {
