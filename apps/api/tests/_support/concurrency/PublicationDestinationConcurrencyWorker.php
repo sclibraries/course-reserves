@@ -331,6 +331,28 @@ function runConcurrencyOperation($operation, array $request, $db, &$attempt)
                 'resource_id' => $request['resource_id'],
             ]);
         },
+        'physical_upsert' => function () use ($db, $probe, $request, &$attempt) {
+            $lock = new Api116B3c1cPhysicalUpsertLock($probe);
+            $physicalRegistry = new PublicationDestinationRegistry($db, $lock, null, $probe);
+            $result = (new \app\services\PhysicalResourceReferenceMutationService(
+                $lock,
+                null,
+                $physicalRegistry,
+                null,
+                $db
+            ))->mutate(
+                $request['offering_id'],
+                [$request['data']],
+                \app\services\PhysicalResourceReferenceMutationService::MODE_UPSERT
+            )[0];
+            $probe->checkpoint('committed', $attempt);
+            if ($result['errors']) {
+                return ['status' => 400, 'body' => ['errors' => $result['errors']]];
+            }
+            return ['status' => 200, 'body' => [
+                'reference_id' => (int)$result['reference']->reference_id,
+            ]];
+        },
     ];
     if (!isset($operations[$operation])) {
         throw new \RuntimeException('Unknown concurrency worker operation: ' . $operation);

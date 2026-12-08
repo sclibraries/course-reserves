@@ -5,11 +5,12 @@ namespace app\services;
 use Yii;
 use yii\db\ActiveRecord;
 use yii\validators\ExistValidator;
+use yii\validators\UniqueValidator;
 
 /** Runs model validators while checking foreign keys with current locking reads. */
 class ResourceMutationValidator
 {
-    public function validate(ActiveRecord $model, array $skipExistenceAttributes = [])
+    public function validate(ActiveRecord $model, array $skipExistenceAttributes = [], $skipUnique = false)
     {
         $model->clearErrors();
         if (!$model->beforeValidate()) {
@@ -22,6 +23,8 @@ class ResourceMutationValidator
                 if ($attributes) {
                     $this->validateExistence($model, $validator, $attributes);
                 }
+            } elseif ($skipUnique && $validator instanceof UniqueValidator) {
+                continue;
             } else {
                 $validator->validateAttributes($model);
             }

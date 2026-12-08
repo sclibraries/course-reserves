@@ -79,23 +79,16 @@ class PhysicalResourceController extends Controller
             $data['offering_id'] = $offeringId;
         }
         $mutations = new PhysicalResourceReferenceMutationService();
-        $updated = $offeringId === null ? null : $mutations->mutate($offeringId, [$data])[0];
-        if ($updated !== null) {
-            if ($updated['errors']) {
-                Yii::$app->response->statusCode = 400;
-                return ['errors' => $updated['errors']];
-            }
-            return $this->staffReference($updated['reference']);
+        if ($offeringId === null) {
+            Yii::$app->response->statusCode = 400;
+            return ['errors' => $mutations->invalidOfferingErrors($data)];
         }
-        $reference = new PhysicalResourceReferences();
-        $mutations->setMetadata($reference, $data);
-        $mutations->setIdentityForExternalId($reference, $data['external_resource_id']);
-
-        if ($reference->save()) {
-            return $this->staffReference($reference);
+        $result = $mutations->mutate($offeringId, [$data], PhysicalResourceReferenceMutationService::MODE_UPSERT)[0];
+        if ($result['errors']) {
+            Yii::$app->response->statusCode = 400;
+            return ['errors' => $result['errors']];
         }
-        Yii::$app->response->statusCode = 400;
-        return ['errors' => $reference->errors];
+        return $this->staffReference($result['reference']);
     }
 
     public function actionGetReferences($offering_id)
@@ -134,7 +127,7 @@ class PhysicalResourceController extends Controller
         }
 
         $mutations = new PhysicalResourceReferenceMutationService();
-        $mutations->mutate($offeringId, $resources, true);
+        $mutations->mutate($offeringId, $resources, PhysicalResourceReferenceMutationService::MODE_REORDER);
         return ['success' => true];
     }
 

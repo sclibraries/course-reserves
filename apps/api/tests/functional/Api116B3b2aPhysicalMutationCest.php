@@ -10,10 +10,12 @@ class Api116B3b2aPhysicalMutationCest extends Api116ADestinationRegistryTestBase
 {
     private $restore;
     private $originalCommandClass;
+    private $upsertExternalIds = [];
 
     public function _before(FunctionalTester $I)
     {
         $this->restore = Api116B1CommittedConnection::swap();
+        $this->upsertExternalIds = [];
         Api119A3MutationCommand::clearConfiguration();
         parent::_before($I);
     }
@@ -25,6 +27,13 @@ class Api116B3b2aPhysicalMutationCest extends Api116ADestinationRegistryTestBase
             \Yii::$app->db->commandClass = $this->originalCommandClass;
         }
         try {
+            if ($this->upsertExternalIds) {
+                \Yii::$app->db->createCommand()->delete('physical_resource_references', [
+                    'and',
+                    ['offering_id' => $this->offering],
+                    ['external_resource_id' => $this->upsertExternalIds],
+                ])->execute();
+            }
             parent::_after($I);
         } finally {
             call_user_func($this->restore);
@@ -170,6 +179,118 @@ class Api116B3b2aPhysicalMutationCest extends Api116ADestinationRegistryTestBase
         ], array_intersect_key($snapshot, array_flip(['display_name', 'updated_at'])));
     }
 
+    public function physicalUpsertKeepsCreateResponseAndWritesNoPublicationRows(FunctionalTester $I)
+    {
+        $externalId = 'test-api116b3c1c-' . substr(md5(uniqid('', true)), 0, 10);
+        $this->upsertExternalIds[] = $externalId;
+        $before = $this->publicationCounts();
+        $this->request($I, 'POST', 'physical-resource/create-or-update-reference', [
+            'external_resource_id' => $externalId,
+            'resource_type' => 'physical',
+            'display_name' => 'Synthetic physical upsert response',
+            'offering_id' => $this->offering,
+            'order' => 11,
+        ]);
+        $I->seeResponseCodeIs(200);
+        $created = $this->response($I);
+        foreach ([
+            'reference_id', 'external_resource_id', 'resource_type', 'display_name', 'offering_id',
+            'folder_id', 'order', 'created_at', 'updated_at', 'folio_instance_id', 'legacy_identifier',
+            'legacy_identifier_type', 'identity_status',
+        ] as $field) {
+            Assert::assertArrayHasKey($field, $created, $field . ' remains in the staff response.');
+        }
+        Assert::assertSame($externalId, $created['external_resource_id']);
+        Assert::assertSame('physical', $created['resource_type']);
+        Assert::assertSame('Synthetic physical upsert response', $created['display_name']);
+        Assert::assertSame(11, (int)$created['order']);
+        Assert::assertSame('unverified', $created['identity_status']);
+        Assert::assertNull($created['folio_instance_id']);
+        Assert::assertSame($externalId, $created['legacy_identifier']);
+        Assert::assertSame((int)$this->offering, (int)$created['offering_id']);
+        $referenceId = (int)$created['reference_id'];
+        Assert::assertSame(1, $this->physicalCount($externalId));
+        Assert::assertSame(0, (int)\Yii::$app->db->createCommand(
+            'SELECT COUNT(*) FROM publication_destinations WHERE physical_reference_id = :id',
+            [':id' => $referenceId]
+        )->queryScalar());
+        Assert::assertSame($before, $this->publicationCounts());
+    }
+
+    public function physicalUpsertRetriesInsertDeadlocksAndExhaustsAsContention(FunctionalTester $I)
+    {
+        $db = \Yii::$app->db;
+        $this->originalCommandClass = $db->commandClass;
+        $db->commandClass = Api119A3MutationCommand::class;
+        $observer = Api116B1CommittedConnection::unforced($db);
+        $observer->open();
+        $pattern = '/INSERT INTO `?physical_resource_references`?/i';
+        try {
+            $externalId = 'test-api116b3c1c-retry-' . substr(md5(uniqid('', true)), 0, 8);
+            $this->upsertExternalIds[] = $externalId;
+            $visibleAfterRollback = [];
+            Api119A3MutationCommand::failNext($pattern, 1, function () use (
+                $observer,
+                $externalId,
+                &$visibleAfterRollback
+            ) {
+                $visibleAfterRollback[] = (int)$observer->createCommand(
+                    'SELECT COUNT(*) FROM physical_resource_references '
+                    . 'WHERE external_resource_id = :id AND offering_id = :offering',
+                    [':id' => $externalId, ':offering' => $this->offering]
+                )->queryScalar();
+            });
+            $this->request($I, 'POST', 'physical-resource/create-or-update-reference', [
+                'external_resource_id' => $externalId,
+                'resource_type' => 'physical',
+                'display_name' => 'Synthetic retry recovery',
+                'offering_id' => $this->offering,
+            ]);
+            $I->seeResponseCodeIs(200);
+            Assert::assertSame([0], $visibleAfterRollback, 'The failed insert must roll back before retry.');
+            Assert::assertSame(1, Api119A3MutationCommand::matches());
+            Assert::assertSame(1, $this->physicalCount($externalId));
+            $inserts = array_filter(Api119A3MutationCommand::queries(), function ($sql) {
+                return preg_match('/^INSERT INTO `?physical_resource_references`?/i', $sql);
+            });
+            Assert::assertCount(2, $inserts, 'The outer upsert must issue its insert again.');
+            Api119A3MutationCommand::clearConfiguration();
+
+            $externalId = 'test-api116b3c1c-exhaust-' . substr(md5(uniqid('', true)), 0, 8);
+            $this->upsertExternalIds[] = $externalId;
+            $visibleAfterRollback = [];
+            Api119A3MutationCommand::failNext($pattern, 3, function () use (
+                $observer,
+                $externalId,
+                &$visibleAfterRollback
+            ) {
+                $visibleAfterRollback[] = (int)$observer->createCommand(
+                    'SELECT COUNT(*) FROM physical_resource_references '
+                    . 'WHERE external_resource_id = :id AND offering_id = :offering',
+                    [':id' => $externalId, ':offering' => $this->offering]
+                )->queryScalar();
+            });
+            $this->request($I, 'POST', 'physical-resource/create-or-update-reference', [
+                'external_resource_id' => $externalId,
+                'resource_type' => 'physical',
+                'display_name' => 'Synthetic exhausted retry',
+                'offering_id' => $this->offering,
+            ]);
+            $I->seeResponseCodeIs(409);
+            $body = $this->response($I);
+            Assert::assertSame(['error_code', 'reference'], array_keys($body));
+            Assert::assertSame('item_contention', $body['error_code']);
+            Assert::assertRegExp('/^[A-HJ-NP-Z2-9]{6}$/', $body['reference']);
+            Assert::assertSame([0, 0, 0], $visibleAfterRollback);
+            Assert::assertSame(3, Api119A3MutationCommand::matches());
+            Assert::assertSame(0, $this->physicalCount($externalId));
+        } finally {
+            Api119A3MutationCommand::clearConfiguration();
+            $db->commandClass = $this->originalCommandClass;
+            $observer->close();
+        }
+    }
+
     public function physicalReorderReplaysTheWholeWriteAfterAttachmentDeadlock(FunctionalTester $I)
     {
         $entry = $this->attachedPhysical('retry', null);
@@ -258,5 +379,18 @@ class Api116B3b2aPhysicalMutationCest extends Api116ADestinationRegistryTestBase
         \Yii::$app->db->createCommand()->update('publication_attachments', [
             'attached_snapshot_json' => json_encode($snapshot, JSON_UNESCAPED_SLASHES),
         ], ['id' => $attachment['id']])->execute();
+    }
+
+    private function publicationCounts()
+    {
+        $counts = [];
+        foreach ([
+            'publication_destinations', 'publication_attachments', 'submission_publication_state', 'workflow_events',
+        ] as $table) {
+            $counts[$table] = (int)\Yii::$app->db->createCommand(
+                'SELECT COUNT(*) FROM ' . $table
+            )->queryScalar();
+        }
+        return $counts;
     }
 }

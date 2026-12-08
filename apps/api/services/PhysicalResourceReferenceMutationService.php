@@ -6,14 +6,18 @@ use Yii;
 use app\models\PhysicalResourceReferences;
 use yii\web\ServerErrorHttpException;
 
-/** Updates physical references under an offering lock and refreshes existing destinations. */
+/** Mutates physical references under an offering lock and refreshes existing destinations. */
 class PhysicalResourceReferenceMutationService
 {
+    const MODE_UPSERT = 'upsert';
+    const MODE_REORDER = 'reorder';
+
     private $db;
     private $destinationLocks;
     private $destinationLookup;
     private $registry;
     private $identity;
+    private $validator;
 
     public function __construct(
         $destinationLocks = null,
@@ -27,41 +31,59 @@ class PhysicalResourceReferenceMutationService
         $this->destinationLookup = $destinationLookup ?: new PublicationDestinationLookup($this->db);
         $this->registry = $registry ?: new PublicationDestinationRegistry($this->db, $this->destinationLocks);
         $this->identity = $identity ?: new PhysicalResourceReferenceIdentity();
+        $this->validator = new ResourceMutationValidator();
     }
 
-    /** One transaction and one request-ordered pass; missing rows insert only when requested. */
-    public function mutate($offeringId, array $resources, $createMissing = false)
+    /** One transaction and one request-ordered pass for an upsert or reorder. */
+    public function mutate($offeringId, array $resources, $mode)
     {
         if (!$resources) {
             return [];
         }
+        if (!in_array($mode, [self::MODE_UPSERT, self::MODE_REORDER], true)) {
+            throw new \InvalidArgumentException('Unknown physical reference mutation mode.');
+        }
 
-        return Transactional::retrying(function () use ($offeringId, $resources, $createMissing) {
+        return Transactional::retrying(function () use ($offeringId, $resources, $mode) {
             $this->destinationLocks->lock(['offering_ids' => [$offeringId]]);
             $results = [];
             foreach ($resources as $data) {
                 $externalId = $data['external_resource_id'];
                 $reference = $this->referenceByKey($externalId, $offeringId);
                 if (!$reference) {
-                    if (!$createMissing) {
+                    if ($mode === self::MODE_REORDER) {
+                        $reference = new PhysicalResourceReferences([
+                            'external_resource_id' => $externalId,
+                            'offering_id' => $offeringId,
+                            'display_name' => $data['display_name'] ?? '',
+                        ]);
+                        $this->setIdentityForExternalId($reference, $externalId);
+                        $reference->order = $data['order'];
+                        if (!$this->validator->validate($reference, [], true)) {
+                            $this->fail($reference, 'Failed to update resource order.');
+                        }
+                        if (!$reference->save(false)) {
+                            $this->fail($reference, 'Failed to update resource order.');
+                        }
                         $results[] = null;
                         continue;
                     }
-                    $reference = new PhysicalResourceReferences([
-                        'external_resource_id' => $externalId,
-                        'offering_id' => $offeringId,
-                        'display_name' => $data['display_name'] ?? '',
-                    ]);
+
+                    $reference = new PhysicalResourceReferences();
+                    $this->setMetadata($reference, $data);
                     $this->setIdentityForExternalId($reference, $externalId);
-                    $reference->order = $data['order'];
-                    if (!$reference->save()) {
-                        $this->fail($reference, 'Failed to update resource order.');
+                    if (!$this->validator->validate($reference, [], true)) {
+                        $results[] = ['reference' => $reference, 'errors' => $reference->errors];
+                        continue;
                     }
-                    $results[] = null;
+                    if (!$reference->save(false)) {
+                        $this->fail($reference, 'Failed to create physical resource reference.');
+                    }
+                    $results[] = ['reference' => $reference, 'errors' => []];
                     continue;
                 }
 
-                if ($createMissing) {
+                if ($mode === self::MODE_REORDER) {
                     $reference->order = $data['order'];
                     if (!$reference->validate(['order'])) {
                         $this->fail($reference, 'Failed to update resource order.');
@@ -83,7 +105,7 @@ class PhysicalResourceReferenceMutationService
                 }
                 $this->registry->refresh($destinationIds);
 
-                if ($createMissing) {
+                if ($mode === self::MODE_REORDER) {
                     $results[] = ['reference' => $reference, 'errors' => []];
                     continue;
                 }
@@ -104,6 +126,18 @@ class PhysicalResourceReferenceMutationService
                 $reference->$field = $data[$field];
             }
         }
+    }
+
+    public function invalidOfferingErrors(array $data)
+    {
+        $reference = new PhysicalResourceReferences();
+        $this->setMetadata($reference, $data);
+        $this->setIdentityForExternalId($reference, $data['external_resource_id']);
+        $reference->validate();
+        if (!$reference->hasErrors()) {
+            $reference->addError('offering_id', 'Offering ID is invalid.');
+        }
+        return $reference->errors;
     }
 
     public function setIdentityForExternalId(PhysicalResourceReferences $reference, $externalId)

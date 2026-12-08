@@ -145,3 +145,24 @@ class PublicationDestinationConcurrencyWorkerOps
         }
     }
 }
+
+/** Emits the course-lock phases for the physical upsert while delegating its real lock query. */
+class Api116B3c1cPhysicalUpsertLock extends \app\services\PublicationDestinationLock
+{
+    private $probe;
+    private $attempt = 0;
+
+    public function __construct($probe)
+    {
+        $this->probe = $probe;
+    }
+
+    public function lock(array $affectedIds)
+    {
+        $attempt = ++$this->attempt;
+        $this->probe->checkpoint('attempt_started', $attempt);
+        $this->probe->checkpoint('discovered', $attempt);
+        parent::lock($affectedIds);
+        $this->probe->checkpoint('locked', $attempt);
+    }
+}
