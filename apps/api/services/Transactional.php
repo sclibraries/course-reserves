@@ -36,7 +36,7 @@ class Transactional
                 } finally {
                     $notifications->discardSince($checkpoint);
                 }
-                if (!self::isDeadlock($exception) && !self::isAssociationChange($exception)) {
+                if (!self::isReplayable($exception)) {
                     throw $exception;
                 }
                 if ($attempt < 3) {
@@ -124,20 +124,29 @@ class Transactional
         }
     }
 
-    private static function isDeadlock(?\Throwable $exception)
+    private static function isReplayable(\Throwable $exception)
     {
-        for (; $exception !== null; $exception = $exception->getPrevious()) {
-            if (self::mysqlCode($exception) === 1213) {
+        if (self::isDeadlock($exception)) {
+            return true;
+        }
+        for ($current = $exception; $current !== null; $current = $current->getPrevious()) {
+            if ($current instanceof ItemAssociationChanged) {
                 return true;
+            }
+            if ($current instanceof PublicationDestinationRestartRequired) {
+                $cause = $current->getPrevious();
+                if ($cause !== null && self::mysqlCode($cause) === 1062) {
+                    return true;
+                }
             }
         }
         return false;
     }
 
-    private static function isAssociationChange(?\Throwable $exception)
+    private static function isDeadlock(?\Throwable $exception)
     {
         for (; $exception !== null; $exception = $exception->getPrevious()) {
-            if ($exception instanceof ItemAssociationChanged) {
+            if (self::mysqlCode($exception) === 1213) {
                 return true;
             }
         }

@@ -5,6 +5,8 @@ require_once __DIR__ . '/../_support/Api116B1CommittedConnection.php';
 use PHPUnit\Framework\Assert;
 use app\services\ItemAssociationChanged;
 use app\services\ItemContention;
+use app\services\PublicationDestinationRestartRequired;
+use app\services\PublicationDestinationTransaction;
 use app\services\Transactional;
 
 class Api119A1RetryingCest extends BaseFunctionalCest
@@ -12,6 +14,7 @@ class Api119A1RetryingCest extends BaseFunctionalCest
     private const FAILURES = [
         1213 => ['40001', 'Serialization failure', 'Deadlock found when trying to get lock; try restarting transaction'],
         1205 => ['HY000', 'General error', 'Lock wait timeout exceeded; try restarting transaction'],
+        1062 => ['23000', 'Integrity constraint violation', "Duplicate entry '7' for key 'uq_pub_dest_course_resource'"],
     ];
 
     private $restore;
@@ -79,6 +82,26 @@ class Api119A1RetryingCest extends BaseFunctionalCest
         Assert::assertSame(3, $attempts);
         Assert::assertSame([['attempt' => 3, 'rows' => [$this->prefix . '-attempt-3']]], $notifications);
         Assert::assertSame([$this->prefix . '-attempt-3'], $this->courseNames());
+        Assert::assertSame(0, Api116B1CommittedConnection::level());
+    }
+
+    public function testNestedRegistryDuplicateRestartsTheOutermostRetryingWrite(FunctionalTester $I)
+    {
+        $attempts = 0;
+        $result = Transactional::retrying(function () use (&$attempts) {
+            $attempt = ++$attempts;
+            $this->insertCourse('-registry-' . $attempt);
+            return PublicationDestinationTransaction::run(function () use ($attempt) {
+                if ($attempt === 1) {
+                    throw $this->failure(1062);
+                }
+                return 'committed';
+            });
+        });
+
+        Assert::assertSame('committed', $result);
+        Assert::assertSame(2, $attempts);
+        Assert::assertSame([$this->prefix . '-registry-2'], $this->courseNames());
         Assert::assertSame(0, Api116B1CommittedConnection::level());
     }
 
@@ -200,6 +223,40 @@ class Api119A1RetryingCest extends BaseFunctionalCest
         Assert::assertSame([], $this->courseNames());
         Assert::assertSame(0, Api116B1CommittedConnection::level());
 
+        $attempts = 0;
+        try {
+            Transactional::retrying(function () use (&$attempts) {
+                $attempts++;
+                $this->insertCourse('-nested-timeout');
+                return PublicationDestinationTransaction::run(function () {
+                    throw $this->failure(1205);
+                });
+            });
+            Assert::fail('A nested lock wait timeout must not replay the caller.');
+        } catch (PublicationDestinationRestartRequired $exception) {
+            Assert::assertSame(1205, (int)$exception->getPrevious()->errorInfo[1]);
+        }
+        Assert::assertSame(1, $attempts);
+        Assert::assertSame([], $this->courseNames());
+        Assert::assertSame(0, Api116B1CommittedConnection::level());
+
+        $attempts = 0;
+        try {
+            Transactional::retrying(function () use (&$attempts) {
+                $attempts++;
+                $this->insertCourse('-ordinary-duplicate');
+                return PublicationDestinationTransaction::run(function () {
+                    throw $this->failure(1062, "Duplicate entry '7' for key 'course_id'");
+                });
+            });
+            Assert::fail('An ordinary course-resource pair duplicate must not replay the caller.');
+        } catch (\yii\db\IntegrityException $exception) {
+            Assert::assertSame(1062, (int)$exception->errorInfo[1]);
+        }
+        Assert::assertSame(1, $attempts);
+        Assert::assertSame([], $this->courseNames());
+        Assert::assertSame(0, Api116B1CommittedConnection::level());
+
         $nested = new ItemAssociationChanged('A nested retry owner must rethrow.');
         $attempts = 0;
         try {
@@ -295,9 +352,10 @@ class Api119A1RetryingCest extends BaseFunctionalCest
         return $this->failure(1213);
     }
 
-    private function failure($code)
+    private function failure($code, $text = null)
     {
-        list($state, $class, $text) = self::FAILURES[$code];
+        list($state, $class, $defaultText) = self::FAILURES[$code];
+        $text = $text === null ? $defaultText : $text;
         $pdo = new \PDOException('SQLSTATE[' . $state . ']: ' . $class . ': ' . $code . ' ' . $text);
         $pdo->errorInfo = [$state, $code, $text];
         return \Yii::$app->db->getSchema()->convertException($pdo, 'UPDATE courses SET course_name = course_name');

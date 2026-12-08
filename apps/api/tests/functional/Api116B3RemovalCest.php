@@ -2,6 +2,8 @@
 
 use PHPUnit\Framework\Assert;
 use app\services\CourseResourceRemovalService;
+use app\services\ItemContention;
+use app\services\PhysicalReferenceCleanupService;
 use app\services\PublicationDestinationRegistry;
 
 /** Covers staff destination removal, publication reset, rollback and course-delete protection. */
@@ -92,6 +94,29 @@ class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
             Assert::assertNotNull($this->destinationRow($destinationId)['retired_at']);
             $this->assertReset($item, $before, $itemBefore, $runBefore);
             Assert::assertNotSame(0, $runId);
+        }
+    }
+
+    public function testPhysicalCleanupPassesItemContentionToTheApiErrorHandler(FunctionalTester $I)
+    {
+        \Yii::$container->set(PhysicalReferenceCleanupService::class, function () {
+            return new class {
+                public function cleanup($offeringId, array $ids, array $actor)
+                {
+                    throw new ItemContention('A2B3C4');
+                }
+            };
+        });
+        try {
+            $this->request($I, 'POST', 'physical-resource/cleanup-references', [
+                'offering_id' => $this->offering, 'folio_resource_ids' => ['999116001'],
+            ]);
+            $I->seeResponseCodeIs(409);
+            Assert::assertSame([
+                'error_code' => 'item_contention', 'reference' => 'A2B3C4',
+            ], $this->response($I));
+        } finally {
+            \Yii::$container->clear(PhysicalReferenceCleanupService::class);
         }
     }
 

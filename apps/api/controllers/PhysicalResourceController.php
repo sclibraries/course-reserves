@@ -10,6 +10,7 @@ use app\models\CourseOfferings;
 use app\models\PhysicalResourceReferences;
 use app\services\PhysicalResourceReferenceMutationService;
 use app\services\PhysicalReferenceCleanupService;
+use app\services\ItemContention;
 use app\services\PublicResourceFields;
 use app\services\PublicationDestinationLock;
 use yii\filters\Cors;
@@ -161,6 +162,8 @@ class PhysicalResourceController extends Controller
                 'deleted_count' => $deletedCount,
             ];
         } catch (BadRequestHttpException $exception) {
+            throw $exception;
+        } catch (ItemContention $exception) {
             throw $exception;
         } catch (\Throwable $exception) {
             Yii::error('Failed to cleanup physical resource references: ' . $exception->getMessage());
