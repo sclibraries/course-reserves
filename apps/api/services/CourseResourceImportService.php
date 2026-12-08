@@ -3,8 +3,9 @@
 namespace app\services;
 
 use Yii;
+use yii\helpers\Console;
 
-/** Imports resources and their course offerings as one replayable batch. */
+/** Imports resources in offering, course, resource, material type, then pair lock order. */
 class CourseResourceImportService
 {
     private $probe;
@@ -17,34 +18,35 @@ class CourseResourceImportService
     public function import(array $rows)
     {
         $attempt = 0;
-        return Transactional::retrying(function () use ($rows, &$attempt) {
-            $attempt++;
-            $this->probe->checkpoint('attempt_started', $attempt);
-            $discovered = $this->discoverMembership($rows);
-            $offeringIds = [];
-            foreach ($discovered as $membership) {
-                if ($membership !== null) {
-                    $offeringIds = array_merge($offeringIds, $membership['offering_ids']);
+        try {
+            return Transactional::retrying(function () use ($rows, &$attempt) {
+                $attempt++;
+                $this->probe->checkpoint('attempt_started', $attempt);
+                $discovered = $this->discoverMembership($rows);
+                $resources = $this->discoverResources($rows);
+                $offeringIds = [];
+                foreach ($discovered as $membership) {
+                    if ($membership !== null) {
+                        $offeringIds = array_merge($offeringIds, $membership['offering_ids']);
+                    }
                 }
-            }
-            $offeringIds = PublicationDestinationLock::ids($offeringIds);
-            $this->probe->checkpoint('discovered', $attempt, ['offering_ids' => $offeringIds]);
-            (new PublicationDestinationLock())->lock(['offering_ids' => $offeringIds]);
-            $this->probe->checkpoint('locked', $attempt, ['offering_ids' => $offeringIds]);
-            $membership = $this->lockAndVerifyMembership($discovered);
+                $offeringIds = PublicationDestinationLock::ids($offeringIds);
+                $this->probe->checkpoint('discovered', $attempt, ['offering_ids' => $offeringIds]);
+                (new PublicationDestinationLock())->lock(['offering_ids' => $offeringIds]);
+                $this->probe->checkpoint('locked', $attempt, ['offering_ids' => $offeringIds]);
+                $membership = $this->lockAndVerifyMembership($discovered);
+                $resourceIds = $this->lockAndVerifyResources($resources);
 
-            $lines = [];
-            $processed = 0;
-            $linked = 0;
-            $notLinked = 0;
-            foreach ($rows as $row) {
-                $lines[] = ["\nProcessing resource [{$processed}]: {$row['name']}\n", \yii\helpers\Console::FG_YELLOW];
-                $resource = $this->findResource($row['legacy_resource_id']);
-                if ($resource) {
-                    $resourceId = (int)$resource['resource_id'];
-                    $lines[] = ["  Resource already exists (ID: {$resourceId})\n", \yii\helpers\Console::FG_BLUE];
-                } else {
-                    $materialTypeId = $this->materialTypeId($row['type'], $lines);
+                $rowLines = [];
+                foreach ($rows as $index => $row) {
+                    $rowLines[$index] = [["\nProcessing resource [{$index}]: {$row['name']}\n", Console::FG_YELLOW]];
+                    $key = $this->membershipKey($row['legacy_resource_id']);
+                    if ($resourceIds[$key] !== null) {
+                        $resourceId = $resourceIds[$key];
+                        $rowLines[$index][] = ["  Resource already exists (ID: {$resourceId})\n", Console::FG_BLUE];
+                        continue;
+                    }
+                    $materialTypeId = $this->materialTypeId($row['type'], $rowLines[$index]);
                     Yii::$app->db->createCommand()->insert('resources', [
                         'legacy_resource_id' => $row['legacy_resource_id'],
                         'name' => $this->sanitizeText($row['name']),
@@ -54,62 +56,77 @@ class CourseResourceImportService
                         'material_type_id' => $materialTypeId,
                     ])->execute();
                     $resourceId = (int)Yii::$app->db->getLastInsertID();
-                    $lines[] = ["  Created resource (ID: {$resourceId})\n", \yii\helpers\Console::FG_GREEN];
+                    $resourceIds[$key] = $resourceId;
+                    $rowLines[$index][] = ["  Created resource (ID: {$resourceId})\n", Console::FG_GREEN];
                 }
 
-                foreach ($row['course_ids'] as $legacyCourseId) {
-                    $course = $membership[$this->membershipKey($legacyCourseId)];
-                    if ($course === null) {
-                        $lines[] = ["  No course found with legacy ID: {$legacyCourseId}\n",
-                            \yii\helpers\Console::FG_RED];
-                        $notLinked++;
-                        continue;
-                    }
-                    if (!$course['offering_ids']) {
-                        $courseId = $course['course_id'];
-                        $lines[] = ["  No offerings found for course ID: {$courseId} (legacy ID: {$legacyCourseId})\n",
-                            \yii\helpers\Console::FG_YELLOW];
-                        $notLinked++;
-                        continue;
-                    }
-                    foreach ($course['offering_ids'] as $offeringId) {
-                        $existingLink = Yii::$app->db->createCommand(
-                            'SELECT course_resource_id FROM course_resources '
-                            . 'WHERE offering_id = :offeringId AND resource_id = :resourceId FOR UPDATE',
-                            [':offeringId' => $offeringId, ':resourceId' => $resourceId]
-                        )->queryOne();
-                        if ($existingLink) {
-                            $lines[] = ["  Resource already linked to offering ID: {$offeringId}\n",
-                                \yii\helpers\Console::FG_BLUE];
+                $lines = [];
+                $linked = 0;
+                $notLinked = 0;
+                foreach ($rows as $index => $row) {
+                    $resourceId = $resourceIds[$this->membershipKey($row['legacy_resource_id'])];
+                    foreach ($row['course_ids'] as $legacyCourseId) {
+                        $course = $membership[$this->membershipKey($legacyCourseId)];
+                        if ($course === null) {
+                            $rowLines[$index][] = ["  No course found with legacy ID: {$legacyCourseId}\n",
+                                Console::FG_RED];
+                            $notLinked++;
                             continue;
                         }
-                        Yii::$app->db->createCommand()->insert('course_resources', [
-                            'offering_id' => $offeringId,
-                            'resource_id' => $resourceId,
-                        ])->execute();
-                        $linked++;
-                        $lines[] = ["  Linked resource to course offering ID: {$offeringId}\n",
-                            \yii\helpers\Console::FG_GREEN];
-                        $this->probe->checkpoint('link_inserted', $attempt, [
-                            'offering_id' => $offeringId,
-                            'resource_id' => $resourceId,
-                        ]);
+                        if (!$course['offering_ids']) {
+                            $courseId = $course['course_id'];
+                            $rowLines[$index][] = ["  No offerings found for course ID: {$courseId} "
+                                . "(legacy ID: {$legacyCourseId})\n", Console::FG_YELLOW];
+                            $notLinked++;
+                            continue;
+                        }
+                        foreach ($course['offering_ids'] as $offeringId) {
+                            $existingLink = Yii::$app->db->createCommand(
+                                'SELECT course_resource_id FROM course_resources '
+                                . 'WHERE offering_id = :offeringId AND resource_id = :resourceId FOR UPDATE',
+                                [':offeringId' => $offeringId, ':resourceId' => $resourceId]
+                            )->queryOne();
+                            if ($existingLink) {
+                                $rowLines[$index][] = ["  Resource already linked to offering ID: {$offeringId}\n",
+                                    Console::FG_BLUE];
+                                continue;
+                            }
+                            Yii::$app->db->createCommand()->insert('course_resources', [
+                                'offering_id' => $offeringId,
+                                'resource_id' => $resourceId,
+                            ])->execute();
+                            $linked++;
+                            $rowLines[$index][] = ["  Linked resource to course offering ID: {$offeringId}\n",
+                                Console::FG_GREEN];
+                            $this->probe->checkpoint('link_inserted', $attempt, [
+                                'offering_id' => $offeringId,
+                                'resource_id' => $resourceId,
+                            ]);
+                        }
                     }
+                    $processed = $index + 1;
+                    if ($processed % 10 === 0) {
+                        $rowLines[$index][] = ["Processed: {$processed} / " . count($rows) . "\n", null];
+                    }
+                    $lines = array_merge($lines, $rowLines[$index]);
                 }
 
-                $processed++;
-                if ($processed % 10 === 0) {
-                    $lines[] = ["Processed: {$processed} / " . count($rows) . "\n", null];
-                }
+                $this->probe->checkpoint('before_commit', $attempt);
+                return [
+                    'lines' => $lines,
+                    'processed' => count($rows),
+                    'linked' => $linked,
+                    'not_linked' => $notLinked,
+                ];
+            });
+        } catch (\Throwable $exception) {
+            if ($attempt === 0 && ($exception instanceof \yii\db\Exception || $exception instanceof \PDOException)) {
+                throw new CourseResourceImportStartException(
+                    'Could not start resource import transaction.', 0, $exception
+                );
             }
-            $this->probe->checkpoint('before_commit', $attempt);
-            return [
-                'lines' => $lines,
-                'processed' => $processed,
-                'linked' => $linked,
-                'not_linked' => $notLinked,
-            ];
-        });
+            throw $exception;
+        }
     }
 
     private function discoverMembership(array $rows)
@@ -136,35 +153,73 @@ class CourseResourceImportService
         }
         return $membership;
     }
+    private function discoverResources(array $rows)
+    {
+        $resources = [];
+        foreach ($rows as $row) {
+            $key = $this->membershipKey($row['legacy_resource_id']);
+            if (array_key_exists($key, $resources)) {
+                continue;
+            }
+            $resource = Yii::$app->db->createCommand(
+                'SELECT resource_id FROM resources WHERE legacy_resource_id = :legacyId',
+                [':legacyId' => $row['legacy_resource_id']]
+            )->queryOne();
+            $resources[$key] = $resource ? (int)$resource['resource_id'] : null;
+        }
+        return $resources;
+    }
 
     private function lockAndVerifyMembership(array $discovered)
     {
         $current = [];
         foreach ($discovered as $key => $known) {
+            if ($known === null) {
+                $current[$key] = null;
+                continue;
+            }
             $legacyCourseId = substr($key, strlen('legacy:'));
             $course = Yii::$app->db->createCommand(
-                'SELECT course_id FROM courses WHERE legacy_course_id = :legacyId FOR UPDATE',
-                [':legacyId' => $legacyCourseId]
+                'SELECT course_id, legacy_course_id FROM courses WHERE course_id = :courseId FOR UPDATE',
+                [':courseId' => $known['course_id']]
             )->queryOne();
-            if (!$course) {
-                $current[$key] = null;
-            } else {
-                $courseId = (int)$course['course_id'];
-                $offerings = Yii::$app->db->createCommand(
-                    'SELECT offering_id FROM course_offerings WHERE course_id = :courseId '
-                    . 'ORDER BY offering_id FOR UPDATE',
-                    [':courseId' => $courseId]
-                )->queryColumn();
-                $current[$key] = [
-                    'course_id' => $courseId,
-                    'offering_ids' => array_map('intval', $offerings),
-                ];
+            if (!$course || (string)$course['legacy_course_id'] !== (string)$legacyCourseId) {
+                throw new ItemAssociationChanged('The course changed during resource import.');
             }
+            $courseId = (int)$course['course_id'];
+            $offerings = Yii::$app->db->createCommand(
+                'SELECT offering_id FROM course_offerings WHERE course_id = :courseId '
+                . 'ORDER BY offering_id FOR UPDATE',
+                [':courseId' => $courseId]
+            )->queryColumn();
+            $current[$key] = [
+                'course_id' => $courseId,
+                'offering_ids' => array_map('intval', $offerings),
+            ];
             if ($current[$key] !== $known) {
                 throw new ItemAssociationChanged('The course offerings changed during resource import.');
             }
         }
         return $current;
+    }
+
+    private function lockAndVerifyResources(array $discovered)
+    {
+        $ids = array_filter($discovered, function ($id) {
+            return $id !== null;
+        });
+        asort($ids, SORT_NUMERIC);
+        foreach ($ids as $key => $resourceId) {
+            $legacyResourceId = substr($key, strlen('legacy:'));
+            $resource = Yii::$app->db->createCommand(
+                'SELECT resource_id, legacy_resource_id FROM resources WHERE resource_id = :resourceId FOR UPDATE',
+                [':resourceId' => $resourceId]
+            )->queryOne();
+            if (!$resource || (string)$resource['legacy_resource_id'] !== (string)$legacyResourceId) {
+                throw new ItemAssociationChanged('The resource changed during resource import.');
+            }
+        }
+        return $discovered;
     }
 
     private function legacyCourseIds(array $rows)
@@ -178,17 +233,9 @@ class CourseResourceImportService
         return array_values(array_unique($ids));
     }
 
-    private function membershipKey($legacyCourseId)
+    private function membershipKey($legacyId)
     {
-        return 'legacy:' . $legacyCourseId;
-    }
-
-    private function findResource($legacyResourceId)
-    {
-        return Yii::$app->db->createCommand(
-            'SELECT resource_id FROM resources WHERE legacy_resource_id = :legacyId FOR UPDATE',
-            [':legacyId' => $legacyResourceId]
-        )->queryOne();
+        return 'legacy:' . $legacyId;
     }
 
     private function materialTypeId($typeString, array &$lines)
@@ -214,7 +261,7 @@ class CourseResourceImportService
             }
         }
         if ($typeToUse) {
-            $lines[] = ["  Mapped '{$typeString}' to existing type '{$typeToUse}'\n", \yii\helpers\Console::FG_BLUE];
+            $lines[] = ["  Mapped '{$typeString}' to existing type '{$typeToUse}'\n", Console::FG_BLUE];
             $materialType = $this->findMaterialType($typeToUse);
             if ($materialType) {
                 return $materialType['material_type_id'];
@@ -224,7 +271,7 @@ class CourseResourceImportService
         if ($materialType) {
             return $materialType['material_type_id'];
         }
-        $lines[] = ["  Creating new material type: '{$typeString}'\n", \yii\helpers\Console::FG_GREEN];
+        $lines[] = ["  Creating new material type: '{$typeString}'\n", Console::FG_GREEN];
         Yii::$app->db->createCommand()->insert('material_types', [
             'name' => $typeString,
             'description' => $typeString,

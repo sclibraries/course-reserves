@@ -486,14 +486,11 @@ public function actionImportResources($file = null)
             if (empty($row[$idColIndex])) {
                 continue;
             }
-            $courseIds = isset($row[$courseIdsColIndex]) ? trim($row[$courseIdsColIndex]) : null;
-            $legacyCourseIds = [];
-            foreach (explode(',', (string)$courseIds) as $legacyCourseId) {
-                $legacyCourseId = trim($legacyCourseId);
-                if (!empty($legacyCourseId)) {
-                    $legacyCourseIds[] = $legacyCourseId;
-                }
+            if (!array_key_exists($nameColIndex, $row)) {
+                throw new \UnexpectedValueException('Malformed CSV row: missing name.');
             }
+            $courseIds = isset($row[$courseIdsColIndex]) ? trim($row[$courseIdsColIndex]) : null;
+            $legacyCourseIds = array_values(array_filter(array_map('trim', explode(',', (string)$courseIds))));
             $rows[] = [
                 'legacy_resource_id' => intval(trim($row[$idColIndex])),
                 'type' => isset($row[$typeColIndex]) ? trim($row[$typeColIndex]) : null,
@@ -507,19 +504,21 @@ public function actionImportResources($file = null)
         fclose($handle);
     } catch (\Throwable $exception) {
         $this->stderr("Error reading resource CSV file: " . $exception->getMessage() . "\n", Console::FG_RED);
-        return ExitCode::IOERR;
+        return $exception instanceof \UnexpectedValueException ? ExitCode::SOFTWARE : ExitCode::IOERR;
     }
 
     $this->stdout("Starting import of " . count($rows) . " resources...\n", Console::FG_GREEN);
     try {
         $result = $this->createResourceImportService()->import($rows);
     } catch (\app\services\ItemContention $exception) {
+        Yii::error(\app\services\CourseResourceImportExceptionLog::message($exception), __METHOD__);
         $this->stderr("Error during resource import: batch rolled back after three contended attempts. reference="
             . $exception->reference . "\n", Console::FG_RED);
         return ExitCode::SOFTWARE;
     } catch (\Throwable $exception) {
         $this->stderr("Error during resource import: " . $exception->getMessage() . "\n", Console::FG_RED);
-        return ExitCode::SOFTWARE;
+        return $exception instanceof \app\services\CourseResourceImportStartException
+            ? ExitCode::IOERR : ExitCode::SOFTWARE;
     }
 
     foreach ($result['lines'] as list($line, $color)) {
