@@ -92,7 +92,12 @@ class Api116B3c3c1LinkRaceCest extends Api116B1ConcurrencyCase
         $courseNumber = $this->prefix . 'RACE-shared-target';
         $listing = $this->listing('shared-target', $courseNumber);
         $firstItem = $this->needsLinkingItem('target-first', $this->offering, $courseNumber);
-        $secondItem = $this->needsLinkingItem('target-second', $this->otherOffering, $courseNumber);
+        $secondItem = $this->needsLinkingItem(
+            'target-second',
+            $this->otherOffering,
+            $courseNumber,
+            $this->prefix . 'faculty-second'
+        );
         $firstActor = ['username' => $this->prefix . 'first-staff', 'role' => 'staff'];
         $secondActor = ['username' => $this->prefix . 'second-staff', 'role' => 'staff'];
 
@@ -130,10 +135,10 @@ class Api116B3c3c1LinkRaceCest extends Api116B1ConcurrencyCase
         $this->assertLinkedWinner($secondItem, $listing, $secondActor);
     }
 
-    private function needsLinkingItem($suffix, $sourceOffering, $courseNumber)
+    private function needsLinkingItem($suffix, $sourceOffering, $courseNumber, $facultyId = null)
     {
         $item = $this->item($suffix, $sourceOffering);
-        \Yii::$app->db->createCommand()->update('faculty_submissions', [
+        $attributes = [
             'course_code' => $courseNumber,
             'term_code' => 'Fall 2027',
             'section' => '01',
@@ -142,7 +147,13 @@ class Api116B3c3c1LinkRaceCest extends Api116B1ConcurrencyCase
             'folio_course_listing_id' => null,
             'linked_at' => null,
             'linked_by' => null,
-        ], ['submission_id' => $item['submission_id']])->execute();
+        ];
+        if ($facultyId !== null) {
+            $attributes['shibboleth_user_id'] = $facultyId;
+        }
+        \Yii::$app->db->createCommand()->update('faculty_submissions', $attributes, [
+            'submission_id' => $item['submission_id'],
+        ])->execute();
         return $item;
     }
 
