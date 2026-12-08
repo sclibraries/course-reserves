@@ -4,7 +4,6 @@ namespace app\services;
 
 use app\models\CourseOfferings;
 use app\models\CourseResources;
-use app\models\Resources;
 use Yii;
 use yii\db\IntegrityException;
 use yii\web\NotFoundHttpException;
@@ -83,38 +82,21 @@ class ResourceReuseService
     /** Preserves the legacy GET's query values and model response while using the same insert path. */
     public function createFromLegacyGet(array $input)
     {
-        $offeringValue = $input['offering_id'] ?? null;
-        $resourceValue = $input['resource_id'] ?? null;
-        $offeringId = PublicationDestinationLock::positiveId($offeringValue);
-        $resourceId = PublicationDestinationLock::positiveId($resourceValue);
         $attributes = [
-            'offering_id' => $offeringValue,
-            'resource_id' => $resourceValue,
-            'order' => 999,
-            'start_visibility' => null,
-            'end_visibility' => null,
-            'use_resource_visibility' => 0,
-            'primary_link_start_visibility' => null,
-            'primary_link_end_visibility' => null,
-            'use_primary_link_visibility' => 0,
+            'offering_id' => $input['offering_id'] ?? null,
+            'resource_id' => $input['resource_id'] ?? null,
         ];
-        if (array_key_exists('order', $input) && $input['order'] !== null) {
+        if (($input['order'] ?? null) !== null) {
             $attributes['order'] = (int)$input['order'];
         }
-
-        if ($offeringId === null) {
-            $model = new CourseResources($attributes);
-            $model->validate(['resource_id', 'order']);
-            if ($offeringValue === null || $offeringValue === '') {
-                $model->addError('offering_id', 'Course Offering ID cannot be blank.');
-            } else {
-                $isInteger = is_int($offeringValue) || (is_string($offeringValue)
-                    && preg_match('/^-?\d+$/', $offeringValue));
-                $model->addError('offering_id', $isInteger
-                    ? 'Course Offering ID is invalid.' : 'Course Offering ID must be an integer.');
-            }
+        $model = new CourseResources($attributes);
+        $validator = new ResourceMutationValidator();
+        if (!$validator->validate($model, ['offering_id'])) {
             return ['status' => 422, 'body' => $model];
         }
+
+        $offeringId = (int)$model->offering_id;
+        $resourceId = (int)$model->resource_id;
 
         return $this->insertAssociation($offeringId, $resourceId, $attributes, true);
     }
@@ -128,33 +110,31 @@ class ResourceReuseService
                 $attempt++;
                 $this->probe->checkpoint('attempt_started', $attempt);
                 $this->probe->checkpoint('discovered', $attempt);
-                (new PublicationDestinationLock())->lock(['offering_ids' => [$offeringId]]);
-
-                $offering = CourseOfferings::findBySql(
-                    'SELECT * FROM course_offerings WHERE offering_id = :id FOR UPDATE',
-                    [':id' => $offeringId]
-                )->one();
-                if (!$offering) {
-                    if ($legacy) {
-                        $model->validate(['resource_id', 'order']);
-                        $model->addError('offering_id', 'Course Offering ID is invalid.');
-                        return ['status' => 422, 'body' => $model];
-                    }
-                    throw new NotFoundHttpException('Course offering not found.');
-                }
-                if ($resourceId === null && $legacy) {
-                    $model->validate(['resource_id', 'order']);
-                    if ($model->hasErrors()) {
-                        return ['status' => 422, 'body' => $model];
-                    }
-                    throw new NotFoundHttpException('Resource not found.');
+                if ($offeringId > 0) {
+                    (new PublicationDestinationLock())->lock(['offering_ids' => [$offeringId]]);
                 }
 
-                $resource = $resourceId === null ? null : Resources::findBySql(
-                    'SELECT * FROM resources WHERE resource_id = :id FOR UPDATE',
+                if ($legacy && !(new ResourceMutationValidator())->validate($model)) {
+                    return ['status' => 422, 'body' => $model];
+                }
+                if (!$legacy) {
+                    $offering = CourseOfferings::findBySql(
+                        'SELECT * FROM course_offerings WHERE offering_id = :id FOR UPDATE',
+                        [':id' => $offeringId]
+                    )->one();
+                    if (!$offering) {
+                        throw new NotFoundHttpException('Course offering not found.');
+                    }
+                }
+
+                $resource = Yii::$app->db->createCommand(
+                    'SELECT resource_id FROM resources WHERE resource_id = :id FOR UPDATE',
                     [':id' => $resourceId]
-                )->one();
-                if (!$resource) {
+                )->queryScalar();
+                if ($resource === false) {
+                    if ($legacy) {
+                        return $this->errorResult(400, 'Resource not found.');
+                    }
                     throw new NotFoundHttpException('Resource not found.');
                 }
 
@@ -165,7 +145,7 @@ class ResourceReuseService
                 )->one();
                 $this->probe->checkpoint('locked', $attempt);
                 if ($duplicate) {
-                    return $this->errorResult(409, 'Already on this course');
+                    return $this->errorResult($legacy ? 400 : 409, 'Already on this course');
                 }
 
                 if (!$legacy && !$model->validate([
@@ -177,7 +157,7 @@ class ResourceReuseService
                 if (!$model->save(false)) {
                     if ($model->hasErrors()) {
                         return $legacy
-                            ? ['status' => 201, 'body' => $model]
+                            ? $this->errorResult(400, 'Resource could not be linked.')
                             : $this->errorResult(422, 'Please correct the highlighted fields.', $model->errors);
                     }
                     throw new ServerErrorHttpException('Failed to save resource association.');
@@ -187,13 +167,31 @@ class ResourceReuseService
             });
         } catch (IntegrityException $exception) {
             if (PublicationDestinationDuplicateKey::name($exception, ['course_id']) !== null) {
-                return $this->errorResult(409, 'Already on this course');
+                return $legacy
+                    ? $this->loggedLegacyFailure($exception, 'Already on this course')
+                    : $this->errorResult(409, 'Already on this course');
+            }
+            if ($legacy) {
+                return $this->loggedLegacyFailure($exception, 'Resource could not be linked.');
             }
             throw $exception;
         }
     }
 
-    private function errorResult($status, $message, array $errors = null)
+    private function loggedLegacyFailure(IntegrityException $exception, $message)
+    {
+        $reference = Yii::$app->security->generateRandomString(12);
+        Yii::error(
+            'Legacy resource reuse failed reference=' . $reference . ' cause=' . $exception->getMessage(),
+            __METHOD__
+        );
+        return [
+            'status' => 400,
+            'body' => ['message' => $message, 'reference' => $reference],
+        ];
+    }
+
+    private function errorResult($status, $message, ?array $errors = null)
     {
         $body = [
             'message' => $message,

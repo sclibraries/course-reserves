@@ -81,4 +81,17 @@ class BaseFunctionalCest
             \Yii::$app->set('urlManager', $originalUrlManager);
         }
     }
+
+    protected function publicationRegistryCounts()
+    {
+        $counts = [];
+        foreach ([
+            'publication_destinations', 'publication_attachments', 'submission_publication_state', 'workflow_events',
+        ] as $table) {
+            $counts[$table] = (int)\Yii::$app->db->createCommand(
+                'SELECT COUNT(*) FROM `' . $table . '`'
+            )->queryScalar();
+        }
+        return $counts;
+    }
 }

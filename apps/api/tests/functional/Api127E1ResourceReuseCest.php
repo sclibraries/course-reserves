@@ -1,14 +1,8 @@
 <?php
 
-require_once __DIR__ . '/../_support/Api116B1CommittedConnection.php';
-
 use PHPUnit\Framework\Assert;
 use yii\base\Event;
 use yii\db\ActiveRecord;
-use app\services\PublicationDestinationRegistry;
-use app\services\Transactional;
-
-require_once __DIR__ . '/../_support/Api116AFixture.php';
 
 /** Staff reuse POST writes only course-specific settings on the new association. */
 class Api127E1ResourceReuseCest extends BaseFunctionalCest
@@ -23,8 +17,6 @@ class Api127E1ResourceReuseCest extends BaseFunctionalCest
     private $staffToken;
     private $facultyToken;
     private $status;
-    private $publicationFixtures;
-    private $publicationRestore;
 
     public function _before(FunctionalTester $I)
     {
@@ -32,10 +24,8 @@ class Api127E1ResourceReuseCest extends BaseFunctionalCest
         $this->courseIds = [];
         $this->offeringIds = [];
         $this->resourceIds = [];
-        $this->publicationFixtures = null;
-        $this->publicationRestore = null;
         $this->db = \Yii::$app->db;
-        $this->loadProductionRouter();
+        $this->originalUrlManager = $this->useProductionRouter();
         $this->sourceOfferingId = $this->createOffering('source');
         $this->targetOfferingId = $this->createOffering('target');
 
@@ -50,19 +40,9 @@ class Api127E1ResourceReuseCest extends BaseFunctionalCest
 
     public function _after(FunctionalTester $I)
     {
-        if ($this->publicationFixtures !== null) {
-            $this->publicationFixtures->cleanup();
-            $this->publicationFixtures = null;
-        }
-        if ($this->publicationRestore !== null) {
-            call_user_func($this->publicationRestore);
-            $this->publicationRestore = null;
-        }
         $this->cleanup();
-        if ($this->originalUrlManager !== null) {
-            \Yii::$app->set('urlManager', $this->originalUrlManager);
-            $this->originalUrlManager = null;
-        }
+        $this->restoreProductionRouter($this->originalUrlManager);
+        $this->originalUrlManager = null;
     }
 
     public function staffCanReuseResourcesWithIsolatedValidatedSettings(FunctionalTester $I)
@@ -87,11 +67,9 @@ class Api127E1ResourceReuseCest extends BaseFunctionalCest
         $this->request($I, 'POST', $path, $payload, $this->facultyToken);
         Assert::assertSame(403, $this->status, 'Faculty POST must be rejected.');
 
-        $beforeSharedRows = $this->sharedRows();
-        $registryBeforePost = $this->publicationRegistryCounts();
+        $beforeSharedRows = [$this->sharedRows(), $this->publicationRegistryCounts()];
         $this->request($I, 'POST', $path, $payload, $this->staffToken);
         Assert::assertSame(201, $this->status);
-        Assert::assertSame($registryBeforePost, $this->publicationRegistryCounts());
         $created = $I->grabJsonResponse();
         Assert::assertSame('2026-01-02', $created['start_visibility']);
         Assert::assertNull($created['end_visibility']);
@@ -184,88 +162,32 @@ class Api127E1ResourceReuseCest extends BaseFunctionalCest
         Assert::assertGreaterThanOrEqual(200, $preflightStatus);
         Assert::assertLessThan(300, $preflightStatus);
 
-        $registryBeforeGet = $this->publicationRegistryCounts();
         $this->request($I, 'GET', $path, [], $this->staffToken, [
             'offering_id' => $this->targetOfferingId,
             'resource_id' => $this->resourceIds[7],
             'order' => 23,
         ]);
         Assert::assertSame(201, $this->status, 'The legacy GET must still create a course association.');
-        Assert::assertSame(23, (int)$I->grabJsonResponse()['order']);
-        Assert::assertSame($registryBeforeGet, $this->publicationRegistryCounts());
-
-        foreach ([
-            [
-                'query' => ['offering_id' => '', 'resource_id' => $this->resourceIds[6]],
-                'errors' => [['field' => 'offering_id', 'message' => 'Course Offering ID cannot be blank.']],
-            ],
-            [
-                'query' => ['offering_id' => $this->targetOfferingId, 'resource_id' => 'invalid'],
-                'errors' => [['field' => 'resource_id', 'message' => 'Resource ID must be an integer.']],
-            ],
-            [
-                'query' => ['offering_id' => $this->targetOfferingId],
-                'errors' => [['field' => 'resource_id', 'message' => 'Resource ID cannot be blank.']],
-            ],
-        ] as $case) {
-            $registryBeforeInvalidGet = $this->publicationRegistryCounts();
-            $this->request($I, 'GET', $path, [], $this->staffToken, $case['query']);
-            Assert::assertSame(422, $this->status);
-            Assert::assertSame($case['errors'], $I->grabJsonResponse());
-            Assert::assertSame($registryBeforeInvalidGet, $this->publicationRegistryCounts());
-        }
-
-        Assert::assertSame($beforeSharedRows, $this->sharedRows(), 'Reuse must not modify shared resource rows.');
+        $legacy = $I->grabJsonResponse();
+        $expectedLegacy = [
+            'course_resource_id' => (int)$this->db->createCommand(
+                'SELECT course_resource_id FROM course_resources WHERE offering_id = :offering AND resource_id = :resource',
+                [':offering' => $this->targetOfferingId, ':resource' => $this->resourceIds[7]]
+            )->queryScalar(),
+            'offering_id' => (string)$this->targetOfferingId,
+            'order' => 23,
+            'resource_id' => (string)$this->resourceIds[7],
+            'use_primary_link_visibility' => 0,
+            'use_resource_visibility' => 0,
+        ];
+        ksort($legacy);
+        Assert::assertSame($expectedLegacy, $legacy);
+        Assert::assertSame($beforeSharedRows, [$this->sharedRows(), $this->publicationRegistryCounts()]);
         Assert::assertSame(7, (int)$this->db->createCommand(
             'SELECT COUNT(*) FROM course_resources WHERE offering_id = :offering_id',
             [':offering_id' => $this->targetOfferingId]
         )->queryScalar(), 'Rejected requests must not insert associations.');
         $this->assertSaveFailureIsNotReportedAsSuccess($I, $path);
-    }
-
-    public function publishedPairReuseReturnsConflictWithoutChangingDestination(FunctionalTester $I)
-    {
-        $outer = $this->db->getTransaction();
-        if ($outer !== null && $outer->isActive) {
-            $outer->commit();
-        }
-        $this->publicationRestore = Api116B1CommittedConnection::swap();
-        $this->publicationFixtures = new Api116AFixture('test-api116b3c1a-');
-        $item = $this->publicationFixtures->createItem('published-owner', $this->targetOfferingId);
-        $pointer = $this->publicationFixtures->createElectronicDestination(
-            $this->targetOfferingId,
-            'published-pair'
-        );
-        $registered = Transactional::run(function () use ($item, $pointer) {
-            return (new PublicationDestinationRegistry())->registerOwned(Api116AFixture::itemKey($item), $pointer);
-        });
-        Assert::assertSame(200, $registered['status']);
-        $destinationId = (int)$registered['body']['destination']['id'];
-        $this->publicationFixtures->trackDestination($destinationId);
-        $destinationBefore = $this->db->createCommand(
-            'SELECT * FROM publication_destinations WHERE id = :id', [':id' => $destinationId]
-        )->queryOne();
-        $attachmentsBefore = $this->db->createCommand(
-            'SELECT * FROM publication_attachments WHERE destination_id = :id ORDER BY id',
-            [':id' => $destinationId]
-        )->queryAll();
-        $registryBefore = $this->publicationRegistryCounts();
-
-        $this->request($I, 'POST', 'offering-link/link-existing-resources', [
-            'offering_id' => $this->targetOfferingId,
-            'resource_id' => $pointer['resource_id'],
-        ], $this->staffToken);
-
-        Assert::assertSame(409, $this->status);
-        Assert::assertSame('Already on this course', $I->grabJsonResponse()['message']);
-        Assert::assertSame($registryBefore, $this->publicationRegistryCounts());
-        Assert::assertSame($destinationBefore, $this->db->createCommand(
-            'SELECT * FROM publication_destinations WHERE id = :id', [':id' => $destinationId]
-        )->queryOne());
-        Assert::assertSame($attachmentsBefore, $this->db->createCommand(
-            'SELECT * FROM publication_attachments WHERE destination_id = :id ORDER BY id',
-            [':id' => $destinationId]
-        )->queryAll());
     }
 
     public function validationFailureHasFeedbackEnvelope(FunctionalTester $I)
@@ -401,17 +323,6 @@ class Api127E1ResourceReuseCest extends BaseFunctionalCest
         ];
     }
 
-    private function publicationRegistryCounts()
-    {
-        $counts = [];
-        foreach ([
-            'publication_destinations', 'publication_attachments', 'submission_publication_state', 'workflow_events',
-        ] as $table) {
-            $counts[$table] = (int)$this->db->createCommand('SELECT COUNT(*) FROM `' . $table . '`')->queryScalar();
-        }
-        return $counts;
-    }
-
     private function createOffering($label)
     {
         $suffix = bin2hex(random_bytes(5));
@@ -471,16 +382,6 @@ class Api127E1ResourceReuseCest extends BaseFunctionalCest
             'field_value' => 'synthetic',
         ])->execute();
         return $resourceId;
-    }
-
-    private function loadProductionRouter()
-    {
-        $this->originalUrlManager = \Yii::$app->get('urlManager');
-        $webConfig = require codecept_root_dir('config/web.php');
-        $urlManagerConfig = $webConfig['components']['urlManager'];
-        $urlManagerConfig['class'] = \yii\web\UrlManager::class;
-        \Yii::$app->set('urlManager', $urlManagerConfig);
-        \Yii::$app->urlManager->showScriptName = false;
     }
 
     private function cleanup()

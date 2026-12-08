@@ -287,7 +287,10 @@ class ResourceMutationService
         foreach ($desired as $values) {
             $link = new ResourceLinks();
             $link->setAttributes(array_merge(['resource_id' => $resourceId], $values), false);
-            if (!$link->save()) {
+            if (!(new ResourceMutationValidator())->validate($link)) {
+                throw new BadRequestHttpException('Failed to save link: ' . json_encode($link->errors));
+            }
+            if (!$link->save(false)) {
                 throw new BadRequestHttpException('Failed to save link: ' . json_encode($link->errors));
             }
         }

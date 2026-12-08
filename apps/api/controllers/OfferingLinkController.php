@@ -183,8 +183,12 @@ class OfferingLinkController extends ActiveController
             return $result['body'];
         } catch (ItemContention $exception) {
             throw $exception;
-        } catch (\Exception $exception) {
-            throw new BadRequestHttpException($exception->getMessage());
+        } catch (\Throwable $exception) {
+            return $this->resourceReuseFailure(
+                400,
+                'Unable to link this resource. Contact library staff.',
+                $exception
+            );
         }
     }
 

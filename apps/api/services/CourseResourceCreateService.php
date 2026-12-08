@@ -101,11 +101,15 @@ class CourseResourceCreateService
                 'SELECT * FROM resource_links WHERE resource_id = :id ORDER BY link_id FOR UPDATE',
                 [':id' => $resource->resource_id]
             )->all();
+            $displayLinks = ResourceLinks::findBySql(
+                'SELECT * FROM resource_links WHERE resource_id = :id ORDER BY `order`, link_id FOR UPDATE',
+                [':id' => $resource->resource_id]
+            )->all();
             $metadata = ResourceMetadata::findBySql(
                 'SELECT * FROM resource_metadata WHERE resource_id = :id ORDER BY metadata_id FOR UPDATE',
                 [':id' => $resource->resource_id]
             )->all();
-            $resource->populateRelation('links', $links);
+            $resource->populateRelation('links', $displayLinks);
             $resource->populateRelation('metadata', $metadata);
             return [$resource, $offering->offering_id, $links, $metadata];
         });

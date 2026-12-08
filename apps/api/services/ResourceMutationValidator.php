@@ -3,48 +3,51 @@
 namespace app\services;
 
 use Yii;
-use app\models\Resources;
+use yii\db\ActiveRecord;
 use yii\validators\ExistValidator;
 
-/** Runs resource validators while checking foreign keys with current locking reads. */
+/** Runs model validators while checking foreign keys with current locking reads. */
 class ResourceMutationValidator
 {
-    public function validate(Resources $resource)
+    public function validate(ActiveRecord $model, array $skipExistenceAttributes = [])
     {
-        $resource->clearErrors();
-        if (!$resource->beforeValidate()) {
+        $model->clearErrors();
+        if (!$model->beforeValidate()) {
             return false;
         }
 
-        foreach ($resource->getActiveValidators() as $validator) {
+        foreach ($model->getActiveValidators() as $validator) {
             if ($validator instanceof ExistValidator) {
-                $this->validateExistence($resource, $validator);
+                $attributes = array_diff($validator->getValidationAttributes(), $skipExistenceAttributes);
+                if ($attributes) {
+                    $this->validateExistence($model, $validator, $attributes);
+                }
             } else {
-                $validator->validateAttributes($resource);
+                $validator->validateAttributes($model);
             }
         }
-        $resource->afterValidate();
-        return !$resource->hasErrors();
+        $model->afterValidate();
+        return !$model->hasErrors();
     }
 
-    private function validateExistence(Resources $resource, ExistValidator $validator)
+    private function validateExistence(ActiveRecord $model, ExistValidator $validator, array $attributes)
     {
         if ($validator->targetRelation !== null || $validator->filter !== null || $validator->allowArray) {
             throw new \LogicException('Resource mutation existence validators need a simple target column.');
         }
 
-        foreach ($validator->getValidationAttributes() as $attribute) {
-            if ($validator->skipOnError && $resource->hasErrors($attribute)) {
+        foreach ($attributes as $attribute) {
+            if ($validator->skipOnError && $model->hasErrors($attribute)) {
                 continue;
             }
-            if ($validator->skipOnEmpty && $validator->isEmpty($resource->$attribute)) {
+            if ($validator->skipOnEmpty && $validator->isEmpty($model->$attribute)) {
                 continue;
             }
-            if ($validator->when !== null && !call_user_func($validator->when, $resource, $attribute)) {
+            if ($validator->when !== null && !call_user_func($validator->when, $model, $attribute)) {
                 continue;
             }
 
-            $targetClass = $validator->targetClass ?: get_class($resource);
+            $targetClass = $validator->targetClass ?: get_class($model);
             $targetAttribute = $validator->targetAttribute;
             if (is_array($targetAttribute)) {
                 $targetAttribute = $targetAttribute[$attribute] ?? null;
@@ -59,10 +62,10 @@ class ResourceMutationValidator
                 'SELECT ' . Yii::$app->db->quoteColumnName($column->name)
                 . ' FROM ' . Yii::$app->db->quoteTableName($schema->name)
                 . ' WHERE ' . Yii::$app->db->quoteColumnName($column->name) . ' = :value FOR UPDATE',
-                [':value' => $resource->$attribute]
+                [':value' => $model->$attribute]
             )->queryScalar();
             if ($exists === false) {
-                $validator->addError($resource, $attribute, $validator->message);
+                $validator->addError($model, $attribute, $validator->message);
             }
         }
     }
