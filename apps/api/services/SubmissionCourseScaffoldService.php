@@ -10,13 +10,13 @@ use yii\web\ServerErrorHttpException;
 
 class SubmissionCourseScaffoldService
 {
-    public function ensureSubmissionCourseScaffold(FacultySubmission $submission, $lockFolders = false)
+    public function ensureSubmissionCourseScaffold(FacultySubmission $submission, $currentReads = false)
     {
         if (empty($submission->offering_id) || empty($submission->folio_course_listing_id)) {
             throw new BadRequestHttpException('Submission must be linked to a course offering before scaffolding folders.');
         }
 
-        $folders = $lockFolders
+        $folders = $currentReads
             ? $this->submissionFoldersForUpdate($submission->submission_id)
             : SubmissionFolder::find()
                 ->where(['submission_id' => $submission->submission_id])
@@ -25,7 +25,7 @@ class SubmissionCourseScaffoldService
 
         $mappedFolders = [];
         foreach ($folders as $submissionFolder) {
-            $courseFolder = $this->findOrCreateCourseFolder($submissionFolder->folder_name);
+            $courseFolder = $this->findOrCreateCourseFolder($submissionFolder->folder_name, $currentReads);
             if (!$courseFolder) {
                 continue;
             }
@@ -65,14 +65,16 @@ class SubmissionCourseScaffoldService
         return $folders;
     }
 
-    public function findOrCreateCourseFolder($folderName)
+    public function findOrCreateCourseFolder($folderName, $currentRead = false)
     {
         $folderName = trim((string)$folderName);
         if ($folderName === '') {
             return null;
         }
 
-        $folder = Folder::findOne(['name' => $folderName]);
+        $folder = $currentRead
+            ? $this->findCourseFolderForUpdate($folderName)
+            : Folder::findOne(['name' => $folderName]);
         if ($folder) {
             return $folder;
         }
@@ -84,6 +86,20 @@ class SubmissionCourseScaffoldService
             throw new ServerErrorHttpException('Failed to create course folder: ' . json_encode($folder->getErrors()));
         }
 
+        return $folder;
+    }
+
+    private function findCourseFolderForUpdate($folderName)
+    {
+        $row = \Yii::$app->db->createCommand(
+            'SELECT * FROM {{%folders}} WHERE [[name]] = :name LIMIT 1 FOR UPDATE',
+            [':name' => $folderName]
+        )->queryOne();
+        if (!$row) return null;
+
+        $folder = Folder::instantiate($row);
+        Folder::populateRecord($folder, $row);
+        $folder->afterFind();
         return $folder;
     }
 }

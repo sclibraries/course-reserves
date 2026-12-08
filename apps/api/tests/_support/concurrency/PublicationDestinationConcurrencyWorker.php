@@ -139,7 +139,7 @@ $attempt = 0;
 /** Reports the final frame; the exit code alone never counts as a result. */
 function finishConcurrencyWorker($operation, $attempt, array $frame)
 {
-    if (strpos($operation, 'shared_') === 0) {
+    if (strpos($operation, 'shared_') === 0 || $operation === 'uuid_link') {
         $frame['sql_failures'] = SharedRowConcurrencyWorkerOps::sqlFailures();
     }
     PublicationDestinationConcurrencyWire::write(STDOUT, array_merge([

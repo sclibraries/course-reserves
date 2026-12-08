@@ -57,6 +57,27 @@ class SharedRowConcurrencyWorkerOps
                     return ['status' => 409, 'conflict' => $exception->getMessage()];
                 }
             }
+            if ($operation === 'uuid_link') {
+                $folioService = new class($request['listing']) {
+                    private $listing;
+
+                    public function __construct(array $listing)
+                    {
+                        $this->listing = $listing;
+                    }
+
+                    public function searchCoursesStrict($query)
+                    {
+                        return $this->listing;
+                    }
+                };
+                $offeringLinks = new \app\services\CourseOfferingLinkService($folioService);
+                return (new \app\services\SubmissionLinkService($folioService, $offeringLinks))->link(
+                    $request['uuid'],
+                    $request['listing']['courseListingId'],
+                    $request['identity']
+                );
+            }
             if ($operation === 'shared_create_version') {
                 return (new \app\services\FlowAdminService())->createVersion(
                     $request['flow_id'], $request['body'], $request['actor']

@@ -35,6 +35,14 @@ class Api119A3SharedRowWritersCest extends Api116B1ConcurrencyCase
             $db->createCommand()->delete('flow_versions', ['flow_id' => $flowId])->execute();
             $db->createCommand()->delete('flows', ['id' => $flowId])->execute();
         }
+        $db->createCommand(
+            'DELETE FROM course_offerings WHERE folio_course_id LIKE :prefix',
+            [':prefix' => $this->prefix . 'listing-uuid-link-%']
+        )->execute();
+        $db->createCommand(
+            'DELETE FROM courses WHERE course_number LIKE :prefix',
+            [':prefix' => $this->prefix . 'RACE-%']
+        )->execute();
         parent::_after($I);
     }
 
@@ -222,6 +230,87 @@ class Api119A3SharedRowWritersCest extends Api116B1ConcurrencyCase
             'SELECT offering_id FROM faculty_submissions WHERE submission_id = :id',
             [':id' => $second['submission_id']]
         )->queryScalar());
+    }
+
+    public function uuidLinkAndNumericRelinkSerializeTargetCreationInBothOrders(ConcurrencyTester $I)
+    {
+        foreach ([true, false] as $uuidFirst) {
+            $suffix = $uuidFirst ? 'uuid-first' : 'numeric-first';
+            $item = $this->item('uuid-link-' . $suffix, $this->offering);
+            $courseNumber = $this->prefix . 'RACE-' . $suffix;
+            \Yii::$app->db->createCommand()->update('faculty_submissions', [
+                'course_code' => $courseNumber,
+                'term_code' => 'Fall 2027',
+                'section' => '01',
+                'roster_term_id' => null,
+                'link_state' => 'needs_linking',
+                'folio_course_listing_id' => null,
+                'linked_at' => null,
+                'linked_by' => null,
+            ], ['submission_id' => $item['submission_id']])->execute();
+            $listing = $this->relinkListing(
+                'uuid-link-' . $suffix,
+                $courseNumber,
+                $this->prefix . $suffix . '-location',
+                $this->prefix . $suffix . '-term'
+            );
+            $uuidActor = ['username' => $this->prefix . 'uuid-staff', 'role' => 'staff'];
+            $numericActor = [
+                'username' => $this->prefix . 'numeric-staff',
+                'role' => 'staff',
+                'id' => $this->prefix . 'numeric-staff',
+            ];
+            $firstOperation = $uuidFirst ? 'uuid_link' : 'shared_course_relink';
+            $secondOperation = $uuidFirst ? 'shared_course_relink' : 'uuid_link';
+            $firstLabel = 'a3-link-' . $suffix . '-first';
+            $secondLabel = 'a3-link-' . $suffix . '-second';
+            $firstRequest = $uuidFirst
+                ? ['uuid' => $item['uuid'], 'listing' => $listing, 'identity' => $uuidActor]
+                : ['submission_id' => $item['submission_id'], 'listing' => $listing, 'identity' => $numericActor];
+            $secondRequest = $uuidFirst
+                ? ['submission_id' => $item['submission_id'], 'listing' => $listing, 'identity' => $numericActor]
+                : ['uuid' => $item['uuid'], 'listing' => $listing, 'identity' => $uuidActor];
+
+            $this->startOperation($firstLabel, $firstOperation, $firstRequest + ['pause_after' => 'offering_locked']);
+            $locked = $this->supervisor->awaitPhase($firstLabel, 'locked', 1);
+            Assert::assertRegExp('/course_offerings/', $locked['context']['sql']);
+            $this->startOperation($secondLabel, $secondOperation, $secondRequest);
+            $this->awaitWorkerQuery($secondLabel, '/FROM `?course_offerings`?.*FOR UPDATE/i');
+            $this->assertContended($this->lockProbe('offering', $this->offering));
+            $this->supervisor->release($firstLabel, 'locked', 1);
+
+            $first = $this->supervisor->complete($firstLabel);
+            $second = $this->supervisor->complete($secondLabel);
+            Assert::assertTrue($first['ok'], json_encode($first));
+            Assert::assertTrue($second['ok'], json_encode($second));
+            Assert::assertSame(200, $first['result']['status']);
+            Assert::assertSame($uuidFirst ? 200 : 409, $second['result']['status']);
+            if (!$uuidFirst) {
+                Assert::assertSame('already_linked', $second['result']['body']['error_code']);
+            }
+
+            $offering = \Yii::$app->db->createCommand(
+                'SELECT offering_id FROM course_offerings WHERE folio_course_id = :listing',
+                [':listing' => $listing['courseListingId']]
+            )->queryScalar();
+            Assert::assertNotEmpty($offering);
+            $submission = \Yii::$app->db->createCommand(
+                'SELECT link_state, offering_id, folio_course_listing_id '
+                . 'FROM faculty_submissions WHERE submission_id = :id',
+                [':id' => $item['submission_id']]
+            )->queryOne();
+            Assert::assertSame('linked', $submission['link_state']);
+            Assert::assertSame((string)$offering, $submission['offering_id']);
+            Assert::assertSame($listing['courseListingId'], $submission['folio_course_listing_id']);
+            $event = \Yii::$app->db->createCommand(
+                'SELECT actor_username FROM workflow_events WHERE submission_id = :id AND event_type = "linked"',
+                [':id' => $item['submission_id']]
+            )->queryOne();
+            Assert::assertSame(
+                $uuidFirst ? $uuidActor['username'] : $numericActor['username'],
+                $event['actor_username']
+            );
+        }
     }
 
     public function resourceDeletionInvalidatesACommittedDependantOnce(ConcurrencyTester $I)

@@ -67,13 +67,14 @@ class CourseOfferingLinkService
         return $this->findOrCreate($courseData, $offeringData, $currentReads);
     }
 
-    public function existingOfferingIdsFromListing(array $listing)
+    public function existingOfferingIdsFromListing(array $listing, $currentReads = false)
     {
         list($courseData, $offeringData) = $this->listingData($listing);
         $criteria = $this->lookupCriteria($courseData, $offeringData);
-        $course = $this->findCourse($criteria['course'], false);
+        $course = $this->findCourse($criteria['course'], $currentReads);
         $offerings = [];
-        foreach ($this->findExistingOfferings($criteria, $course ? $course->course_id : null, false) as $offering) {
+        $courseId = $course ? $course->course_id : null;
+        foreach ($this->findExistingOfferings($criteria, $courseId, $currentReads) as $offering) {
             if ($offering) $offerings[] = (int)$offering->offering_id;
         }
         return array_values(array_unique($offerings));

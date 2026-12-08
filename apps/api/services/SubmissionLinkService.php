@@ -190,66 +190,27 @@ class SubmissionLinkService
         } catch (FolioListingLookupException $exception) {
             return $exception->getResult();
         }
-        $transaction = Yii::$app->db->beginTransaction();
+
+        $matchAttributes = (new SubmissionRosterTermResolver($this->folioService))
+            ->attributesForMatch($submission->attributes);
+        $retryable = Yii::$app->db->getTransaction() === null;
         try {
-            $submission = $this->findSubmissionForUpdate($uuid);
-            if ($submission->link_state === 'linked') {
-                $transaction->rollBack();
-                return ['status' => 409, 'body' => [
-                    'error_code' => 'already_linked',
-                    'linked_by' => $submission->linked_by,
-                ]];
-            }
-            $before = SubmissionLinkSnapshot::fromSubmission($submission);
-            $matchAttributes = (new SubmissionRosterTermResolver($this->folioService))
-                ->attributesForMatch($submission->attributes);
-            if (empty($submission->roster_term_id) && !empty($matchAttributes['roster_term_id'])) {
-                $submission->roster_term_id = $matchAttributes['roster_term_id'];
-                $submission->term_code = $matchAttributes['term_code'];
-            }
-            $match = $this->matchRule->evaluate($matchAttributes, $listing);
-            if (!$override && $match['match'] !== 'exact') {
-                $transaction->rollBack();
-                return ['status' => 409, 'body' => [
-                    'error_code' => 'not_exact_match',
-                    'fields' => $match['fields'],
-                    'term_verified' => $match['term_verified'],
-                ]];
-            }
-            $result = $this->courseOfferingService->findOrCreateFromListing($listing);
-            $submission->link_state = 'linked';
-            $submission->link_flag = $override ? 'mismatch_override' : null;
-            $submission->offering_id = $result['offering']->offering_id;
-            $submission->folio_course_listing_id = $result['offering']->folio_course_id;
-            $submission->linked_at = date('Y-m-d H:i:s');
-            $submission->linked_by = $actor['username'];
-            if (!$submission->save()) {
-                throw new ServerErrorHttpException('Failed to link submission: ' . json_encode($submission->getErrors()));
-            }
-            (new SubmissionCourseScaffoldService())->ensureSubmissionCourseScaffold($submission);
-            $this->eventLog->record(
-                $submission->submission_id,
-                null,
+            return Transactional::retrying(function () use (
+                $uuid,
+                $listing,
                 $actor,
-                $override ? 'link_override' : 'linked',
                 $reason,
-                $before,
-                SubmissionLinkSnapshot::fromSubmission($submission)
-            );
-            $transaction->commit();
-            $response = (new SubmissionLinkPresenter())->present($submission);
-            $response['course'] = $result['course']->toArray();
-            $response['offering'] = $result['offering']->toArray();
-            return ['status' => 200, 'body' => $response];
+                $override,
+                $matchAttributes,
+                $retryable
+            ) {
+                return (new SubmissionLinkAttempt($this->courseOfferingService, $this->matchRule, $this->eventLog))
+                    ->run($uuid, $listing, $actor, $reason, $override, $matchAttributes, $retryable);
+            });
         } catch (IntegrityException $exception) {
-            if ($transaction->isActive) $transaction->rollBack();
             return ['status' => 409, 'body' => ['error_code' => 'unique_key_conflict']];
         } catch (ConflictHttpException $exception) {
-            if ($transaction->isActive) $transaction->rollBack();
             return ['status' => 409, 'body' => ['error_code' => 'course_offering_conflict']];
-        } catch (\Throwable $exception) {
-            if ($transaction->isActive) $transaction->rollBack();
-            throw $exception;
         }
     }
 
