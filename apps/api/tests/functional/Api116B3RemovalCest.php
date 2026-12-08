@@ -372,7 +372,8 @@ class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
         return $this->stateRow($item);
     }
 
-    private function assertReset(array $item, array $before, array $itemBefore, array $runBefore)
+    /** @param array|false $runBefore a reuse owner may have no flow run; it must stay that way */
+    private function assertReset(array $item, array $before, array $itemBefore, $runBefore)
     {
         $state = $this->stateRow($item);
         Assert::assertSame('pending', $state['state']);
