@@ -88,11 +88,15 @@ class Api116ADestinationPublicationProtectionCest extends Api116ADestinationRegi
             'SELECT course_id FROM course_offerings WHERE offering_id = :id', [':id' => $this->offering]
         )->queryScalar();
 
-        $this->request($I, 'POST', 'course/link-resource', [
-            'courseId' => $courseId,
-            'resourceId' => $pointer['resource_id'],
-        ]);
-        $I->seeResponseCodeIs(500);
+        try {
+            $this->request($I, 'POST', 'course/link-resource', [
+                'courseId' => $courseId,
+                'resourceId' => $pointer['resource_id'],
+            ]);
+            Assert::fail('The legacy link-resource route should fail before inserting.');
+        } catch (\yii\db\Exception $exception) {
+            Assert::assertStringContainsString("Unknown column 'course_id'", $exception->getMessage());
+        }
 
         Assert::assertSame($countsBefore, $this->tableCounts([
             'course_resources', 'publication_destinations', 'publication_attachments',
