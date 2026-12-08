@@ -161,13 +161,13 @@ class PhysicalResourceController extends Controller
                 'message' => "Cleaned up {$deletedCount} orphaned physical resource references",
                 'deleted_count' => $deletedCount,
             ];
-        } catch (BadRequestHttpException $exception) {
-            throw $exception;
-        } catch (ItemContention $exception) {
+        } catch (BadRequestHttpException | ItemContention $exception) {
             throw $exception;
         } catch (\Throwable $exception) {
-            Yii::error('Failed to cleanup physical resource references: ' . $exception->getMessage());
-            throw new ServerErrorHttpException('Failed to cleanup physical resource references');
+            Yii::error(
+                'Failed to cleanup physical resource references: ' . $this->exceptionChain($exception)
+            );
+            throw new ServerErrorHttpException('Failed to cleanup physical resource references', 0, $exception);
         }
     }
 
@@ -205,6 +205,19 @@ class PhysicalResourceController extends Controller
                 'folio_instance_id', 'legacy_identifier', 'legacy_identifier_type', 'identity_status',
             ]))
         );
+    }
+
+    private function exceptionChain(\Throwable $exception)
+    {
+        $chain = [];
+        for ($cause = $exception; $cause !== null; $cause = $cause->getPrevious()) {
+            $mysqlCode = 'none';
+            if ($cause instanceof \yii\db\Exception || $cause instanceof \PDOException) {
+                $mysqlCode = (string)(int)($cause->errorInfo[1] ?? 0);
+            }
+            $chain[] = get_class($cause) . ' mysql_code=' . $mysqlCode . ' message=' . $cause->getMessage();
+        }
+        return implode(' <- ', $chain);
     }
 
     private function publicReference(PhysicalResourceReferences $reference)

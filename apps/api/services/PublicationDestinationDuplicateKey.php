@@ -14,8 +14,16 @@ class PublicationDestinationDuplicateKey
         if (($info[0] ?? null) !== '23000' || (int)($info[1] ?? 0) !== 1062 || !is_string($message)) {
             return null;
         }
+        if (!preg_match("/for key '([^']+)'\\s*$/", $message, $matches)) {
+            return null;
+        }
+        $name = $matches[1];
+        $separator = strrpos($name, '.');
+        if ($separator !== false) {
+            $name = substr($name, $separator + 1);
+        }
         foreach ($keys as $key) {
-            if (strpos($message, $key) !== false) {
+            if ($name === $key) {
                 return $key;
             }
         }

@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/../_support/Api116B1CommittedConnection.php';
+require_once __DIR__ . '/../_support/Api119A1RetrySupport.php';
 
 use PHPUnit\Framework\Assert;
 use app\services\ItemAssociationChanged;
@@ -11,6 +12,8 @@ use app\services\Transactional;
 
 class Api119A1RetryingCest extends BaseFunctionalCest
 {
+    use Api119A1RetrySupport;
+
     private const FAILURES = [
         1213 => ['40001', 'Serialization failure', 'Deadlock found when trying to get lock; try restarting transaction'],
         1205 => ['HY000', 'General error', 'Lock wait timeout exceeded; try restarting transaction'],
@@ -87,22 +90,17 @@ class Api119A1RetryingCest extends BaseFunctionalCest
 
     public function testNestedRegistryDuplicateRestartsTheOutermostRetryingWrite(FunctionalTester $I)
     {
-        $attempts = 0;
-        $result = Transactional::retrying(function () use (&$attempts) {
-            $attempt = ++$attempts;
-            $this->insertCourse('-registry-' . $attempt);
-            return PublicationDestinationTransaction::run(function () use ($attempt) {
-                if ($attempt === 1) {
-                    throw $this->failure(1062);
-                }
-                return 'committed';
-            });
-        });
+        $this->assertRegistryDuplicateRetry(1, false);
+    }
 
-        Assert::assertSame('committed', $result);
-        Assert::assertSame(2, $attempts);
-        Assert::assertSame([$this->prefix . '-registry-2'], $this->courseNames());
-        Assert::assertSame(0, Api116B1CommittedConnection::level());
+    public function testLevelTwoRegistryDuplicateRestartsTheOutermostRetryingWrite(FunctionalTester $I)
+    {
+        $this->assertRegistryDuplicateRetry(2, false);
+    }
+
+    public function testThreeRegistryDuplicatesExhaustTheOutermostRetryingWrite(FunctionalTester $I)
+    {
+        $this->assertRegistryDuplicateRetry(1, true);
     }
 
     public function testThreeDeadlocksGiveContentionAndMixedRetryCausesShareBudget(FunctionalTester $I)

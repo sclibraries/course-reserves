@@ -1,14 +1,16 @@
 <?php
 
+require_once __DIR__ . '/../_support/Api116B3RemovalCleanupSupport.php';
+
 use PHPUnit\Framework\Assert;
 use app\services\CourseResourceRemovalService;
-use app\services\ItemContention;
-use app\services\PhysicalReferenceCleanupService;
 use app\services\PublicationDestinationRegistry;
 
 /** Covers staff destination removal, publication reset, rollback and course-delete protection. */
 class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
 {
+    use Api116B3RemovalCleanupSupport;
+
     private $failureTrigger = 'api116b3_fail_second_reset';
 
     public function _after(FunctionalTester $I)
@@ -97,27 +99,9 @@ class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
         }
     }
 
-    public function testPhysicalCleanupPassesItemContentionToTheApiErrorHandler(FunctionalTester $I)
+    public function testPhysicalCleanupPreservesContentionAndRestartCause(FunctionalTester $I)
     {
-        \Yii::$container->set(PhysicalReferenceCleanupService::class, function () {
-            return new class {
-                public function cleanup($offeringId, array $ids, array $actor)
-                {
-                    throw new ItemContention('A2B3C4');
-                }
-            };
-        });
-        try {
-            $this->request($I, 'POST', 'physical-resource/cleanup-references', [
-                'offering_id' => $this->offering, 'folio_resource_ids' => ['999116001'],
-            ]);
-            $I->seeResponseCodeIs(409);
-            Assert::assertSame([
-                'error_code' => 'item_contention', 'reference' => 'A2B3C4',
-            ], $this->response($I));
-        } finally {
-            \Yii::$container->clear(PhysicalReferenceCleanupService::class);
-        }
+        $this->assertPhysicalCleanupErrorResponses($I);
     }
 
     public function testCourseDeleteBlocksOwnersAndAttachmentsAcrossOfferingsThenAllowsCascade(FunctionalTester $I)
