@@ -7,6 +7,60 @@ use PHPUnit\Framework\Assert;
 /** Current locking reads keep course and physical cleanup protections visible after an offering wait. */
 class Api116B3RemovalConcurrencyCest extends Api116B1ConcurrencyCase
 {
+    public function testUnlinkReplaysWhenItemIsAttachedAfterDiscovery(ConcurrencyTester $I)
+    {
+        $pointer = $this->electronic('b3-attach-after-discovery');
+        $destinationId = $this->tracker->insertDestination($pointer);
+        $this->pauseAt('b3-remove-after-discovery', 'remove_course_resource', [
+            'course_resource_id' => $pointer['course_resource_id'],
+            'actor' => ['username' => 'test-api116b3-staff', 'role' => 'staff'],
+        ], 'discovered');
+
+        $item = $this->item('b3-item-after-discovery');
+        $this->tracker->insertPublicationState($item);
+        $stateBefore = $this->stateRow($item);
+        $attached = $this->runOperation('b3-attach-after-discovery', 'attach_by_id', [
+            'item' => $item,
+            'destination_id' => $destinationId,
+        ]);
+        $this->assertStatus($attached, 200);
+
+        $this->supervisor->release('b3-remove-after-discovery', 'discovered', 1);
+        $removed = $this->supervisor->complete('b3-remove-after-discovery');
+
+        Assert::assertTrue($removed['ok'], json_encode($removed));
+        Assert::assertSame(true, $removed['result']['success'] ?? false);
+        $state = $this->stateRow($item);
+        Assert::assertSame('pending', $state['state']);
+        Assert::assertSame((int)$stateBefore['draft_revision'] + 1, (int)$state['draft_revision']);
+        Assert::assertSame(1, (int)\Yii::$app->db->createCommand(
+            'SELECT COUNT(*) FROM workflow_events WHERE item_kind = :kind AND item_id = :id',
+            [':kind' => $item['kind'], ':id' => $item['id']]
+        )->queryScalar());
+        Assert::assertSame('destination_removed', (string)\Yii::$app->db->createCommand(
+            'SELECT event_type FROM workflow_events WHERE item_kind = :kind AND item_id = :id',
+            [':kind' => $item['kind'], ':id' => $item['id']]
+        )->queryScalar());
+        $attempts = [];
+        $lastCallId = null;
+        foreach ($this->supervisor->history('b3-remove-after-discovery') as $frame) {
+            if ($frame['phase'] === 'attempt_started') {
+                $callId = $frame['context']['call_id'] ?? null;
+                if ($callId === $lastCallId) {
+                    continue;
+                }
+                $lastCallId = $callId;
+                $attempts[] = (int)$frame['attempt'];
+            }
+        }
+        Assert::assertSame([1, 2], $attempts);
+        Assert::assertNotNull($this->destinationRow($destinationId)['retired_at']);
+        $attachments = $this->attachmentRows($item);
+        Assert::assertCount(1, $attachments);
+        Assert::assertNull($attachments[0]['live']);
+        Assert::assertNotNull($attachments[0]['detached_at']);
+    }
+
     public function testCourseDeleteSeesOwnerPublishedAfterDiscovery(ConcurrencyTester $I)
     {
         $owner = $this->item('b3-course-owner');

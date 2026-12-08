@@ -33,6 +33,9 @@ class PublicationRemovalReset
 
         foreach ($keys as $key) {
             $locked = $this->itemLock->lock($key['kind'], $key['id']);
+            if ($locked['missing'] === 'item') {
+                continue;
+            }
             if ($locked['missing'] !== null) {
                 throw new \RuntimeException('A live publication item disappeared during destination removal.');
             }

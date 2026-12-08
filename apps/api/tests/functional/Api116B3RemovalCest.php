@@ -3,8 +3,10 @@
 require_once __DIR__ . '/../_support/Api116B3RemovalCleanupSupport.php';
 
 use PHPUnit\Framework\Assert;
+use app\services\ChecklistWriteService;
 use app\services\CourseResourceRemovalService;
 use app\services\PublicationDestinationRegistry;
+use yii\web\NotFoundHttpException;
 
 /** Covers staff destination removal, publication reset, rollback and course-delete protection. */
 class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
@@ -96,6 +98,43 @@ class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
             Assert::assertNotNull($this->destinationRow($destinationId)['retired_at']);
             $this->assertReset($item, $before, $itemBefore, $runBefore);
             Assert::assertNotSame(0, $runId);
+        }
+    }
+
+    public function testMissingAttachmentIsDetachedAndSurvivingOwnerIsReset(FunctionalTester $I)
+    {
+        $missing = $this->newItem('missing-attachment', $this->offering, 'new');
+        $owner = $this->newItem('surviving-owner', $this->offering, 'reuse');
+        $pointer = $this->fixtures->createElectronicDestination($this->offering, 'missing-attachment');
+        $destinationId = $this->registerRemovalOwner($owner, $pointer);
+        $this->assertSuccess((new PublicationDestinationRegistry())->attach($missing, $destinationId));
+        $before = $this->seedState($owner);
+        $ownerBefore = $this->fixtures->itemRow($owner);
+        $runBefore = $this->runRow($owner);
+
+        \Yii::$app->db->createCommand()->delete('submission_new_resources', ['id' => $missing['id']])->execute();
+        Assert::assertFalse($this->fixtures->itemRow($missing));
+
+        $this->request($I, 'POST', 'course/unlink-resource', [
+            'courseResourceId' => $pointer['course_resource_id'],
+        ]);
+        $I->seeResponseCodeIs(200);
+
+        $this->assertReset($owner, $before, $ownerBefore, $runBefore);
+        Assert::assertNotNull($this->destinationRow($destinationId)['retired_at']);
+        $attachments = $this->attachmentRows($missing);
+        Assert::assertCount(1, $attachments);
+        Assert::assertNull($attachments[0]['live']);
+        Assert::assertNotNull($attachments[0]['detached_at']);
+    }
+
+    public function testChecklistWriterStillReportsTrulyMissingItem(FunctionalTester $I)
+    {
+        try {
+            (new ChecklistWriteService(null, new \stdClass()))->assign(999116998, 1, 'test-api116b3-staff');
+            Assert::fail('A missing item must still be reported by another ItemWriteLock caller.');
+        } catch (NotFoundHttpException $exception) {
+            Assert::assertSame('Item not found', $exception->getMessage());
         }
     }
 

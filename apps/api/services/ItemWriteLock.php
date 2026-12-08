@@ -21,9 +21,22 @@ class ItemWriteLock
     {
         $submissionId = $this->discoverSubmissionId($kind, $itemId);
         if ($submissionId === null) {
+            $this->confirmMissing($kind, $itemId);
             return $this->missing($kind, null, 'item');
         }
         return $this->lockDiscovered($kind, $itemId, $submissionId);
+    }
+
+    private function confirmMissing($kind, $itemId)
+    {
+        $table = $this->items->table($kind);
+        $submissionId = Yii::$app->db->createCommand(
+            'SELECT submission_id FROM ' . $table . ' WHERE id = :id FOR UPDATE',
+            [':id' => (int)$itemId]
+        )->queryScalar();
+        if ($submissionId !== false && $submissionId !== null) {
+            throw new ItemAssociationChanged('The item appeared during processing.');
+        }
     }
 
     public function discoverSubmissionId($kind, $itemId)
