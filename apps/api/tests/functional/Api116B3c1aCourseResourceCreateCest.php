@@ -75,11 +75,8 @@ class Api116B3c1aCourseResourceCreateCest extends Api116ADestinationRegistryTest
             0 => ['url' => 'https://example.test/' . $this->casePrefix . 'link-first', 'title' => 'First display'],
         ];
         Api119A3MutationCommand::resetQueries();
-        Api119A3MutationCommand::failNext(
-            '/SELECT "new" AS kind, item\.id, item\.submission_id '
-            . 'FROM submission_new_resources item WHERE item\.source_resource_id =/i',
-            2
-        );
+        // Fails after both link inserts, so the replayed attempt must validate its links again.
+        Api119A3MutationCommand::failNext('/^\s*INSERT\s+INTO\s+`?course_resources`?/i', 1);
 
         $this->request($I, 'POST', 'course/create-resource', [
             'courseId' => (int)$offering['course_id'],
@@ -93,7 +90,7 @@ class Api116B3c1aCourseResourceCreateCest extends Api116ADestinationRegistryTest
         ]);
 
         $I->seeResponseCodeIs(200);
-        Assert::assertSame(2, Api119A3MutationCommand::matches());
+        Assert::assertSame(1, Api119A3MutationCommand::matches());
         $this->assertLinkValidationOrderPerAttempt(Api119A3MutationCommand::queries());
         $body = $this->response($I);
         Assert::assertSame(['First display', 'Second display'], array_column($body['resource']['links'], 'title'));
