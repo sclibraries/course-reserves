@@ -14,6 +14,13 @@ use app\models\SubmissionNewResource;
 use yii\web\BadRequestHttpException;
 use yii\web\ServerErrorHttpException;
 
+/**
+ * Materializes submission items into course destinations.
+ *
+ * Any production caller that wires completeProcessing() must own the B3 writer rules:
+ * lock the offering first, use locking reads after the wait, retry at the outermost
+ * Transactional::retrying boundary, and refresh destinations after update branches.
+ */
 class SubmissionItemMaterializationService
 {
     public function isPhysicalItem($item)
