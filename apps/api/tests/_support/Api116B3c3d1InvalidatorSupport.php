@@ -12,14 +12,6 @@ trait Api116B3c3d1InvalidatorSupport
         ], ['item_kind' => $item['kind'], 'item_id' => $item['id']])->execute();
     }
 
-    private function stateRow(array $item)
-    {
-        return \Yii::$app->db->createCommand(
-            'SELECT * FROM submission_publication_state WHERE item_kind = :kind AND item_id = :id',
-            [':kind' => $item['kind'], ':id' => $item['id']]
-        )->queryOne();
-    }
-
     private function stateWriteCount(array $queries, array $item)
     {
         $pattern = '/^UPDATE `?submission_publication_state`?.*item_kind`?\s*=\s*[\'"]?'
