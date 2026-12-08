@@ -85,7 +85,7 @@ $request = PublicationDestinationConcurrencyWire::read(STDIN);
 $operation = $request['op'] ?? '';
 $testDbConfig = require $apiRoot . '/config/test_db.php';
 $checklistWorker = strpos($operation, 'checklist_') === 0 || $operation === 'faculty_delete';
-$sharedRowWorker = strpos($operation, 'shared_') === 0;
+$sharedRowWorker = strpos($operation, 'shared_') === 0 || $operation === 'uuid_link';
 $itemLockWorker = strpos($operation, 'item_lock_') === 0;
 $postLockReadWorker = strpos($operation, 'item_lock_a5_') === 0;
 if ($sharedRowWorker) {
@@ -202,7 +202,7 @@ try {
 
 function runConcurrencyOperation($operation, array $request, $db, &$attempt)
 {
-    if (strpos($operation, 'shared_') === 0) {
+    if (strpos($operation, 'shared_') === 0 || $operation === 'uuid_link') {
         PublicationDestinationConcurrencyWorkerOps::assertFixtureManifest($request['manifest'] ?? [], $db);
         return SharedRowConcurrencyWorkerOps::run($operation, $request, $db);
     }
