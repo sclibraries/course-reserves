@@ -158,6 +158,7 @@ class Api116B3c1b1ReactivateCest extends Api109FunctionalCest
         );
         $resourceVisibility = $this->fixtures->createElectronicDestination($sourceOfferingId, 'resource-visibility');
         $linkVisibility = $this->fixtures->createElectronicDestination($sourceOfferingId, 'link-visibility');
+        $existingPair = $this->fixtures->createElectronicDestination($sourceOfferingId, 'existing-pair');
         $db = \Yii::$app->db;
         $db->createCommand()->update('course_resources', [
             'order' => 21,
@@ -180,7 +181,7 @@ class Api116B3c1b1ReactivateCest extends Api109FunctionalCest
 
         $db->createCommand()->insert('course_resources', [
             'offering_id' => $target['offering_id'],
-            'resource_id' => $resourceVisibility['resource_id'],
+            'resource_id' => $existingPair['resource_id'],
             'order' => 88,
             'start_visibility' => '2025-01-01',
             'end_visibility' => '2025-02-01',
@@ -342,10 +343,20 @@ class Api116B3c1b1ReactivateCest extends Api109FunctionalCest
 
         $offering = \app\models\CourseOfferings::findOne((int)$body['offering']['offering_id'])->toArray();
         if ($created) {
-            // The legacy action serializes its new ActiveRecord without refreshing DB defaults.
-            $offering['created_at'] = null;
+            $createdFields = [
+                'course_id', 'folio_course_id', 'term_id', 'term_name', 'section_name', 'start_date',
+                'end_date', 'status', 'offering_id',
+            ];
+            $actualFields = array_keys($body['offering']);
+            sort($createdFields);
+            sort($actualFields);
+            Assert::assertSame($createdFields, $actualFields);
+            $offering = array_intersect_key($offering, array_flip($createdFields));
         }
-        Assert::assertSame($offering, $body['offering']);
+        $responseOffering = $body['offering'];
+        ksort($offering);
+        ksort($responseOffering);
+        Assert::assertSame($offering, $responseOffering);
         Assert::assertSame($body['offering']['offering_id'], $body['current_offering_id']);
         Assert::assertSame($body['offering']['offering_id'], $body['offering_id']);
     }
