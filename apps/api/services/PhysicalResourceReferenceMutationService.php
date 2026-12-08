@@ -79,6 +79,7 @@ class PhysicalResourceReferenceMutationService
 
                     $reference = new PhysicalResourceReferences();
                     $this->setMetadata($reference, $data);
+                    $reference->offering_id = $offeringId; // the locked pair read decided uniqueness for this offering
                     $this->setIdentityForExternalId($reference, $externalId);
                     if (!$this->validator->validate($reference, [], true)) {
                         $results[] = ['reference' => $reference, 'errors' => $reference->errors];
