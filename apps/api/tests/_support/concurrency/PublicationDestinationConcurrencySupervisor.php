@@ -338,6 +338,7 @@ class PublicationDestinationConcurrencySupervisor
             }
             if (!in_array($frame['phase'], [
                 'ready', 'attempt_started', 'discovered', 'locked', 'before_insert', 'after_insert', 'recovery_entered',
+                'snapshot_ready',
                 'attempt_failed', 'before_commit', 'committed', 'result',
             ], true)) {
                 throw new \RuntimeException('Unknown concurrency phase from ' . $label . ': ' . $frame['phase']);
