@@ -23,27 +23,31 @@ class SubmissionLinkAttempt
         $this->eventLog = $eventLog;
     }
 
-    public function run($uuid, array $listing, array $actor, $reason, $override, array $resolvedAttributes, $retryable)
+    public function run(
+        $uuid,
+        array $listing,
+        array $actor,
+        $reason,
+        $override,
+        array $resolvedAttributes,
+        $retryable,
+        $attemptNumber = 1,
+        $preflightRosterTermWasEmpty = true
+    )
     {
         $discovered = $this->findSubmission($uuid);
         $sourceOfferingId = (int)($discovered->offering_id ?? 0);
-        $targetOfferingIds = $this->courseOfferingService->existingOfferingIdsFromListing($listing);
+        $targetOfferingIds = $this->normalizedIds(
+            $this->courseOfferingService->existingOfferingIdsFromListing($listing)
+        );
         $offeringIds = $targetOfferingIds;
         if ($sourceOfferingId) $offeringIds[] = $sourceOfferingId;
         $offeringIds = array_values(array_unique(array_map('intval', $offeringIds)));
         sort($offeringIds, SORT_NUMERIC);
         (new PublicationDestinationLock())->lock(['offering_ids' => $offeringIds]);
 
-        $currentTargetIds = array_values(array_unique(array_map(
-            'intval',
-            $this->courseOfferingService->existingOfferingIdsFromListing($listing, true)
-        )));
-        if ($retryable && array_diff($currentTargetIds, $offeringIds)) {
-            throw new ItemAssociationChanged('The target offering set changed during link.');
-        }
-
         $submission = (new SubmissionLinkRepository())->findForUpdate($uuid);
-        if ((int)($submission->offering_id ?? 0) !== $sourceOfferingId) {
+        if ($retryable && (int)($submission->offering_id ?? 0) !== $sourceOfferingId) {
             throw new ItemAssociationChanged('The submission offering changed during link.');
         }
         if ($body = (new SubmittedSubmissionScope())->guardStatus($submission->status)) {
@@ -58,9 +62,23 @@ class SubmissionLinkAttempt
 
         $before = SubmissionLinkSnapshot::fromSubmission($submission);
         $matchAttributes = $submission->attributes;
-        if (empty($matchAttributes['roster_term_id']) && !empty($resolvedAttributes['roster_term_id'])) {
+        $resolvedTermIsCurrent = $preflightRosterTermWasEmpty
+            && empty($submission->roster_term_id)
+            && !empty($resolvedAttributes['roster_term_id'])
+            && (string)$submission->academic_period === (string)($resolvedAttributes['academic_period'] ?? '');
+        $resolvedTermIsStale = $preflightRosterTermWasEmpty
+            && empty($submission->roster_term_id)
+            && !empty($resolvedAttributes['roster_term_id'])
+            && !$resolvedTermIsCurrent;
+        if ($resolvedTermIsStale && $retryable && (int)$attemptNumber === 1) {
+            throw new ItemAssociationChanged('The submission academic period changed during link.');
+        }
+        if ($resolvedTermIsCurrent) {
             $matchAttributes['roster_term_id'] = $resolvedAttributes['roster_term_id'];
             $matchAttributes['term_code'] = $resolvedAttributes['term_code'];
+        } elseif ($resolvedTermIsStale && !$override) {
+            $matchAttributes['roster_term_id'] = null;
+            $matchAttributes['term_code'] = '';
         }
         $match = $this->matchRule->evaluate($matchAttributes, $listing);
         if (!$override && $match['match'] !== 'exact') {
@@ -70,6 +88,13 @@ class SubmissionLinkAttempt
                 'term_verified' => $match['term_verified'],
             ]];
         }
+
+        $currentTargetIds = $this->normalizedIds(
+            $this->courseOfferingService->existingOfferingIdsFromListing($listing, true)
+        );
+        if ($retryable && $currentTargetIds !== $targetOfferingIds) {
+            throw new ItemAssociationChanged('The target offering set changed during link.');
+        }
         if (empty($submission->roster_term_id) && !empty($matchAttributes['roster_term_id'])) {
             $submission->roster_term_id = $matchAttributes['roster_term_id'];
             $submission->term_code = $matchAttributes['term_code'];
@@ -77,7 +102,7 @@ class SubmissionLinkAttempt
 
         $result = $this->courseOfferingService->findOrCreateFromListing($listing, true);
         $targetOfferingId = (int)$result['offering']->offering_id;
-        if ($retryable && empty($result['offering_created']) && !in_array($targetOfferingId, $offeringIds, true)) {
+        if ($retryable && empty($result['offering_created']) && !in_array($targetOfferingId, $targetOfferingIds, true)) {
             throw new ItemAssociationChanged('The target offering changed during link.');
         }
 
@@ -87,7 +112,7 @@ class SubmissionLinkAttempt
         $submission->folio_course_listing_id = $result['offering']->folio_course_id;
         $submission->linked_at = date('Y-m-d H:i:s');
         $submission->linked_by = $actor['username'];
-        if (!$submission->save()) {
+        if (!CurrentReadValidator::validateAndSave($submission)) {
             throw new ServerErrorHttpException('Failed to link submission: ' . json_encode($submission->getErrors()));
         }
 
@@ -112,5 +137,12 @@ class SubmissionLinkAttempt
         $submission = FacultySubmission::find()->where(['submission_uuid' => $uuid])->one();
         if (!$submission) throw new NotFoundHttpException('Submission not found.');
         return $submission;
+    }
+
+    private function normalizedIds(array $ids)
+    {
+        $ids = array_values(array_unique(array_map('intval', $ids)));
+        sort($ids, SORT_NUMERIC);
+        return $ids;
     }
 }

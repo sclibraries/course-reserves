@@ -109,7 +109,8 @@ class CourseOfferingLinkService
         $course->department_id = $departmentId;
         if ($departmentName !== null) $course->department_name = (string)$departmentName;
         if ($locationName !== null) $course->location_name = (string)$locationName;
-        if (!$course->save()) {
+        $courseSaved = $currentReads ? CurrentReadValidator::validateAndSave($course) : $course->save();
+        if (!$courseSaved) {
             throw new ServerErrorHttpException('Course save failed: ' . json_encode($course->getErrors()));
         }
 
@@ -147,7 +148,7 @@ class CourseOfferingLinkService
         $offering->status = CourseOfferingDates::computeOfferingStatus($offering->start_date, $offering->end_date);
 
         try {
-            $saved = $offering->save();
+            $saved = $currentReads ? CurrentReadValidator::validateAndSave($offering) : $offering->save();
         } catch (IntegrityException $exception) {
             $saved = false;
         }

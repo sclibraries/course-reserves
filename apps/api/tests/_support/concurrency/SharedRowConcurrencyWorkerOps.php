@@ -106,6 +106,7 @@ class SharedRowConcurrencyWorkerOps
         }
         $selector = self::$request['pause_after'];
         $patterns = [
+            'target_discovered' => '/SELECT \* FROM `?courses`?.*LIMIT 1(?!.*FOR UPDATE)/i',
             'offerings_discovered' => '/SELECT offering_id FROM course_resources WHERE resource_id = .*'
                 . 'ORDER BY offering_id/i',
             'offering_locked' => '/SELECT `?offering_id`? FROM `?course_offerings`?.*FOR UPDATE/i',
@@ -122,11 +123,15 @@ class SharedRowConcurrencyWorkerOps
         self::$paused = true;
         PublicationDestinationConcurrencyWire::write(STDOUT, [
             'op' => self::$request['op'], 'attempt' => 1,
-            'phase' => $selector === 'offerings_discovered' ? 'discovered' : 'locked',
+            'phase' => in_array($selector, ['offerings_discovered', 'target_discovered'], true)
+                ? 'discovered'
+                : 'locked',
             'context' => ['selector' => $selector, 'sql' => $sql],
         ]);
         $answer = PublicationDestinationConcurrencyWire::read(STDIN);
-        $phase = $selector === 'offerings_discovered' ? 'discovered' : 'locked';
+        $phase = in_array($selector, ['offerings_discovered', 'target_discovered'], true)
+            ? 'discovered'
+            : 'locked';
         if (($answer['command'] ?? null) !== 'go' || ($answer['phase'] ?? null) !== $phase) {
             throw new \RuntimeException('Shared-row worker received an invalid barrier acknowledgement.');
         }

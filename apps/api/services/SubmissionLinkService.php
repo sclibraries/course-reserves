@@ -191,9 +191,11 @@ class SubmissionLinkService
             return $exception->getResult();
         }
 
+        $preflightRosterTermWasEmpty = empty($submission->roster_term_id);
         $matchAttributes = (new SubmissionRosterTermResolver($this->folioService))
             ->attributesForMatch($submission->attributes);
         $retryable = Yii::$app->db->getTransaction() === null;
+        $attemptNumber = 0;
         try {
             return Transactional::retrying(function () use (
                 $uuid,
@@ -202,10 +204,23 @@ class SubmissionLinkService
                 $reason,
                 $override,
                 $matchAttributes,
-                $retryable
+                $retryable,
+                $preflightRosterTermWasEmpty,
+                &$attemptNumber
             ) {
+                $attemptNumber++;
                 return (new SubmissionLinkAttempt($this->courseOfferingService, $this->matchRule, $this->eventLog))
-                    ->run($uuid, $listing, $actor, $reason, $override, $matchAttributes, $retryable);
+                    ->run(
+                        $uuid,
+                        $listing,
+                        $actor,
+                        $reason,
+                        $override,
+                        $matchAttributes,
+                        $retryable,
+                        $attemptNumber,
+                        $preflightRosterTermWasEmpty
+                    );
             });
         } catch (IntegrityException $exception) {
             return ['status' => 409, 'body' => ['error_code' => 'unique_key_conflict']];

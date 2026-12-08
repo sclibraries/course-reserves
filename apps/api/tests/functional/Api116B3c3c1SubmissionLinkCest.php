@@ -113,7 +113,7 @@ class Api116B3c3c1SubmissionLinkCest extends BaseFunctionalCest
         $listing = $this->listing('conflict', $this->prefix . 'new-course', 'test-api116b3c3c1-new-location');
         $item = $this->submission('conflict', $listing['courseNumber']);
         $this->folio->listing = $listing;
-        $this->fixture->createCourseOffering([
+        $conflictingRows = $this->fixture->createCourseOffering([
             'course_number' => 'TST 116B3C3C1 OTHER',
             'course_name' => 'Synthetic conflicting course',
             'department_id' => $this->prefix . 'department',
@@ -124,6 +124,11 @@ class Api116B3c3c1SubmissionLinkCest extends BaseFunctionalCest
             'term_name' => $listing['courseListingObject']['termObject']['name'],
             'section_name' => '1',
         ]);
+        $offeringBefore = \Yii::$app->db->createCommand(
+            'SELECT course_id, folio_course_id, term_id, term_name, section_name '
+            . 'FROM course_offerings WHERE offering_id = :id',
+            [':id' => $conflictingRows['offering_id']]
+        )->queryOne();
 
         $this->link($I, $item['uuid'], $listing['courseListingId']);
 
@@ -139,6 +144,11 @@ class Api116B3c3c1SubmissionLinkCest extends BaseFunctionalCest
                 'SELECT link_state FROM faculty_submissions WHERE submission_id = :id',
                 [':id' => $item['submission_id']]
             )->queryScalar());
+            Assert::assertSame($offeringBefore, $observer->createCommand(
+                'SELECT course_id, folio_course_id, term_id, term_name, section_name '
+                . 'FROM course_offerings WHERE offering_id = :id',
+                [':id' => $conflictingRows['offering_id']]
+            )->queryOne());
             Assert::assertSame(0, (int)$observer->createCommand(
                 'SELECT COUNT(*) FROM workflow_events WHERE submission_id = :id',
                 [':id' => $item['submission_id']]
