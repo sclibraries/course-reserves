@@ -140,10 +140,17 @@ class Api119A6ResourceOwnersCest extends BaseFunctionalCest
         $hadDefinition = array_key_exists(ResourceReuseService::class, $definitions);
         $previous = $definitions[ResourceReuseService::class] ?? null;
         $probe = $this->deadlockProbe(2);
-        $container->set(ResourceReuseService::class, function ($container, $params, $config) use (&$probe) {
-            return new ResourceReuseService($probe);
-        });
+        $originalUrlManager = Yii::$app->get('urlManager');
         try {
+            $container->set(ResourceReuseService::class, function ($container, $params, $config) use (&$probe) {
+                return new ResourceReuseService($probe);
+            });
+            $webConfig = require codecept_root_dir('config/web.php');
+            $urlManagerConfig = $webConfig['components']['urlManager'];
+            $urlManagerConfig['class'] = \yii\web\UrlManager::class;
+            Yii::$app->set('urlManager', $urlManagerConfig);
+            Yii::$app->urlManager->showScriptName = false;
+
             $this->post($I, 'offering-link/link-existing-resources', [
                 'offering_id' => $this->offeringId,
                 'resource_id' => $resourceId,
@@ -182,6 +189,7 @@ class Api119A6ResourceOwnersCest extends BaseFunctionalCest
             } else {
                 $container->clear(ResourceReuseService::class);
             }
+            Yii::$app->set('urlManager', $originalUrlManager);
         }
     }
 
