@@ -31,9 +31,11 @@ class PublicationRemovalReset
             return strcmp($left['kind'], $right['kind']) ?: ($left['id'] <=> $right['id']);
         });
 
+        $missing = [];
         foreach ($keys as $key) {
             $locked = $this->itemLock->lock($key['kind'], $key['id']);
             if ($locked['missing'] === 'item') {
+                $missing[] = $key;
                 continue;
             }
             if ($locked['missing'] !== null) {
@@ -65,6 +67,10 @@ class PublicationRemovalReset
                 ['state' => 'pending', 'draft_revision' => $revision],
                 $key['kind']
             );
+        }
+
+        foreach ($missing as $key) {
+            $this->itemLock->confirmMissing($key['kind'], $key['id']);
         }
 
         return $keys;

@@ -1,17 +1,17 @@
 <?php
 
 require_once __DIR__ . '/../_support/Api116B3RemovalCleanupSupport.php';
+require_once __DIR__ . '/../_support/Api116B3RemovalMissingItemTestSupport.php';
 
 use PHPUnit\Framework\Assert;
-use app\services\ChecklistWriteService;
 use app\services\CourseResourceRemovalService;
 use app\services\PublicationDestinationRegistry;
-use yii\web\NotFoundHttpException;
 
 /** Covers staff destination removal, publication reset, rollback and course-delete protection. */
 class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
 {
     use Api116B3RemovalCleanupSupport;
+    use Api116B3RemovalMissingItemTestSupport;
 
     private $failureTrigger = 'api116b3_fail_second_reset';
 
@@ -33,6 +33,7 @@ class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
                 $itemBefore = $this->fixtures->itemRow($item);
                 $runId = $this->fixtures->createFinishedRun($item, $suffix);
                 $runBefore = $this->runRow($item);
+                Assert::assertSame($runId, (int)$runBefore['id']);
 
                 if ($path === 'unlink') {
                     $this->request($I, 'POST', 'course/unlink-resource', [
@@ -76,6 +77,7 @@ class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
             $itemBefore = $this->fixtures->itemRow($item);
             $runId = $this->fixtures->createFinishedRun($item, $suffix);
             $runBefore = $this->runRow($item);
+            Assert::assertSame($runId, (int)$runBefore['id']);
             $presentExternalIds[] = \Yii::$app->db->createCommand(
                 'SELECT external_resource_id FROM physical_resource_references WHERE reference_id = :id',
                 [':id' => $present['physical_reference_id']]
@@ -98,43 +100,6 @@ class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
             Assert::assertNotNull($this->destinationRow($destinationId)['retired_at']);
             $this->assertReset($item, $before, $itemBefore, $runBefore);
             Assert::assertNotSame(0, $runId);
-        }
-    }
-
-    public function testMissingAttachmentIsDetachedAndSurvivingOwnerIsReset(FunctionalTester $I)
-    {
-        $missing = $this->newItem('missing-attachment', $this->offering, 'new');
-        $owner = $this->newItem('surviving-owner', $this->offering, 'reuse');
-        $pointer = $this->fixtures->createElectronicDestination($this->offering, 'missing-attachment');
-        $destinationId = $this->registerRemovalOwner($owner, $pointer);
-        $this->assertSuccess((new PublicationDestinationRegistry())->attach($missing, $destinationId));
-        $before = $this->seedState($owner);
-        $ownerBefore = $this->fixtures->itemRow($owner);
-        $runBefore = $this->runRow($owner);
-
-        \Yii::$app->db->createCommand()->delete('submission_new_resources', ['id' => $missing['id']])->execute();
-        Assert::assertFalse($this->fixtures->itemRow($missing));
-
-        $this->request($I, 'POST', 'course/unlink-resource', [
-            'courseResourceId' => $pointer['course_resource_id'],
-        ]);
-        $I->seeResponseCodeIs(200);
-
-        $this->assertReset($owner, $before, $ownerBefore, $runBefore);
-        Assert::assertNotNull($this->destinationRow($destinationId)['retired_at']);
-        $attachments = $this->attachmentRows($missing);
-        Assert::assertCount(1, $attachments);
-        Assert::assertNull($attachments[0]['live']);
-        Assert::assertNotNull($attachments[0]['detached_at']);
-    }
-
-    public function testChecklistWriterStillReportsTrulyMissingItem(FunctionalTester $I)
-    {
-        try {
-            (new ChecklistWriteService(null, new \stdClass()))->assign(999116998, 1, 'test-api116b3-staff');
-            Assert::fail('A missing item must still be reported by another ItemWriteLock caller.');
-        } catch (NotFoundHttpException $exception) {
-            Assert::assertSame('Item not found', $exception->getMessage());
         }
     }
 
@@ -372,8 +337,7 @@ class Api116B3RemovalCest extends Api116ADestinationRegistryTestBase
         return $this->stateRow($item);
     }
 
-    /** @param array|false $runBefore a reuse owner may have no flow run; it must stay that way */
-    private function assertReset(array $item, array $before, array $itemBefore, $runBefore)
+    private function assertReset(array $item, array $before, array $itemBefore, array $runBefore)
     {
         $state = $this->stateRow($item);
         Assert::assertSame('pending', $state['state']);

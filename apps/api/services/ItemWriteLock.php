@@ -7,7 +7,7 @@ use app\models\FacultySubmission;
 use app\models\SubmissionNewResource;
 use app\models\SubmissionReuseResource;
 
-/** Acquires current submission and item rows in their shared lock order. */
+/** Locks submissions before items; removal probes missing-key gaps after locking surviving submissions. */
 class ItemWriteLock
 {
     private $items;
@@ -21,15 +21,15 @@ class ItemWriteLock
     {
         $submissionId = $this->discoverSubmissionId($kind, $itemId);
         if ($submissionId === null) {
-            $this->confirmMissing($kind, $itemId);
             return $this->missing($kind, null, 'item');
         }
         return $this->lockDiscovered($kind, $itemId, $submissionId);
     }
 
-    private function confirmMissing($kind, $itemId)
+    public function confirmMissing($kind, $itemId)
     {
         $table = $this->items->table($kind);
+        $this->requireTransaction();
         $submissionId = Yii::$app->db->createCommand(
             'SELECT submission_id FROM ' . $table . ' WHERE id = :id FOR UPDATE',
             [':id' => (int)$itemId]

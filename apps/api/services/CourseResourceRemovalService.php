@@ -121,10 +121,9 @@ class CourseResourceRemovalService
                 [':id' => (int)$id]
             )->queryColumn();
             $this->locks->lock(['offering_ids' => $offeringIds]);
-            if (!$this->lockResource($id)) {
-                throw new NotFoundHttpException('Resource not found');
-            }
-            $resource = Resources::findOne($id);
+            $resource = Resources::findBySql(
+                'SELECT * FROM resources WHERE resource_id = :id FOR UPDATE', [':id' => (int)$id]
+            )->one();
             if (!$resource) {
                 throw new NotFoundHttpException('Resource not found');
             }
@@ -232,14 +231,6 @@ class CourseResourceRemovalService
                 throw new ItemAssociationChanged('The course offerings changed during removal.');
             }
         }
-    }
-
-    private function lockResource($resourceId)
-    {
-        return Yii::$app->db->createCommand(
-            'SELECT resource_id FROM resources WHERE resource_id = :id FOR UPDATE',
-            [':id' => (int)$resourceId]
-        )->queryScalar();
     }
 
     private function positiveId($value)

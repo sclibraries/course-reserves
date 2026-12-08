@@ -33,27 +33,12 @@ class Api116B3RemovalConcurrencyCest extends Api116B1ConcurrencyCase
         $state = $this->stateRow($item);
         Assert::assertSame('pending', $state['state']);
         Assert::assertSame((int)$stateBefore['draft_revision'] + 1, (int)$state['draft_revision']);
-        Assert::assertSame(1, (int)\Yii::$app->db->createCommand(
-            'SELECT COUNT(*) FROM workflow_events WHERE item_kind = :kind AND item_id = :id',
+        $events = \Yii::$app->db->createCommand(
+            'SELECT event_type FROM workflow_events WHERE item_kind = :kind AND item_id = :id ORDER BY id',
             [':kind' => $item['kind'], ':id' => $item['id']]
-        )->queryScalar());
-        Assert::assertSame('destination_removed', (string)\Yii::$app->db->createCommand(
-            'SELECT event_type FROM workflow_events WHERE item_kind = :kind AND item_id = :id',
-            [':kind' => $item['kind'], ':id' => $item['id']]
-        )->queryScalar());
-        $attempts = [];
-        $lastCallId = null;
-        foreach ($this->supervisor->history('b3-remove-after-discovery') as $frame) {
-            if ($frame['phase'] === 'attempt_started') {
-                $callId = $frame['context']['call_id'] ?? null;
-                if ($callId === $lastCallId) {
-                    continue;
-                }
-                $lastCallId = $callId;
-                $attempts[] = (int)$frame['attempt'];
-            }
-        }
-        Assert::assertSame([1, 2], $attempts);
+        )->queryColumn();
+        Assert::assertSame(['destination_removed'], $events);
+        Assert::assertCount(2, $this->attemptQueries('b3-remove-after-discovery', $removed));
         Assert::assertNotNull($this->destinationRow($destinationId)['retired_at']);
         $attachments = $this->attachmentRows($item);
         Assert::assertCount(1, $attachments);
