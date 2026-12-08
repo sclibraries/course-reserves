@@ -1,7 +1,6 @@
 <?php
 
 require_once __DIR__ . '/../_support/Api116B1CommittedConnection.php';
-require_once __DIR__ . '/../_support/Api116B3CourseImportCommand.php';
 require_once __DIR__ . '/../_support/Api116B3CourseImportProbe.php';
 require_once __DIR__ . '/../_support/Api116B3CourseImportFixture.php';
 
@@ -198,6 +197,7 @@ class Api116B3CourseImportCest extends BaseFunctionalCest
 
     private function runImport($file, ?Api116B3CourseImportProbe $probe = null)
     {
+        require_once __DIR__ . '/../_support/Api116B3CourseImportCommand.php';
         Api119A3MutationCommand::resetQueries();
         $command = new Api116B3CourseImportCommand('course-import', Yii::$app);
         $command->importService = new CourseResourceImportService($probe ?: new Api116B3CourseImportProbe());
