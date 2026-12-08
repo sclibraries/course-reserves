@@ -93,8 +93,8 @@ class CourseOfferingLinkService
         $termId = (string)$offeringData['term_id'];
         $termName = (string)$offeringData['term_name'];
         $section = isset($offeringData['section_name']) ? (string)$offeringData['section_name'] : '';
-        $startDate = $this->isoToMysql($offeringData['start_date'] ?? null);
-        $endDate = $this->isoToMysql($offeringData['end_date'] ?? null);
+        $startDate = CourseOfferingDates::isoToMysql($offeringData['start_date'] ?? null);
+        $endDate = CourseOfferingDates::isoToMysql($offeringData['end_date'] ?? null);
 
         $course = $this->findCourse($criteria['course'], $currentReads);
         if (!$course) {
@@ -143,7 +143,7 @@ class CourseOfferingLinkService
         }
         if ($startDate !== null) $offering->start_date = $startDate;
         if ($endDate !== null) $offering->end_date = $endDate;
-        $offering->status = $this->computeOfferingStatus($offering->start_date, $offering->end_date);
+        $offering->status = CourseOfferingDates::computeLinkOfferingStatus($offering->start_date, $offering->end_date);
 
         try {
             $saved = $offering->save();
@@ -279,19 +279,4 @@ class CourseOfferingLinkService
         }
     }
 
-    private function isoToMysql($value)
-    {
-        if (!$value) return null;
-        $date = new \DateTimeImmutable($value);
-        return $date->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
-    }
-
-    private function computeOfferingStatus($start, $end)
-    {
-        if (!$start || !$end) return 'active';
-        $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
-        $startDate = new \DateTimeImmutable($start, new \DateTimeZone('UTC'));
-        $endDate = new \DateTimeImmutable($end, new \DateTimeZone('UTC'));
-        return ($now >= $startDate && $now <= $endDate) ? 'active' : 'inactive';
-    }
 }
