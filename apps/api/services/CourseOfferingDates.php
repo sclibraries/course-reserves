@@ -14,15 +14,6 @@ class CourseOfferingDates
 
     public static function computeOfferingStatus($start, $end)
     {
-        $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
-        $startDate = $start ? new \DateTimeImmutable($start, new \DateTimeZone('UTC')) : null;
-        $endDate = $end ? new \DateTimeImmutable($end, new \DateTimeZone('UTC')) : null;
-        if (!$startDate || !$endDate) return 'active';
-        return ($now >= $startDate && $now <= $endDate) ? 'active' : 'inactive';
-    }
-
-    public static function computeLinkOfferingStatus($start, $end)
-    {
         if (!$start || !$end) return 'active';
         $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
         $startDate = new \DateTimeImmutable($start, new \DateTimeZone('UTC'));

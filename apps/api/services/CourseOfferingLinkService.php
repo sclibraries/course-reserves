@@ -143,7 +143,7 @@ class CourseOfferingLinkService
         }
         if ($startDate !== null) $offering->start_date = $startDate;
         if ($endDate !== null) $offering->end_date = $endDate;
-        $offering->status = CourseOfferingDates::computeLinkOfferingStatus($offering->start_date, $offering->end_date);
+        $offering->status = CourseOfferingDates::computeOfferingStatus($offering->start_date, $offering->end_date);
 
         try {
             $saved = $offering->save();
