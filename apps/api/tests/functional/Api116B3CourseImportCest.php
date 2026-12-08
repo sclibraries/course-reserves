@@ -121,7 +121,7 @@ class Api116B3CourseImportCest extends BaseFunctionalCest
         }
         Assert::assertSame(1, substr_count($result['output'], 'Created resource (ID:'));
         Assert::assertSame(1, substr_count($result['output'], 'Processed: 3, Linked: 2, Not linked: 1'));
-        Assert::assertSame([1, 1, 1, 1], $this->importedRowCounts());
+        Assert::assertSame([1, 1, 3, 1], $this->importedRowCounts());
     }
 
     public function importExhaustionRollsBackAndOmitsSuccessOutput(FunctionalTester $I)
