@@ -206,6 +206,10 @@ function runConcurrencyOperation($operation, array $request, $db, &$attempt)
         PublicationDestinationConcurrencyWorkerOps::assertFixtureManifest($request['manifest'] ?? [], $db);
         return SharedRowConcurrencyWorkerOps::run($operation, $request, $db);
     }
+    if (strpos($operation, 'api116b3c3d1b2_') === 0) {
+        require_once __DIR__ . '/Api116B3c3d1b2ConcurrencyWorkerOps.php';
+        return Api116B3c3d1b2ConcurrencyWorkerOps::run($request, $db);
+    }
     if (strpos($operation, 'checklist_') === 0 || $operation === 'faculty_delete') {
         return Api119A2ChecklistWorker::run($operation, $request, $db);
     }

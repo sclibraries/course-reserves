@@ -99,7 +99,7 @@ class StaffGroupService
 
     public function deleteGroup($id, array $actor)
     {
-        return Transactional::run(function ($transaction) use ($id, $actor) {
+        return Transactional::retrying(function ($transaction) use ($id, $actor) {
             $group = $this->repository->find($id, true);
             if (!$group) {
                 $transaction->rollBack();

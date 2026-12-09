@@ -94,11 +94,17 @@ class StaffGroupRepository
 
     public function hasAssignedItems($groupId)
     {
-        return (int)Yii::$app->db->createCommand(
-            'SELECT (SELECT COUNT(*) FROM submission_new_resources WHERE assigned_group_id = :new_id) '
-            . '+ (SELECT COUNT(*) FROM submission_reuse_resources WHERE assigned_group_id = :reuse_id)',
-            [':new_id' => (int)$groupId, ':reuse_id' => (int)$groupId]
-        )->queryScalar() > 0;
+        $newItems = $this->hasAssignedItemsIn('submission_new_resources', $groupId);
+        $reuseItems = $this->hasAssignedItemsIn('submission_reuse_resources', $groupId);
+        return $newItems || $reuseItems;
+    }
+
+    private function hasAssignedItemsIn($table, $groupId)
+    {
+        return (bool)Yii::$app->db->createCommand(
+            'SELECT id FROM ' . $table . ' WHERE assigned_group_id = :group_id LIMIT 1 LOCK IN SHARE MODE',
+            [':group_id' => (int)$groupId]
+        )->queryScalar();
     }
 
     public function insertMember($groupId, $username, $addedBy)

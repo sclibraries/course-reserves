@@ -107,7 +107,7 @@ class FlowAdminService
 
     public function deleteFlow($id, array $actor)
     {
-        return Transactional::run(function ($transaction) use ($id, $actor) {
+        return Transactional::retrying(function ($transaction) use ($id, $actor) {
             $flow = $this->flows->flow($id, true);
             if (!$flow) {
                 $transaction->rollBack();
