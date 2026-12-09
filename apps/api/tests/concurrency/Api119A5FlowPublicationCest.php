@@ -257,7 +257,10 @@ class Api119A5FlowPublicationCest extends Api116B1ConcurrencyCase
             )->queryScalar();
             $this->setMaterialMapping($newFlow);
             $this->supervisor->release($label, 'discovered', 1);
-            $this->awaitWaiting($label, '/FROM\s+material_type_flows\b.*LOCK\s+IN\s+SHARE\s+MODE/is');
+            $this->awaitFlowPublicationWait(
+                $label,
+                '/FROM\s+material_type_flows\b.*LOCK\s+IN\s+SHARE\s+MODE/is'
+            );
             $owner->commit();
         } catch (\Throwable $exception) {
             if ($owner->isActive) {
@@ -504,7 +507,7 @@ class Api119A5FlowPublicationCest extends Api116B1ConcurrencyCase
         Assert::assertNotEmpty($run['closed_at']);
     }
 
-    private function awaitWaiting($label, $pattern)
+    private function awaitFlowPublicationWait($label, $pattern)
     {
         $deadline = microtime(true) + 8.0;
         while (microtime(true) < $deadline) {
