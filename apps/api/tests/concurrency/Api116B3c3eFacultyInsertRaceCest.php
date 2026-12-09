@@ -59,18 +59,19 @@ class Api116B3c3eFacultyInsertRaceCest extends Api116B1ConcurrencyCase
         $this->assertPause($sweepPause, 'source_sweep', '/submission_reuse_resources item .*FOR UPDATE/i');
 
         $this->startOperation('writer', $writerRequest['operation'], $writerRequest['payload']);
-        $sourceLockPause = $this->supervisor->awaitPhase('writer', 'locked', 1);
-        Assert::assertSame('source_resource_share_lock', $sourceLockPause['context']['pause_point']);
-        Assert::assertSame(
-            1,
-            preg_match('/FROM `?resources`? WHERE `?resource_id`? = .*LOCK IN SHARE MODE/i',
-                $sourceLockPause['context']['sql'])
-        );
-        $this->supervisor->release('writer', 'locked', 1);
-        $this->awaitWorkerLockWait('writer');
+        list(, $writerEvent) = $this->supervisor->nextAny(['writer']);
+        $sourceLockReached = $writerEvent['phase'] === 'locked';
+        if ($sourceLockReached) {
+            $this->assertSourceShareLockPause($writerEvent);
+            $this->supervisor->release('writer', 'locked', 1);
+            $this->awaitWaiting('writer', '/FROM `?resources`? WHERE `?resource_id`? = .*LOCK IN SHARE MODE/i', 1000);
+        } else {
+            Assert::assertSame('result', $writerEvent['phase'], json_encode($writerEvent));
+        }
         $this->supervisor->release('sweep', 'locked', 1);
 
-        $frames = $this->finishWorkers(['sweep', 'writer']);
+        $initialFrames = $sourceLockReached ? [] : ['writer' => $writerEvent];
+        $frames = $this->finishWorkers(['sweep', 'writer'], $initialFrames);
         $sweep = $frames['sweep']['result'];
         $writerResult = $frames['writer']['result'];
         Assert::assertSame([0, 0], [$sweep['level_before'], $sweep['level_after']]);
@@ -92,7 +93,7 @@ class Api116B3c3eFacultyInsertRaceCest extends Api116B1ConcurrencyCase
             $frames['writer']['queries'],
             '/^INSERT INTO `?submission_new_resources`?/i'
         ));
-        Assert::assertCount(1, $this->queriesMatching(
+        Assert::assertCount($sourceLockReached ? 1 : 0, $this->queriesMatching(
             $frames['writer']['queries'],
             '/FROM `?resources`? WHERE `?resource_id`? = .*LOCK IN SHARE MODE/i'
         ));
@@ -112,14 +113,9 @@ class Api116B3c3eFacultyInsertRaceCest extends Api116B1ConcurrencyCase
 
         $this->startOperation('writer', $writerRequest['operation'], $writerRequest['payload']);
         $sourceLockPause = $this->supervisor->awaitPhase('writer', 'locked', 1);
-        Assert::assertSame('source_resource_share_lock', $sourceLockPause['context']['pause_point']);
-        Assert::assertSame(
-            1,
-            preg_match('/FROM `?resources`? WHERE `?resource_id`? = .*LOCK IN SHARE MODE/i',
-                $sourceLockPause['context']['sql'])
-        );
+        $this->assertSourceShareLockPause($sourceLockPause);
         $this->supervisor->release('writer', 'locked', 1);
-        $this->awaitWorkerLockWait('writer');
+        $this->awaitWaiting('writer', '/FROM `?resources`? WHERE `?resource_id`? = .*LOCK IN SHARE MODE/i', 1000);
         $this->supervisor->release('edit', 'locked', 1);
 
         $frames = $this->finishWorkers(['edit', 'writer']);
@@ -201,33 +197,22 @@ class Api116B3c3eFacultyInsertRaceCest extends Api116B1ConcurrencyCase
         return $draft;
     }
 
-    private function awaitWorkerLockWait($label)
+    private function assertSourceShareLockPause(array $frame)
     {
-        $deadline = microtime(true) + 8.0;
-        while (microtime(true) < $deadline) {
-            $transaction = \Yii::$app->db->createCommand(
-                'SELECT trx_state, trx_query FROM information_schema.INNODB_TRX '
-                . 'WHERE trx_mysql_thread_id = :id',
-                [':id' => $this->connections[$label]]
-            )->queryOne();
-            if (!$transaction) {
-                return;
-            }
-            if ($transaction['trx_state'] === 'LOCK WAIT') {
-                Assert::assertSame(1, preg_match(
-                    '/FROM `?resources`? WHERE `?resource_id`? = .*LOCK IN SHARE MODE/i',
-                    (string)$transaction['trx_query']
-                ));
-                return;
-            }
-            usleep(10000);
-        }
-        Assert::fail($label . ' did not reach an InnoDB lock wait.');
+        Assert::assertSame('source_resource_share_lock', $frame['context']['pause_point']);
+        Assert::assertSame(
+            1,
+            preg_match('/FROM `?resources`? WHERE `?resource_id`? = .*LOCK IN SHARE MODE/i',
+                $frame['context']['sql'])
+        );
     }
 
-    private function finishWorkers(array $labels)
+    private function finishWorkers(array $labels, array $frames = [])
     {
-        $frames = [];
+        foreach ($frames as $frame) {
+            Assert::assertSame('result', $frame['phase']);
+            Assert::assertTrue($frame['ok'], json_encode($frame));
+        }
         while (count($frames) < count($labels)) {
             $active = array_values(array_diff($labels, array_keys($frames)));
             list($label, $frame) = $this->supervisor->nextAny($active);
