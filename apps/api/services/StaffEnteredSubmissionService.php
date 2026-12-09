@@ -55,6 +55,15 @@ class StaffEnteredSubmissionService
         }
 
         try {
+            $preparedSyllabus = $this->syllabi->prepare($input['syllabus']);
+        } catch (SyllabusException $exception) {
+            return [
+                'status_code' => $exception->getStatusCode(),
+                'body' => $exception->toResponse(),
+            ];
+        }
+
+        try {
             $listing = $this->links->fetchListing($input['listing_id'], $input['context']['course_code']);
         } catch (FolioListingLookupException $exception) {
             $result = $exception->getResult();
@@ -62,12 +71,13 @@ class StaffEnteredSubmissionService
         }
 
         $storedBasename = null;
-        $afterCreate = function ($submission) use ($input, $actor, $listing, &$storedBasename) {
+        $afterCreate = function ($submission) use ($input, $actor, $listing, $preparedSyllabus, &$storedBasename) {
             $this->syllabi->add(
                 $submission->submission_id,
                 $input['syllabus'],
                 $actor,
-                $storedBasename
+                $storedBasename,
+                $preparedSyllabus
             );
             $link = $this->links->linkFetchedListing(
                 $submission->submission_uuid,

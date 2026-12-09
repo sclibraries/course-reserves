@@ -17,13 +17,17 @@ trait Api116B3c3c2StaffCreateSupport
             }
         }
         if ($segment) $segments[] = $segment;
+        // Final rollback bookkeeping can form a tail segment with no retry attempt.
+        $offeringLockPattern = '/SELECT [`]?offering_id[`]? FROM [`]?course_offerings[`]? '
+            . 'WHERE [`]?offering_id[`]? IN\s*\(([^)]*)\) ORDER BY [`]?offering_id[`]? FOR UPDATE/i';
+        $segments = array_values(array_filter($segments, function ($segment) use ($offeringLockPattern) {
+            return $this->matchingIndexes($segment, $offeringLockPattern) !== [];
+        }));
         Assert::assertCount($attempts, $segments);
         sort($offeringIds, SORT_NUMERIC);
         sort($courseIds, SORT_NUMERIC);
 
         foreach ($segments as $segment) {
-            $offeringLockPattern = '/SELECT [`]?offering_id[`]? FROM [`]?course_offerings[`]? '
-                . 'WHERE [`]?offering_id[`]? IN\s*\(([^)]*)\) ORDER BY [`]?offering_id[`]? FOR UPDATE/i';
             $offeringLocks = $this->matchingIndexes($segment, $offeringLockPattern);
             $locks = $this->matchingIndexes($segment, '/\b(?:FOR UPDATE|LOCK IN SHARE MODE)\b/i');
             Assert::assertNotEmpty($offeringLocks);

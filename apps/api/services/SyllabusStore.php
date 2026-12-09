@@ -21,16 +21,34 @@ class SyllabusStore
         $this->uploadValidator = new SyllabusUploadValidator($maxUploadBytes);
     }
 
-    public function add($submissionId, array $payload, array $actor, &$storedBasename = null)
+    public function add($submissionId, array $payload, array $actor, &$storedBasename = null, ?array $prepared = null)
     {
         $storedBasename = null;
-        if (array_key_exists('google_doc_url', $payload)) {
-            if (array_intersect(['filename', 'mime_type', 'content_base64', 'extracted_text'], array_keys($payload))) {
-                throw new SyllabusException('Send a Google Doc link or a file, not both.', 'invalid_syllabus', 400);
-            }
-            return $this->storeGoogleDoc($submissionId, $payload['google_doc_url'], $actor, $storedBasename);
-        }
-        return $this->storeUpload($submissionId, $payload, $actor, $storedBasename);
+        $prepared = $prepared === null ? $this->prepare($payload) : $prepared;
+        return $this->store($submissionId, $prepared['source'], $prepared['document_id'], $prepared['source_url'],
+            $prepared['original_filename'], $prepared['mime_type'], $prepared['bytes'], $prepared['text'],
+            $prepared['extension'], $actor, $storedBasename);
+    }
+
+    public function prepare(array $payload)
+    {
+        return (new SyllabusPayloadPreparer($this->uploadValidator, function ($documentId) {
+            return $this->fetchGoogleDocText($documentId);
+        }))->prepare($payload);
+    }
+
+    public function storeUpload($submissionId, array $payload, array $actor, &$storedBasename = null)
+    {
+        $upload = $this->uploadValidator->validate($payload);
+        $extension = $upload['mime_type'] === SyllabusUploadValidator::PDF_MIME ? 'pdf' : 'docx';
+        return $this->store($submissionId, 'upload', null, null, $upload['original_filename'],
+            $upload['mime_type'], $upload['bytes'], $upload['extracted_text'], $extension, $actor, $storedBasename);
+    }
+
+    public function storeGoogleDoc($submissionId, $url, array $actor, &$storedBasename = null)
+    {
+        $prepared = $this->prepare(['google_doc_url' => $url]);
+        return $this->add($submissionId, ['google_doc_url' => $url], $actor, $storedBasename, $prepared);
     }
 
     public function removeStoredFile($storedBasename)
@@ -45,30 +63,6 @@ class SyllabusStore
         if (file_exists($path) || is_link($path)) {
             throw new \RuntimeException('Stored syllabus file remains after transaction failure.');
         }
-    }
-
-    public function storeUpload($submissionId, array $payload, array $actor, &$storedBasename = null)
-    {
-        $upload = $this->uploadValidator->validate($payload);
-        $extension = $upload['mime_type'] === SyllabusUploadValidator::PDF_MIME ? 'pdf' : 'docx';
-        return $this->store($submissionId, 'upload', null, null, $upload['original_filename'],
-            $upload['mime_type'], $upload['bytes'], $upload['extracted_text'], $extension, $actor, $storedBasename);
-    }
-
-    public function storeGoogleDoc($submissionId, $url, array $actor, &$storedBasename = null)
-    {
-        $documentId = GoogleDocUrl::documentId($url);
-        if ($documentId === null) {
-            throw new SyllabusException(
-                'Use a Google Docs link in the form https://docs.google.com/document/d/ID/…',
-                'invalid_google_doc_url',
-                422
-            );
-        }
-        $text = $this->fetchGoogleDocText($documentId);
-        $url = GoogleDocUrl::sourceUrl($documentId);
-        return $this->store($submissionId, 'google_doc', $documentId, $url, 'syllabus.txt', 'text/plain',
-            $text, $text, 'txt', $actor, $storedBasename);
     }
 
     public function googleDocText($url)
