@@ -7,7 +7,7 @@ use PHPUnit\Framework\Assert;
 /** Distinguishes reactivation target lookup and previous-offering selection rules. */
 class Api116B3c1b3ReactivateChoicesCest extends Api109FunctionalCest
 {
-    private $prefix = 'test-api116b3c1b3-';
+    protected $prefix = 'test-api116b3c1b3-';
     private $fixtures;
 
     public function _before(FunctionalTester $I)
