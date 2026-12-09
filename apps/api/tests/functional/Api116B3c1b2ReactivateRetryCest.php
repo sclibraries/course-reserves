@@ -245,20 +245,35 @@ class Api116B3c1b2ReactivateRetryCest extends Api109FunctionalCest
 
     private function assertDecidingReadsAreCurrent(array $queries, $attemptCount)
     {
-        $starts = [];
+        $discoveryIndexes = [];
+        $lockIndexes = [];
         foreach ($queries as $index => $sql) {
+            if (preg_match(
+                '/^\\s*SELECT\\s+`?offering_id`?\\s+FROM\\s+`?course_offerings`?\\s+'
+                . 'WHERE\\s+`?course_id`?\\s*=/i',
+                $sql
+            )) {
+                $discoveryIndexes[] = $index;
+            }
             if (preg_match(
                 '/FROM `?course_offerings`? WHERE `?offering_id`? IN \\([^)]*\\) '
                 . 'ORDER BY `?offering_id`? FOR UPDATE/i',
                 $sql
             )) {
-                $starts[] = $index;
+                $lockIndexes[] = $index;
             }
         }
-        Assert::assertCount($attemptCount, $starts, 'Each attempt must start by locking the known offerings.');
-        $starts[] = count($queries);
+        Assert::assertCount($attemptCount, $discoveryIndexes, 'Each attempt must discover the course offerings.');
+        Assert::assertCount($attemptCount, $lockIndexes, 'Each attempt must lock the known offerings.');
         for ($attempt = 0; $attempt < $attemptCount; $attempt++) {
-            foreach (array_slice($queries, $starts[$attempt], $starts[$attempt + 1] - $starts[$attempt]) as $sql) {
+            Assert::assertLessThan($lockIndexes[$attempt], $discoveryIndexes[$attempt]);
+            $end = $attempt + 1 < $attemptCount ? $discoveryIndexes[$attempt + 1] : count($queries);
+            if ($attempt + 1 < $attemptCount) {
+                Assert::assertLessThan($lockIndexes[$attempt + 1], $discoveryIndexes[$attempt + 1]);
+            }
+            Assert::assertLessThan($end, $lockIndexes[$attempt]);
+            for ($index = $lockIndexes[$attempt] + 1; $index < $end; $index++) {
+                $sql = $queries[$index];
                 if (preg_match('/^\\s*SELECT\\b/i', $sql)
                     && preg_match('/\\bFROM `?(courses|course_offerings|course_resources)`?/i', $sql)) {
                     Assert::assertSame(

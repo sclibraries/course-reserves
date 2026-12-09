@@ -37,10 +37,10 @@ class Api116B3c1b2CopyForwardCest extends Api116B1ConcurrencyCase
         $target = $this->copyRequest($course, [
             'folio_course_id' => 'test-api116b3c1b2-same-term-target-' . $run,
             'term_id' => $targetTermId,
-            'term_name' => 'Fall 2038',
+            'term_name' => 'Fall 2037',
             'section_name' => '01',
-            'start_date' => '2038-01-10 00:00:00',
-            'end_date' => '2038-06-30 23:59:59',
+            'start_date' => '2037-01-10 00:00:00',
+            'end_date' => '2037-06-30 23:59:59',
         ]);
         $this->newTargetKeys[] = ['course_id' => $course['course_id'], 'term_id' => $targetTermId];
         $countsBefore = $this->publicationCounts();
@@ -103,8 +103,8 @@ class Api116B3c1b2CopyForwardCest extends Api116B1ConcurrencyCase
             'term_id' => $targetTermId,
             'term_name' => 'Target term',
             'section_name' => '01',
-            'start_date' => '2038-01-10 00:00:00',
-            'end_date' => '2038-06-30 23:59:59',
+            'start_date' => '2037-01-10 00:00:00',
+            'end_date' => '2037-06-30 23:59:59',
         ]);
         $this->newTargetKeys[] = ['course_id' => $course['course_id'], 'term_id' => $targetTermId];
         $countsBefore = $this->publicationCounts();
