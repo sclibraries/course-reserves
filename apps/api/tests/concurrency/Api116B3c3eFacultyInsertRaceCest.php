@@ -123,7 +123,7 @@ class Api116B3c3eFacultyInsertRaceCest extends Api116B1ConcurrencyCase
     {
         $source = $this->electronic($suffix);
         $item = $this->item($suffix . '-existing', $this->offering, 'new_table_reuse');
-        $this->setMarkers($item, ['source_resource_id' => (string)$source['resource_id']]);
+        $this->tracker->fixture()->setMarkers($item, ['source_resource_id' => (string)$source['resource_id']]);
         return $source;
     }
 
