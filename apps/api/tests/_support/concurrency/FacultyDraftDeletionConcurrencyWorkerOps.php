@@ -1,3 +1,5 @@
+<?php
+
 use app\services\FacultyDraftService;
 use app\services\ItemWriteLock;
 use app\services\PublicationDestinationLock;
