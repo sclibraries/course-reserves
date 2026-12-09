@@ -55,6 +55,21 @@ class SubmissionLinkService
         return $this->linkListing($uuid, $listingId, $actor, null, false);
     }
 
+    public function fetchListing($listingId, $courseCode)
+    {
+        return $this->courseOfferingService->fetchListing($listingId, $courseCode);
+    }
+
+    public function discoverTargetIdsFromListing(array $listing)
+    {
+        return $this->courseOfferingService->discoverIdsFromListing($listing);
+    }
+
+    public function linkFetchedListing($uuid, $listingId, array $actor, array $listing)
+    {
+        return $this->linkListing($uuid, $listingId, $actor, null, false, $listing);
+    }
+
     public function override($uuid, $listingId, $reason, array $actor)
     {
         $reason = $this->requiredReason($reason);
@@ -173,7 +188,7 @@ class SubmissionLinkService
         });
     }
 
-    private function linkListing($uuid, $listingId, array $actor, $reason, $override)
+    private function linkListing($uuid, $listingId, array $actor, $reason, $override, $listing = null)
     {
         if (!$listingId) throw new BadRequestHttpException('folio_course_listing_id is required.');
         $submission = $this->findSubmission($uuid);
@@ -185,10 +200,12 @@ class SubmissionLinkService
             ]];
         }
 
-        try {
-            $listing = $this->courseOfferingService->fetchListing($listingId, $submission->course_code);
-        } catch (FolioListingLookupException $exception) {
-            return $exception->getResult();
+        if ($listing === null) {
+            try {
+                $listing = $this->courseOfferingService->fetchListing($listingId, $submission->course_code);
+            } catch (FolioListingLookupException $exception) {
+                return $exception->getResult();
+            }
         }
 
         $preflightRosterTermWasEmpty = empty($submission->roster_term_id);

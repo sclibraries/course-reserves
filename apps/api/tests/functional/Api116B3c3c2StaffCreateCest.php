@@ -3,15 +3,19 @@
 require_once __DIR__ . '/../_support/Api116B1CommittedConnection.php';
 require_once __DIR__ . '/../_support/Api116AFixture.php';
 require_once __DIR__ . '/../_support/Api119A3MutationCommand.php';
+require_once __DIR__ . '/Api116B3c3c2StaffCreateSupport.php';
 
 use app\services\FolioService;
 use app\services\GoogleDocFetcher;
 use app\services\GoogleDocFetcherInterface;
+use app\services\SyllabusStore;
 use PHPUnit\Framework\Assert;
 
 /** Staff submission retries preserve the syllabus file and report exhausted contention. */
 class Api116B3c3c2StaffCreateCest extends BaseFunctionalCest
 {
+    use Api116B3c3c2StaffCreateSupport;
+
     private $restore;
     private $fixture;
     private $prefix;
@@ -21,6 +25,9 @@ class Api116B3c3c2StaffCreateCest extends BaseFunctionalCest
     private $folderNames = [];
     private $filesBefore = [];
     private $materialTypeName;
+    private $syllabusDirectory;
+    private $previousSyllabusDefinition;
+    private $syllabusStore;
 
     public function _before(FunctionalTester $I)
     {
@@ -28,11 +35,21 @@ class Api116B3c3c2StaffCreateCest extends BaseFunctionalCest
         parent::_before($I);
         $this->prefix = 'test-api116b3c3c2-' . substr(md5(uniqid('', true)), 0, 8) . '-';
         $this->fixture = new Api116AFixture($this->prefix);
+        $this->syllabusDirectory = \Yii::getAlias('@runtime/syllabi/' . $this->prefix);
+        \yii\helpers\FileHelper::createDirectory($this->syllabusDirectory, 0700, true);
         $this->filesBefore = $this->storedFiles();
         $this->previousFetcherDefinition = \Yii::$container->getDefinitions()[GoogleDocFetcherInterface::class];
+        $this->previousSyllabusDefinition = \Yii::$container->getDefinitions()[SyllabusStore::class];
         $this->folio = new TestApi116B3c3c2FolioService();
         \Yii::$container->set(FolioService::class, $this->folio);
         \Yii::$container->set(GoogleDocFetcherInterface::class, $this->googleFetcher());
+        $settings = \Yii::$app->params['syllabus'];
+        $this->syllabusStore = new TestApi116B3c3c2TrackingSyllabusStore(
+            \Yii::$container->get(GoogleDocFetcherInterface::class),
+            $this->syllabusDirectory,
+            $settings['maxUploadBytes']
+        );
+        \Yii::$container->set(SyllabusStore::class, $this->syllabusStore);
         $db = \Yii::$app->db;
         $this->commandClass = $db->commandClass;
         $db->commandClass = Api119A3MutationCommand::class;
@@ -56,6 +73,7 @@ class Api116B3c3c2StaffCreateCest extends BaseFunctionalCest
         } finally {
             \Yii::$container->clear(FolioService::class);
             \Yii::$container->set(GoogleDocFetcherInterface::class, $this->previousFetcherDefinition);
+            \Yii::$container->set(SyllabusStore::class, $this->previousSyllabusDefinition);
             call_user_func($this->restore);
         }
     }
@@ -64,13 +82,18 @@ class Api116B3c3c2StaffCreateCest extends BaseFunctionalCest
     {
         $payload = $this->prepareCase('replay');
         Api119A3MutationCommand::resetQueries();
-        Api119A3MutationCommand::failNext('/^\s*INSERT\s+INTO\s+`?workflow_events`?/i', 1);
+        Api119A3MutationCommand::failNext('/^\s*INSERT\s+INTO\s+`?workflow_events`?/i', 1,
+            function ($failure) {
+                $this->assertFailedSyllabusAttempt($failure);
+            });
 
         $this->post($I, $payload);
 
         $I->seeResponseCodeIs(201);
         Assert::assertSame(1, Api119A3MutationCommand::matches());
-        $this->assertAttemptReadsAndLockOrder(Api119A3MutationCommand::queries(), 2);
+        $this->assertAttemptReadsAndLockOrder(Api119A3MutationCommand::queries(), 2,
+            [$this->folio->expectedOfferingId], [$this->folio->expectedCourseId]);
+        Assert::assertSame(1, $this->ownerSubmissionCount());
         $submissionId = $this->submissionId();
         Assert::assertNotNull($submissionId);
         Assert::assertSame(1, $this->rowCount('submission_syllabi', $submissionId));
@@ -78,8 +101,10 @@ class Api116B3c3c2StaffCreateCest extends BaseFunctionalCest
         $storedPath = \Yii::$app->db->createCommand(
             'SELECT stored_path FROM submission_syllabi WHERE submission_id = :id', [':id' => $submissionId]
         )->queryScalar();
-        Assert::assertFileExists(\Yii::getAlias('@runtime/syllabi') . DIRECTORY_SEPARATOR . $storedPath);
-        Assert::assertCount(1, array_diff($this->storedFiles(), $this->filesBefore));
+        Assert::assertFileExists($this->syllabusDirectory . DIRECTORY_SEPARATOR . $storedPath);
+        $expectedFiles = array_merge($this->filesBefore, [$storedPath]);
+        sort($expectedFiles);
+        Assert::assertSame($expectedFiles, $this->storedFiles());
         Assert::assertSame(0, Api116B1CommittedConnection::level());
     }
 
@@ -87,7 +112,10 @@ class Api116B3c3c2StaffCreateCest extends BaseFunctionalCest
     {
         $payload = $this->prepareCase('exhaust');
         Api119A3MutationCommand::resetQueries();
-        Api119A3MutationCommand::failNext('/^\s*INSERT\s+INTO\s+`?workflow_events`?/i', 3);
+        Api119A3MutationCommand::failNext('/^\s*INSERT\s+INTO\s+`?workflow_events`?/i', 3,
+            function ($failure) {
+                $this->assertFailedSyllabusAttempt($failure);
+            });
 
         $this->post($I, $payload);
 
@@ -96,7 +124,9 @@ class Api116B3c3c2StaffCreateCest extends BaseFunctionalCest
         Assert::assertSame('item_contention', $response['error_code']);
         Assert::assertNotEmpty($response['reference']);
         Assert::assertSame(3, Api119A3MutationCommand::matches());
-        $this->assertAttemptReadsAndLockOrder(Api119A3MutationCommand::queries(), 3);
+        $this->assertAttemptReadsAndLockOrder(Api119A3MutationCommand::queries(), 3,
+            [$this->folio->expectedOfferingId], [$this->folio->expectedCourseId]);
+        Assert::assertSame(0, $this->ownerSubmissionCount());
         Assert::assertNull($this->submissionId());
         Assert::assertSame(0, (int)\Yii::$app->db->createCommand(
             'SELECT COUNT(*) FROM submission_syllabi s '
@@ -129,7 +159,7 @@ class Api116B3c3c2StaffCreateCest extends BaseFunctionalCest
         ];
         $this->folio->listing = $listing;
         \Yii::$app->db->createCommand()->insert('material_types', ['name' => $this->materialTypeName])->execute();
-        $this->fixture->createCourseOffering([
+        $target = $this->fixture->createCourseOffering([
             'course_name' => $listing['name'],
             'course_number' => $courseCode,
             'department_id' => $listing['departmentId'],
@@ -142,6 +172,8 @@ class Api116B3c3c2StaffCreateCest extends BaseFunctionalCest
             'term_name' => 'Stale term name',
             'section_name' => '99',
         ]);
+        $this->folio->expectedOfferingId = $target['offering_id'];
+        $this->folio->expectedCourseId = $target['course_id'];
 
         return [
             'folio_course_listing_id' => $listingId,
@@ -156,48 +188,13 @@ class Api116B3c3c2StaffCreateCest extends BaseFunctionalCest
         ];
     }
 
-    private function assertAttemptReadsAndLockOrder(array $queries, $attempts)
+    private function assertFailedSyllabusAttempt($failure)
     {
-        $lockPattern = '/SELECT [`]?offering_id[`]? FROM [`]?course_offerings[`]? '
-            . 'WHERE [`]?offering_id[`]? IN\s*\([^)]*\) ORDER BY [`]?offering_id[`]? FOR UPDATE/i';
-        $targetPattern = '/SELECT offering_id, course_id FROM [`]?course_offerings[`]? '
-            . 'WHERE folio_course_id/i';
-        $targetChecks = $this->matchingIndexes($queries, $targetPattern);
-        Assert::assertCount($attempts, $targetChecks, 'Each attempt must discover the target before writing.');
-        foreach ($targetChecks as $attempt => $start) {
-            $end = $targetChecks[$attempt + 1] ?? count($queries);
-            $segment = array_slice($queries, $start, $end - $start);
-            $offeringLocks = $this->matchingIndexes($segment, $lockPattern);
-            Assert::assertNotEmpty($offeringLocks, 'Known offerings must be locked after discovery.');
-            $write = $this->matchingIndexes($segment, '/INSERT INTO [`]?faculty_submissions[`]?/i');
-            Assert::assertCount(1, $write);
-            Assert::assertGreaterThan(0, $offeringLocks[0], 'Offerings are discovered before they are locked.');
-            Assert::assertLessThan($write[0], $offeringLocks[0], 'The offering lock must precede the first write.');
-            $courseLocks = $this->matchingIndexes($segment,
-                '/SELECT [`]?course_id[`]? FROM [`]?courses[`]? WHERE [`]?course_id[`]? IN.*FOR UPDATE/i');
-            Assert::assertCount(1, $courseLocks, 'Known courses must be locked by id after offering locks.');
-            Assert::assertGreaterThan($offeringLocks[0], $courseLocks[0]);
-            Assert::assertLessThan($write[0], $courseLocks[0]);
-            Assert::assertSame(1, count($this->matchingIndexes($segment,
-                '/SELECT \* FROM [`]?faculty_submissions[`]?.*shibboleth_user_id.*FOR UPDATE/i')));
-            Assert::assertSame(1, count($this->matchingIndexes($segment,
-                '/SELECT [`]?material_type_id[`]? FROM [`]?material_types[`]?.*FOR UPDATE/i')));
-            $duplicateRead = $this->matchingIndexes($segment,
-                '/SELECT \* FROM [`]?faculty_submissions[`]?.*shibboleth_user_id.*FOR UPDATE/i');
-            $typeRead = $this->matchingIndexes($segment,
-                '/SELECT [`]?material_type_id[`]? FROM [`]?material_types[`]?.*FOR UPDATE/i');
-            Assert::assertLessThan($write[0], $duplicateRead[0]);
-            Assert::assertLessThan($typeRead[0], $write[0]);
-        }
-    }
-
-    private function matchingIndexes(array $queries, $pattern)
-    {
-        $matches = [];
-        foreach ($queries as $index => $sql) {
-            if (preg_match($pattern, $sql)) $matches[] = $index;
-        }
-        return $matches;
+        Assert::assertSame($failure, count($this->syllabusStore->inserted));
+        $attempt = $this->syllabusStore->inserted[$failure - 1];
+        Assert::assertGreaterThan(0, $attempt['id']);
+        Assert::assertGreaterThan(0, $attempt['submission_id']);
+        Assert::assertFileExists($this->syllabusDirectory . DIRECTORY_SEPARATOR . $attempt['basename']);
     }
 
     private function post(FunctionalTester $I, array $payload)
@@ -240,52 +237,13 @@ class Api116B3c3c2StaffCreateCest extends BaseFunctionalCest
         )->queryScalar();
     }
 
-    private function storedFiles()
-    {
-        $files = glob(\Yii::getAlias('@runtime/syllabi') . DIRECTORY_SEPARATOR . '*') ?: [];
-        sort($files);
-        return array_map('basename', $files);
-    }
-
-    private function cleanupSubmissions()
-    {
-        $db = \Yii::$app->db;
-        $ids = $db->createCommand(
-            'SELECT submission_id FROM faculty_submissions WHERE shibboleth_user_id LIKE :owner',
-            [':owner' => $this->prefix . 'faculty%']
-        )->queryColumn();
-        if ($ids) {
-            $paths = $db->createCommand(
-                'SELECT stored_path FROM submission_syllabi WHERE submission_id IN ('
-                . implode(',', array_map('intval', $ids)) . ')'
-            )->queryColumn();
-            foreach ([
-                'workflow_events', 'submission_syllabi', 'submission_communications', 'submission_metadata',
-                'submission_publication_state', 'submission_new_resources', 'submission_reuse_resources',
-                'submission_folders',
-            ] as $table) {
-                $db->createCommand()->delete($table, ['submission_id' => $ids])->execute();
-            }
-            $db->createCommand()->delete('faculty_submissions', ['submission_id' => $ids])->execute();
-            foreach ($paths as $path) {
-                $stored = \Yii::getAlias('@runtime/syllabi') . DIRECTORY_SEPARATOR . basename($path);
-                if (is_file($stored)) @unlink($stored);
-            }
-        }
-    }
-
-    private function removeNewFiles()
-    {
-        foreach (array_diff($this->storedFiles(), $this->filesBefore) as $file) {
-            $path = \Yii::getAlias('@runtime/syllabi') . DIRECTORY_SEPARATOR . $file;
-            if (is_file($path)) @unlink($path);
-        }
-    }
 }
 
 class TestApi116B3c3c2FolioService
 {
     public $listing;
+    public $expectedOfferingId;
+    public $expectedCourseId;
 
     public function searchCoursesStrict($query)
     {

@@ -35,12 +35,16 @@ class StaffEnteredSubmissionService
             return $this->error(422, $input['error_code']);
         }
         try {
+            $resources = $this->payloads->validationResources($this->payloads->payloadResources($input['data']));
             $this->payloads->validate(
                 $input['data']['courseInfo'],
-                $this->payloads->validationResources($this->payloads->payloadResources($input['data']))
+                $resources
             );
         } catch (BadRequestHttpException $exception) {
             return $this->error(422, 'invalid_submission');
+        }
+        if (!$this->validMaterialTypes($resources)) {
+            throw new BadRequestHttpException('Material type must be a string or null.');
         }
         $folderError = $this->payloads->folderNameError($input['data']);
         if ($folderError !== null) {
@@ -50,15 +54,27 @@ class StaffEnteredSubmissionService
             ]);
         }
 
+        try {
+            $listing = $this->links->fetchListing($input['listing_id'], $input['context']['course_code']);
+        } catch (FolioListingLookupException $exception) {
+            $result = $exception->getResult();
+            return ['status_code' => $result['status'], 'body' => $result['body']];
+        }
+
         $storedBasename = null;
-        $afterCreate = function ($submission) use ($input, $actor, &$storedBasename) {
+        $afterCreate = function ($submission) use ($input, $actor, $listing, &$storedBasename) {
             $this->syllabi->add(
                 $submission->submission_id,
                 $input['syllabus'],
                 $actor,
                 $storedBasename
             );
-            $link = $this->links->link($submission->submission_uuid, $input['listing_id'], $actor);
+            $link = $this->links->linkFetchedListing(
+                $submission->submission_uuid,
+                $input['listing_id'],
+                $actor,
+                $listing
+            );
             if ((int)($link['status'] ?? 0) !== 200) {
                 throw new StaffSubmissionLinkException(
                     $link['status'] ?? 500,
@@ -66,37 +82,13 @@ class StaffEnteredSubmissionService
                 );
             }
         };
-        $onFailure = function () use (&$storedBasename) {
-            $this->cleanupSyllabusFile($storedBasename);
-        };
-
         try {
-            $result = Transactional::retrying(function () use ($input, $actor, $afterCreate, $onFailure,
+            $result = Transactional::retrying(function () use ($input, $actor, $listing, $afterCreate,
                 &$storedBasename) {
-                $this->cleanupSyllabusFile($storedBasename);
-                $targetRows = Yii::$app->db->createCommand(
-                    'SELECT offering_id, course_id FROM course_offerings WHERE folio_course_id = :listing_id '
-                    . 'ORDER BY offering_id',
-                    [':listing_id' => $input['listing_id']]
-                )->queryAll();
-                $offeringIds = PublicationDestinationLock::ids(array_column($targetRows, 'offering_id'));
-                $courseIds = PublicationDestinationLock::ids(array_column($targetRows, 'course_id'));
-                $courseIds = array_merge($courseIds, PublicationDestinationLock::ids(Yii::$app->db->createCommand(
-                    'SELECT course_id FROM courses WHERE course_number = :course_number ORDER BY course_id',
-                    [':course_number' => $input['context']['course_code']]
-                )->queryColumn()));
+                $targetIds = $this->links->discoverTargetIdsFromListing($listing);
+                $offeringIds = PublicationDestinationLock::ids($targetIds['offering_ids']);
+                $courseIds = PublicationDestinationLock::ids($targetIds['course_ids']);
                 (new PublicationDestinationLock())->lock(['offering_ids' => $offeringIds]);
-                if ($offeringIds) {
-                    $params = [];
-                    $slots = SqlInList::placeholders($offeringIds, 'offering', $params);
-                    $currentCourseIds = Yii::$app->db->createCommand(
-                        'SELECT course_id FROM course_offerings WHERE offering_id IN (' . $slots . ') '
-                        . 'ORDER BY offering_id FOR UPDATE',
-                        $params
-                    )->queryColumn();
-                    $courseIds = array_merge($courseIds, PublicationDestinationLock::ids($currentCourseIds));
-                }
-                $courseIds = PublicationDestinationLock::ids($courseIds);
                 if ($courseIds) {
                     $params = [];
                     $slots = SqlInList::placeholders($courseIds, 'course', $params);
@@ -106,21 +98,28 @@ class StaffEnteredSubmissionService
                         $params
                     )->queryColumn();
                 }
-                return $this->creator->create(
-                    $input['context'],
-                    $actor,
-                    $input['data'],
-                    [
-                        'entered_by' => $actor['username'],
-                        'entry_source' => 'staff_syllabus',
-                        'proxy_shibboleth_user_id' => null,
-                        'proxy_display_name' => null,
-                    ],
-                    $afterCreate,
-                    $onFailure,
-                    false,
-                    true
-                );
+                try {
+                    return $this->creator->create(
+                        $input['context'],
+                        $actor,
+                        $input['data'],
+                        [
+                            'entered_by' => $actor['username'],
+                            'entry_source' => 'staff_syllabus',
+                            'proxy_shibboleth_user_id' => null,
+                            'proxy_display_name' => null,
+                        ],
+                        $afterCreate,
+                        null,
+                        false,
+                        true
+                    );
+                } catch (\Throwable $exception) {
+                    if (!$this->cleanupSyllabusFile($storedBasename)) {
+                        throw new \RuntimeException('Syllabus cleanup failed after a failed attempt.', 0, $exception);
+                    }
+                    throw $exception;
+                }
             });
             if (!empty($result['draft_exists'])) {
                 return $this->error(409, 'instructor_draft_exists');
@@ -128,6 +127,7 @@ class StaffEnteredSubmissionService
             if ($result['duplicate']) {
                 return $this->error(409, 'submission_already_exists');
             }
+            $storedBasename = null;
             return [
                 'status_code' => 201,
                 'body' => [
@@ -136,32 +136,44 @@ class StaffEnteredSubmissionService
                 ],
             ];
         } catch (SyllabusException $exception) {
-            $this->cleanupSyllabusFile($storedBasename);
             return [
                 'status_code' => $exception->getStatusCode(),
                 'body' => $exception->toResponse(),
             ];
         } catch (StaffSubmissionLinkException $exception) {
-            $this->cleanupSyllabusFile($storedBasename);
             return $this->error($exception->getStatusCode(), $exception->getErrorCode());
         } catch (ItemContention $exception) {
-            $this->cleanupSyllabusFile($storedBasename);
             throw $exception;
         } catch (\Throwable $exception) {
-            $this->cleanupSyllabusFile($storedBasename);
             return $this->failure($exception);
+        } finally {
+            $this->cleanupSyllabusFile($storedBasename);
         }
     }
 
     private function cleanupSyllabusFile(&$storedBasename)
     {
-        if ($storedBasename === null) return;
+        if ($storedBasename === null) return true;
         try {
             $this->syllabi->removeStoredFile($storedBasename);
+            $storedBasename = null;
+            return true;
         } catch (\Throwable $exception) {
             Yii::error('Staff syllabus file cleanup failed: ' . $exception->getMessage(), __METHOD__);
+            return false;
         }
-        $storedBasename = null;
+    }
+
+    private function validMaterialTypes(array $resources)
+    {
+        foreach ($resources as $resource) {
+            $data = $resource['resource_data'] ?? [];
+            if (array_key_exists('materialType', $data) && $data['materialType'] !== null &&
+                !is_string($data['materialType'])) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private function prepareInput(array $actor, array $data)

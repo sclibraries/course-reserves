@@ -8,6 +8,8 @@ use yii\helpers\FileHelper;
 /** Stores and presents submission syllabi for faculty and staff routes. */
 class SyllabusStore
 {
+    private const BASENAME_PATTERN = '/\A[a-f0-9]{32}\.(pdf|docx|txt)\z/';
+
     private $googleDocFetcher;
     private $storagePath;
     private $uploadValidator;
@@ -33,10 +35,15 @@ class SyllabusStore
 
     public function removeStoredFile($storedBasename)
     {
-        if (!is_string($storedBasename) || !preg_match('/^[a-f0-9]{32}\.(pdf|docx|txt)$/', $storedBasename)) return;
+        if (!is_string($storedBasename) || !preg_match(self::BASENAME_PATTERN, $storedBasename)) {
+            throw new \RuntimeException('Stored syllabus basename is invalid.');
+        }
         $path = $this->storageDirectory() . DIRECTORY_SEPARATOR . $storedBasename;
-        if (is_file($path) && !@unlink($path)) {
+        if ((file_exists($path) || is_link($path)) && !@unlink($path)) {
             throw new \RuntimeException('Stored syllabus file could not be removed after transaction failure.');
+        }
+        if (file_exists($path) || is_link($path)) {
+            throw new \RuntimeException('Stored syllabus file remains after transaction failure.');
         }
     }
 
@@ -94,7 +101,7 @@ class SyllabusStore
             throw new SyllabusException('Syllabus not found.', 'syllabus_not_found', 404);
         }
         $relativePath = $row['stored_path'];
-        if (!preg_match('/^[a-f0-9]{32}\.(pdf|docx|txt)$/', $relativePath)) {
+        if (!preg_match(self::BASENAME_PATTERN, $relativePath)) {
             throw $this->storageFailure(new \RuntimeException('Stored syllabus path is invalid.'));
         }
         try {
