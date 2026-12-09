@@ -46,16 +46,16 @@ class Api116B3c3d1b1DraftDeleteCest extends Api116B1ConcurrencyCase
         $deletePause = $this->pauseAt('delete', 'draft_delete_run', [
             'uuid' => $item['uuid'],
             'actor' => $item['actor'],
-            'pause_submission' => true,
+            'pause_offering' => true,
         ], 'locked');
-        $this->assertPause($deletePause, 'submission_lock', '/SELECT\s+\*\s+FROM\s+`?faculty_submissions`?/i');
+        $this->assertPause($deletePause, 'offering_lock', '/FROM\s+`?course_offerings`?.*FOR UPDATE/i');
         $this->releaseIntoWait(
             'delete',
             'locked',
-            function () use ($item) {
-                return $this->lockProbe('submission', $item['submission_id']);
+            function () {
+                return $this->lockProbe('offering', $this->offering);
             },
-            '/SELECT\s+\*\s+FROM\s+`?faculty_submissions`?\s+WHERE\s+`?submission_id`?\s*=.*FOR UPDATE/i'
+            '/FROM\s+`?course_offerings`?\s+WHERE\s+`?offering_id`?\s+IN\s*\(.*FOR UPDATE/i'
         );
 
         $sweep = $this->supervisor->complete('sweep');
