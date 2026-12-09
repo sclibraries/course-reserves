@@ -27,7 +27,7 @@ class Api116B3c3d1b1DraftDeleteCest extends Api116B1ConcurrencyCase
 
     public function draftDeleteWaitsForSourceSweepBeforeDeletingChildren(ConcurrencyTester $I)
     {
-        $item = $this->draft('source-sweep', 'reuse');
+        $item = $this->draft('source-sweep', 'legacy_reuse');
         $source = $this->electronic('source-sweep');
         \Yii::$app->db->createCommand()->update('submission_reuse_resources', [
             'source_resource_id' => (string)$source['resource_id'],
