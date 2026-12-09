@@ -161,23 +161,23 @@ class Api116B3c3c2StaffCreateCest extends BaseFunctionalCest
         $lockPattern = '/SELECT [`]?offering_id[`]? FROM [`]?course_offerings[`]? '
             . 'WHERE [`]?offering_id[`]? IN\s*\([^)]*\) ORDER BY [`]?offering_id[`]? FOR UPDATE/i';
         $targetPattern = '/SELECT offering_id, course_id FROM [`]?course_offerings[`]? '
-            . 'WHERE folio_course_id.*FOR UPDATE/i';
+            . 'WHERE folio_course_id/i';
         $targetChecks = $this->matchingIndexes($queries, $targetPattern);
-        $writes = $this->matchingIndexes($queries, '/INSERT INTO [`]?faculty_submissions[`]?/i');
-        Assert::assertCount($attempts, $targetChecks, 'Each attempt must current-read the target before writing.');
-        Assert::assertCount($attempts, $writes, 'Each attempt must insert one new submission.');
+        Assert::assertCount($attempts, $targetChecks, 'Each attempt must discover the target before writing.');
         foreach ($targetChecks as $attempt => $start) {
             $end = $targetChecks[$attempt + 1] ?? count($queries);
             $segment = array_slice($queries, $start, $end - $start);
-            $priorLocks = $this->matchingIndexes(array_slice($queries, 0, $start), $lockPattern);
-            Assert::assertNotEmpty($priorLocks, 'PublicationDestinationLock must precede the current target read.');
-            $outerLock = end($priorLocks);
-            Assert::assertSame(0, count($this->matchingIndexes(
-                array_slice($queries, $outerLock + 1, $start - $outerLock - 1),
-                '/INSERT INTO [`]?faculty_submissions[`]?/i'
-            )), 'The offering lock must precede the first write.');
+            $offeringLocks = $this->matchingIndexes($segment, $lockPattern);
+            Assert::assertNotEmpty($offeringLocks, 'Known offerings must be locked after discovery.');
             $write = $this->matchingIndexes($segment, '/INSERT INTO [`]?faculty_submissions[`]?/i');
             Assert::assertCount(1, $write);
+            Assert::assertGreaterThan(0, $offeringLocks[0], 'Offerings are discovered before they are locked.');
+            Assert::assertLessThan($write[0], $offeringLocks[0], 'The offering lock must precede the first write.');
+            $courseLocks = $this->matchingIndexes($segment,
+                '/SELECT [`]?course_id[`]? FROM [`]?courses[`]? WHERE [`]?course_id[`]? IN.*FOR UPDATE/i');
+            Assert::assertCount(1, $courseLocks, 'Known courses must be locked by id after offering locks.');
+            Assert::assertGreaterThan($offeringLocks[0], $courseLocks[0]);
+            Assert::assertLessThan($write[0], $courseLocks[0]);
             Assert::assertSame(1, count($this->matchingIndexes($segment,
                 '/SELECT \* FROM [`]?faculty_submissions[`]?.*shibboleth_user_id.*FOR UPDATE/i')));
             Assert::assertSame(1, count($this->matchingIndexes($segment,

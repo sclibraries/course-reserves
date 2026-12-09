@@ -194,7 +194,8 @@ class SubmissionLinkService
         $preflightRosterTermWasEmpty = empty($submission->roster_term_id);
         $matchAttributes = (new SubmissionRosterTermResolver($this->folioService))
             ->attributesForMatch($submission->attributes);
-        $retryable = Yii::$app->db->getTransaction() === null;
+        // The top-level wrapper or staff-create caller owns retries for every link attempt.
+        $retryable = true;
         $attemptNumber = 0;
         try {
             return Transactional::retrying(function () use (

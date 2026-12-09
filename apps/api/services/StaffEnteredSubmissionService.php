@@ -74,27 +74,38 @@ class StaffEnteredSubmissionService
             $result = Transactional::retrying(function () use ($input, $actor, $afterCreate, $onFailure,
                 &$storedBasename) {
                 $this->cleanupSyllabusFile($storedBasename);
-                $offeringIds = Yii::$app->db->createCommand(
-                    'SELECT offering_id FROM course_offerings WHERE folio_course_id = :listing_id ORDER BY offering_id',
-                    [':listing_id' => $input['listing_id']]
-                )->queryColumn();
-                (new PublicationDestinationLock())->lock(['offering_ids' => $offeringIds]);
                 $targetRows = Yii::$app->db->createCommand(
                     'SELECT offering_id, course_id FROM course_offerings WHERE folio_course_id = :listing_id '
-                    . 'ORDER BY offering_id FOR UPDATE',
+                    . 'ORDER BY offering_id',
                     [':listing_id' => $input['listing_id']]
                 )->queryAll();
-                $params = [':course_number' => $input['context']['course_code']];
-                $where = 'course_number = :course_number';
+                $offeringIds = PublicationDestinationLock::ids(array_column($targetRows, 'offering_id'));
                 $courseIds = PublicationDestinationLock::ids(array_column($targetRows, 'course_id'));
-                if ($courseIds) {
-                    $slots = SqlInList::placeholders($courseIds, 'course', $params);
-                    $where = '(' . $where . ' OR course_id IN (' . $slots . '))';
+                $courseIds = array_merge($courseIds, PublicationDestinationLock::ids(Yii::$app->db->createCommand(
+                    'SELECT course_id FROM courses WHERE course_number = :course_number ORDER BY course_id',
+                    [':course_number' => $input['context']['course_code']]
+                )->queryColumn()));
+                (new PublicationDestinationLock())->lock(['offering_ids' => $offeringIds]);
+                if ($offeringIds) {
+                    $params = [];
+                    $slots = SqlInList::placeholders($offeringIds, 'offering', $params);
+                    $currentCourseIds = Yii::$app->db->createCommand(
+                        'SELECT course_id FROM course_offerings WHERE offering_id IN (' . $slots . ') '
+                        . 'ORDER BY offering_id FOR UPDATE',
+                        $params
+                    )->queryColumn();
+                    $courseIds = array_merge($courseIds, PublicationDestinationLock::ids($currentCourseIds));
                 }
-                Yii::$app->db->createCommand(
-                    'SELECT course_id FROM courses WHERE ' . $where . ' ORDER BY course_id FOR UPDATE',
-                    $params
-                )->queryColumn();
+                $courseIds = PublicationDestinationLock::ids($courseIds);
+                if ($courseIds) {
+                    $params = [];
+                    $slots = SqlInList::placeholders($courseIds, 'course', $params);
+                    Yii::$app->db->createCommand(
+                        'SELECT course_id FROM courses WHERE course_id IN (' . $slots . ') '
+                        . 'ORDER BY course_id FOR UPDATE',
+                        $params
+                    )->queryColumn();
+                }
                 return $this->creator->create(
                     $input['context'],
                     $actor,
