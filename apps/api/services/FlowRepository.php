@@ -186,7 +186,9 @@ class FlowRepository
 
     public function hasRuns($flowId)
     {
-        return (new FlowRunEligibility())->hasRuns($flowId);
+        return (bool)Yii::$app->db->createCommand(
+            'SELECT 1 FROM item_flow_runs WHERE flow_id = :flow_id LIMIT 1 LOCK IN SHARE MODE', [':flow_id' => (int)$flowId]
+        )->queryScalar();
     }
 
     public function groupNames($forShare = false)

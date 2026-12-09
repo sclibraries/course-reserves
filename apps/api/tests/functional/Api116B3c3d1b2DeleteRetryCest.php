@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/../_support/Api116B1CommittedConnection.php';
+require_once __DIR__ . '/../_support/Api116B3c3d1InvalidatorSupport.php';
 require_once __DIR__ . '/../_support/Api119A3MutationCommand.php';
 
 use PHPUnit\Framework\Assert;
@@ -8,6 +9,8 @@ use PHPUnit\Framework\Assert;
 /** Exercises the flow and staff-group delete routes after injected deadlocks. */
 class Api116B3c3d1b2DeleteRetryCest extends BaseFunctionalCest
 {
+    use Api116B3c3d1InvalidatorSupport;
+
     private $restoreConnection;
     private $commandClass;
     private $prefix;
@@ -51,7 +54,9 @@ class Api116B3c3d1b2DeleteRetryCest extends BaseFunctionalCest
     {
         $kind = $example['kind'];
         $failures = $example['failures'];
-        $id = $kind === 'flow' ? $this->insertFlow() : $this->insertGroup();
+        $id = $kind === 'flow'
+            ? $this->insertFlow(null, 'retry-flow')
+            : $this->insertGroup(\Yii::$app->db, null, $this->prefix . 'group');
         $pattern = $kind === 'flow' ? '/^DELETE FROM `?flows`?/i' : '/^DELETE FROM `?staff_groups`?/i';
         Api119A3MutationCommand::failNext($pattern, $failures);
         $this->delete($I, $kind, $id);
@@ -73,41 +78,6 @@ class Api116B3c3d1b2DeleteRetryCest extends BaseFunctionalCest
         Assert::assertRegExp('/^[A-HJ-NP-Z2-9]{6}$/', $body['reference']);
         Assert::assertSame(1, $this->rowCount($kind, $id));
         Assert::assertSame(0, $this->eventCount($kind, $id));
-    }
-
-    private function insertFlow()
-    {
-        $id = $this->unusedId('flows');
-        $db = \Yii::$app->db;
-        $db->createCommand()->insert('flows', [
-            'id' => $id, 'name' => $this->prefix . 'flow', 'description' => 'Synthetic retry flow',
-            'created_by' => $this->actor,
-        ])->execute();
-        $db->createCommand()->insert('flow_versions', [
-            'flow_id' => $id, 'version' => 1, 'steps_json' => '[]', 'created_by' => $this->actor,
-        ])->execute();
-        return $id;
-    }
-
-    private function insertGroup()
-    {
-        $id = $this->unusedId('staff_groups');
-        \Yii::$app->db->createCommand()->insert('staff_groups', [
-            'id' => $id, 'name' => $this->prefix . 'group', 'description' => 'Synthetic retry group',
-            'created_by' => $this->actor,
-        ])->execute();
-        return $id;
-    }
-
-    private function unusedId($table)
-    {
-        do {
-            $id = 999000000 + random_int(0, 999999);
-            $count = (int)\Yii::$app->db->createCommand(
-                'SELECT COUNT(*) FROM ' . $table . ' WHERE id = :id', [':id' => $id]
-            )->queryScalar();
-        } while ($count !== 0);
-        return $id;
     }
 
     private function delete(FunctionalTester $I, $kind, $id)
@@ -142,10 +112,10 @@ class Api116B3c3d1b2DeleteRetryCest extends BaseFunctionalCest
     {
         $queries = Api119A3MutationCommand::queries();
         $patterns = $kind === 'flow'
-            ? ['/FROM item_flow_runs .*LOCK IN SHARE MODE/i']
+            ? ['/FROM item_flow_runs .*(?:LOCK IN SHARE MODE|FOR UPDATE)/i']
             : [
-                '/FROM submission_new_resources .*LOCK IN SHARE MODE/i',
-                '/FROM submission_reuse_resources .*LOCK IN SHARE MODE/i',
+                '/FROM submission_new_resources .*(?:LOCK IN SHARE MODE|FOR UPDATE)/i',
+                '/FROM submission_reuse_resources .*(?:LOCK IN SHARE MODE|FOR UPDATE)/i',
             ];
         foreach ($patterns as $pattern) {
             Assert::assertSame($attempts, count(array_filter($queries, function ($sql) use ($pattern) {

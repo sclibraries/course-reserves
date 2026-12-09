@@ -131,7 +131,7 @@ abstract class Api116B1ConcurrencyCase
         $this->awaitWaiting($label, $statementPattern, 2000);
     }
 
-    private function awaitWaiting($label, $statementPattern, $minimumMs)
+    protected function awaitWaiting($label, $statementPattern, $minimumMs)
     {
         $deadline = microtime(true) + 8.0;
         while (true) {

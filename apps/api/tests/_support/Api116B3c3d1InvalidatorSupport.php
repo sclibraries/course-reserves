@@ -107,23 +107,32 @@ trait Api116B3c3d1InvalidatorSupport
     private function insertFlow($id, $suffix, $writer = null)
     {
         $db = $writer ?: \Yii::$app->db;
-        $db->createCommand()->insert('flows', [
-            'id' => $id, 'name' => $this->prefix . $suffix,
+        $flow = [
+            'name' => $this->prefix . $suffix,
             'description' => 'Synthetic invalidation test flow', 'created_by' => $this->actor,
-        ])->execute();
+        ];
+        if ($id !== null) {
+            $flow['id'] = (int)$id;
+        }
+        $db->createCommand()->insert('flows', $flow)->execute();
+        $id = $id === null ? (int)$db->getLastInsertID() : (int)$id;
         $db->createCommand()->insert('flow_versions', [
             'flow_id' => $id, 'version' => 1,
             'steps_json' => json_encode([['key' => 'done', 'kind' => 'finish', 'label' => 'Done',
                 'finish_state' => 'prepared', 'outcomes' => []]]),
             'created_by' => $this->actor,
         ])->execute();
+        return $id;
     }
 
     private function insertGroup($writer, $id, $name)
     {
-        $writer->createCommand()->insert('staff_groups', [
-            'id' => $id, 'name' => $name, 'description' => 'Synthetic current group', 'created_by' => $this->actor,
-        ])->execute();
+        $group = ['name' => $name, 'description' => 'Synthetic current group', 'created_by' => $this->actor];
+        if ($id !== null) {
+            $group['id'] = (int)$id;
+        }
+        $writer->createCommand()->insert('staff_groups', $group)->execute();
+        return $id === null ? (int)$writer->getLastInsertID() : (int)$id;
     }
 
     private function pinFormerWithOtherFlow($writer, array $item, $flowId)

@@ -102,7 +102,7 @@ class StaffGroupRepository
     private function hasAssignedItemsIn($table, $groupId)
     {
         return (bool)Yii::$app->db->createCommand(
-            'SELECT id FROM ' . $table . ' WHERE assigned_group_id = :group_id LIMIT 1 LOCK IN SHARE MODE',
+            'SELECT 1 FROM ' . $table . ' WHERE assigned_group_id = :group_id LIMIT 1 LOCK IN SHARE MODE',
             [':group_id' => (int)$groupId]
         )->queryScalar();
     }

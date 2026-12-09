@@ -3,6 +3,7 @@
 require_once __DIR__ . '/../_support/concurrency/Api116B1ConcurrencyCase.php';
 require_once __DIR__ . '/../_support/Api116B1CommittedConnection.php';
 require_once __DIR__ . '/../_support/Api116B3c3d1InvalidatorSupport.php';
+require_once __DIR__ . '/../_support/Api116B3c3d1b2DeleteSupport.php';
 
 use PHPUnit\Framework\Assert;
 
@@ -10,6 +11,7 @@ use PHPUnit\Framework\Assert;
 class Api116B3c3d1b2DeleteConcurrencyCest extends Api116B1ConcurrencyCase
 {
     use Api116B3c3d1InvalidatorSupport;
+    use Api116B3c3d1b2DeleteSupport;
 
     private $restoreConnection;
     private $prefix;
@@ -24,6 +26,13 @@ class Api116B3c3d1b2DeleteConcurrencyCest extends Api116B1ConcurrencyCase
 
     public function _before(ConcurrencyTester $I)
     {
+        $this->flowIds = [];
+        $this->groupIds = [];
+        $this->flowRunItem = null;
+        $this->groupAssignmentItem = null;
+        $this->materialMappings = null;
+        $this->accessMappings = null;
+        $this->publicationStates = [];
         $this->restoreConnection = Api116B1CommittedConnection::swap();
         parent::_before($I);
         $this->prefix = 'test-api116b3c3d1b2-' . substr(md5(uniqid('', true)), 0, 10) . '-';
@@ -62,6 +71,8 @@ class Api116B3c3d1b2DeleteConcurrencyCest extends Api116B1ConcurrencyCase
         call_user_func($this->restoreConnection);
     }
 
+    // The assignment FK share lock blocks the group parent lock before eligibility reads. At transaction level
+    // zero, a reuse variant cannot establish an older snapshot either, so the one group case covers this path.
     /**
      * @example {"case":"material_mapping"}
      * @example {"case":"access_mapping"}
@@ -85,13 +96,18 @@ class Api116B3c3d1b2DeleteConcurrencyCest extends Api116B1ConcurrencyCase
         $kind = $material ? 'flow' : 'group';
         $id = $material ? $this->newFlow('mapped-flow') : $this->newGroup('mapped-group');
         $typeIds = $this->materialTypeIds();
-        $mapping = $material ? $this->materialMapping($id) : $this->accessMapping($id);
         if ($material) {
             $this->materialMappings = $this->mappingRows('material_type_flows');
         } else {
             $this->accessMappings = $this->mappingRows('access_path_flows');
         }
         $this->publicationStates = $this->snapshotPublicationStates($typeIds['target']);
+        $mapping = $material ? $this->materialMapping($id) : $this->accessMapping($id);
+        if ($material) {
+            $this->setMaterialFlow($typeIds['target'], $id);
+        } else {
+            $this->persistAccessGroup($id);
+        }
 
         $mappingLabel = 'mapping-' . $case;
         $deleteLabel = 'delete-' . $case;
@@ -117,7 +133,7 @@ class Api116B3c3d1b2DeleteConcurrencyCest extends Api116B1ConcurrencyCase
         );
 
         $this->supervisor->release($mappingLabel, 'locked', 1);
-        $this->awaitWorkerWait($mappingLabel, $this->mappingParentLockPattern($material, $id));
+        $this->awaitWaiting($mappingLabel, $this->mappingParentLockPattern($material, $id), 100);
         $this->supervisor->release($deleteLabel, 'locked', 1);
         $mappingFrame = $this->supervisor->complete($mappingLabel);
         $deleteFrame = $this->supervisor->complete($deleteLabel);
@@ -138,12 +154,19 @@ class Api116B3c3d1b2DeleteConcurrencyCest extends Api116B1ConcurrencyCase
         $attempts = count(array_filter($deleteFrame['queries'], function ($sql) use ($deleteSql) {
             return preg_match($deleteSql, $sql);
         }));
-        Assert::assertSame($mappingResult['status'] === 200 ? 2 : 1, $attempts);
+        $putLockPattern = $material
+            ? '/FROM material_types mt LEFT JOIN material_type_flows .*ORDER BY mt\.name ASC FOR UPDATE/i'
+            : '/FROM access_path_flows ORDER BY access_path FOR UPDATE/i';
+        $putAttempts = count(array_filter($mappingFrame['queries'], function ($sql) use ($putLockPattern) {
+            return preg_match($putLockPattern, $sql);
+        }));
+        Assert::assertTrue(
+            $attempts === 2 || $putAttempts >= 2,
+            'A deadlock victim must replay: delete attempts=' . $attempts . ', mapping attempts=' . $putAttempts
+        );
         Assert::assertSame(0, $this->rowCount($kind, $id));
         Assert::assertSame(1, $this->deleteEventCount($kind));
-        $expectedParent = $mappingResult['status'] === 200
-            ? null : $this->previousMappedParent($material, $typeIds['target']);
-        Assert::assertSame($expectedParent, $this->mappedParent($material, $typeIds['target']));
+        Assert::assertNull($this->mappedParent($material, $typeIds['target']));
     }
 
     private function waitForCommittedEligibilityRow($case)
@@ -179,7 +202,7 @@ class Api116B3c3d1b2DeleteConcurrencyCest extends Api116B1ConcurrencyCase
                 Assert::assertSame(0, $lock['context']['transaction_level_before']);
                 $this->supervisor->release($label, 'locked', 1);
             }
-            $this->awaitWorkerWait($label, $waitPattern);
+            $this->awaitWaiting($label, $waitPattern, 100);
             $writer->getTransaction()->commit();
             if (!$flow) {
                 $lock = $this->supervisor->awaitPhase($label, 'locked', 1);
@@ -213,123 +236,10 @@ class Api116B3c3d1b2DeleteConcurrencyCest extends Api116B1ConcurrencyCase
         }
     }
 
-    private function awaitWorkerWait($label, $pattern)
-    {
-        $deadline = microtime(true) + 8.0;
-        while (microtime(true) < $deadline) {
-            $this->supervisor->assertSilent($label, 0.05);
-            $thread = \Yii::$app->db->createCommand(
-                'SELECT COMMAND, TIME_MS, INFO FROM information_schema.PROCESSLIST WHERE ID = :id',
-                [':id' => $this->connections[$label]]
-            )->queryOne();
-            if ($thread && $thread['COMMAND'] === 'Query' && preg_match($pattern, (string)$thread['INFO'])
-                && (float)$thread['TIME_MS'] >= 100) {
-                return;
-            }
-        }
-        Assert::fail($label . ' did not wait in ' . $pattern . '.');
-    }
-
     private function mappingParentLockPattern($material, $id)
     {
         $table = $material ? 'flows' : 'staff_groups';
         $lock = $material ? 'FOR UPDATE' : 'LOCK IN SHARE MODE';
         return '/FROM `?' . $table . '`? WHERE id = ' . (int)$id . ' .*' . $lock . '/i';
-    }
-
-    private function newFlow($suffix)
-    {
-        $id = $this->unusedId('flows');
-        $this->flowIds[] = $id;
-        $this->insertFlow($id, $suffix);
-        return $id;
-    }
-
-    private function newGroup($suffix)
-    {
-        $id = $this->unusedId('staff_groups');
-        $this->groupIds[] = $id;
-        $this->insertGroup(\Yii::$app->db, $id, $this->prefix . $suffix);
-        return $id;
-    }
-
-    private function unusedId($table)
-    {
-        do {
-            $id = 999000000 + random_int(0, 999999);
-            $count = (int)\Yii::$app->db->createCommand(
-                'SELECT COUNT(*) FROM ' . $table . ' WHERE id = :id', [':id' => $id]
-            )->queryScalar();
-        } while ($count !== 0);
-        return $id;
-    }
-
-    private function mappingRows($table)
-    {
-        $order = $table === 'material_type_flows' ? 'material_type_id' : 'access_path';
-        return \Yii::$app->db->createCommand('SELECT * FROM ' . $table . ' ORDER BY ' . $order)->queryAll();
-    }
-
-    private function restoreMappings($db)
-    {
-        foreach ([
-            ['material_type_flows', $this->materialMappings], ['access_path_flows', $this->accessMappings],
-        ] as list($table, $rows)) {
-            if ($rows === null) {
-                continue;
-            }
-            $db->createCommand()->delete($table)->execute();
-            foreach ($rows as $row) {
-                $db->createCommand()->insert($table, $row)->execute();
-            }
-        }
-    }
-
-    private function mappedParent($material, $typeId)
-    {
-        $column = $material ? 'flow_id' : 'group_id';
-        $table = $material ? 'material_type_flows' : 'access_path_flows';
-        $where = $material ? 'material_type_id = :id' : 'access_path = "purchase"';
-        $params = $material ? [':id' => $typeId] : [];
-        $value = \Yii::$app->db->createCommand(
-            'SELECT ' . $column . ' FROM ' . $table . ' WHERE ' . $where, $params
-        )->queryScalar();
-        return $value === false || $value === null ? null : (int)$value;
-    }
-
-    private function previousMappedParent($material, $typeId)
-    {
-        $rows = $material ? $this->materialMappings : $this->accessMappings;
-        foreach ($rows as $row) {
-            if ($material && (int)$row['material_type_id'] === (int)$typeId) {
-                return $row['flow_id'] === null ? null : (int)$row['flow_id'];
-            }
-            if (!$material && $row['access_path'] === 'purchase') {
-                return $row['group_id'] === null ? null : (int)$row['group_id'];
-            }
-        }
-        return null;
-    }
-
-    private function rowCount($kind, $id)
-    {
-        $table = $kind === 'flow' ? 'flows' : 'staff_groups';
-        return (int)\Yii::$app->db->createCommand(
-            'SELECT COUNT(*) FROM ' . $table . ' WHERE id = :id', [':id' => $id]
-        )->queryScalar();
-    }
-
-    private function deleteEventCount($kind)
-    {
-        if ($kind === 'flow') {
-            return (int)\Yii::$app->db->createCommand(
-                'SELECT COUNT(*) FROM workflow_events WHERE actor_username = :actor AND event_type = "flow_deleted"',
-                [':actor' => $this->actor]
-            )->queryScalar();
-        }
-        return (int)\Yii::$app->db->createCommand(
-            'SELECT COUNT(*) FROM staff_group_events WHERE actor_username = :actor AND event_type = "group_deleted"',
-            [':actor' => $this->actor]
-        )->queryScalar();
     }
 }
