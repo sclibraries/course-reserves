@@ -13,17 +13,12 @@ class FacultySubmissionConcurrencyCommand extends PublicationDestinationConcurre
         self::$observer = $observer;
     }
 
-    public function execute()
+    protected function queryInternal($method, $fetchMode = null)
     {
-        $sql = $this->getRawSql();
         if (self::$observer !== null) {
-            call_user_func(self::$observer, $sql, 'before');
+            call_user_func(self::$observer, $this->getRawSql());
         }
-        $result = parent::execute();
-        if (self::$observer !== null) {
-            call_user_func(self::$observer, $sql, 'after');
-        }
-        return $result;
+        return parent::queryInternal($method, $fetchMode);
     }
 }
 
@@ -31,7 +26,7 @@ class FacultySubmissionConcurrencyWorkerOps
 {
     private static $request;
     private static $probe;
-    private static $itemInsertPaused = false;
+    private static $sourceShareLockPaused = false;
 
     public static function commandClass($operation)
     {
@@ -56,10 +51,10 @@ class FacultySubmissionConcurrencyWorkerOps
     {
         PublicationDestinationConcurrencyWorkerOps::assertFixtureManifest($request['manifest'] ?? [], $db);
         self::$request = $request;
-        self::$itemInsertPaused = false;
+        self::$sourceShareLockPaused = false;
         self::$probe = new PublicationDestinationConcurrencyProbe($operation);
-        FacultySubmissionConcurrencyCommand::setObserver(function ($sql, $when) {
-            self::observe($sql, $when);
+        FacultySubmissionConcurrencyCommand::setObserver(function ($sql) {
+            self::observe($sql);
         });
         $levelBefore = self::level($db);
         try {
@@ -141,15 +136,15 @@ class FacultySubmissionConcurrencyWorkerOps
         )->queryScalar();
     }
 
-    private static function observe($sql, $when)
+    private static function observe($sql)
     {
-        if (self::$request['op'] === 'faculty_submission_resource_edit') {
-            return;
-        }
-        if ($when === 'before' && !self::$itemInsertPaused
-            && preg_match('/^INSERT INTO `?submission_new_resources`?/i', $sql)) {
-            self::$itemInsertPaused = true;
-            self::$probe->checkpoint('before_insert', 1, ['table' => 'submission_new_resources', 'sql' => $sql]);
+        if (self::$request['op'] !== 'faculty_submission_resource_edit' && !self::$sourceShareLockPaused
+            && preg_match('/FROM `?resources`? WHERE `?resource_id`? = .*LOCK IN SHARE MODE/i', $sql)) {
+            self::$sourceShareLockPaused = true;
+            self::$probe->checkpoint('locked', 1, [
+                'pause_point' => 'source_resource_share_lock',
+                'sql' => $sql,
+            ]);
         }
     }
 

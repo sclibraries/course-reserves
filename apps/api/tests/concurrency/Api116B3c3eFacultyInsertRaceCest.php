@@ -59,13 +59,14 @@ class Api116B3c3eFacultyInsertRaceCest extends Api116B1ConcurrencyCase
         $this->assertPause($sweepPause, 'source_sweep', '/submission_reuse_resources item .*FOR UPDATE/i');
 
         $this->startOperation('writer', $writerRequest['operation'], $writerRequest['payload']);
-        $insertPause = $this->supervisor->awaitPhase('writer', 'before_insert', 1);
-        Assert::assertSame('submission_new_resources', $insertPause['context']['table']);
+        $sourceLockPause = $this->supervisor->awaitPhase('writer', 'locked', 1);
+        Assert::assertSame('source_resource_share_lock', $sourceLockPause['context']['pause_point']);
         Assert::assertSame(
             1,
-            preg_match('/^INSERT INTO `?submission_new_resources`?/i', $insertPause['context']['sql'])
+            preg_match('/FROM `?resources`? WHERE `?resource_id`? = .*LOCK IN SHARE MODE/i',
+                $sourceLockPause['context']['sql'])
         );
-        $this->supervisor->release('writer', 'before_insert', 1);
+        $this->supervisor->release('writer', 'locked', 1);
         $this->awaitWorkerLockWait('writer');
         $this->supervisor->release('sweep', 'locked', 1);
 
@@ -79,9 +80,21 @@ class Api116B3c3eFacultyInsertRaceCest extends Api116B1ConcurrencyCase
             $frames['sweep']['queries'],
             '/FROM faculty_submissions s STRAIGHT_JOIN submission_new_resources item .*FOR UPDATE/i'
         ));
+        Assert::assertNotEmpty($this->queriesMatching(
+            $frames['sweep']['queries'],
+            '/FROM faculty_submissions s STRAIGHT_JOIN submission_reuse_resources item .*FOR UPDATE/i'
+        ));
         Assert::assertCount(1, $this->queriesMatching(
             $frames['sweep']['queries'],
             '/SELECT \* FROM resources WHERE resource_id = .*FOR UPDATE/i'
+        ));
+        Assert::assertCount(1, $this->queriesMatching(
+            $frames['writer']['queries'],
+            '/^INSERT INTO `?submission_new_resources`?/i'
+        ));
+        Assert::assertCount(1, $this->queriesMatching(
+            $frames['writer']['queries'],
+            '/FROM `?resources`? WHERE `?resource_id`? = .*LOCK IN SHARE MODE/i'
         ));
         $this->assertInsertedReuse($writerResult, $source['resource_id'], $expectedStatus);
     }
@@ -98,13 +111,14 @@ class Api116B3c3eFacultyInsertRaceCest extends Api116B1ConcurrencyCase
         Assert::assertSame(1, (int)$editPause['attempt']);
 
         $this->startOperation('writer', $writerRequest['operation'], $writerRequest['payload']);
-        $insertPause = $this->supervisor->awaitPhase('writer', 'before_insert', 1);
-        Assert::assertSame('submission_new_resources', $insertPause['context']['table']);
+        $sourceLockPause = $this->supervisor->awaitPhase('writer', 'locked', 1);
+        Assert::assertSame('source_resource_share_lock', $sourceLockPause['context']['pause_point']);
         Assert::assertSame(
             1,
-            preg_match('/^INSERT INTO `?submission_new_resources`?/i', $insertPause['context']['sql'])
+            preg_match('/FROM `?resources`? WHERE `?resource_id`? = .*LOCK IN SHARE MODE/i',
+                $sourceLockPause['context']['sql'])
         );
-        $this->supervisor->release('writer', 'before_insert', 1);
+        $this->supervisor->release('writer', 'locked', 1);
         $this->awaitWorkerLockWait('writer');
         $this->supervisor->release('edit', 'locked', 1);
 
@@ -116,13 +130,21 @@ class Api116B3c3eFacultyInsertRaceCest extends Api116B1ConcurrencyCase
         Assert::assertSame([0, 0], [$edit['level_before'], $edit['level_after']]);
         Assert::assertSame($expectedStatus, $writerResult['status'], json_encode($writerResult));
         Assert::assertSame([0, 0], [$writerResult['level_before'], $writerResult['level_after']]);
+        Assert::assertCount(1, $this->queriesMatching(
+            $frames['writer']['queries'],
+            '/FROM `?resources`? WHERE `?resource_id`? = .*LOCK IN SHARE MODE/i'
+        ));
+        Assert::assertCount(0, $this->queriesMatching(
+            $frames['writer']['queries'],
+            '/^INSERT INTO `?submission_new_resources`?/i'
+        ));
         $this->assertWriterDeadlock($writerResult, $expectedStatus);
     }
 
     private function sourceWithReusedItem($suffix)
     {
         $source = $this->electronic($suffix);
-        $item = $this->item($suffix . '-existing', $this->offering, 'new_table_reuse');
+        $item = $this->item($suffix . '-existing', $this->offering, 'legacy_reuse');
         $this->tracker->fixture()->setMarkers($item, ['source_resource_id' => (string)$source['resource_id']]);
         return $source;
     }
@@ -193,7 +215,7 @@ class Api116B3c3eFacultyInsertRaceCest extends Api116B1ConcurrencyCase
             }
             if ($transaction['trx_state'] === 'LOCK WAIT') {
                 Assert::assertSame(1, preg_match(
-                    '/^INSERT INTO `?submission_new_resources`?/i',
+                    '/FROM `?resources`? WHERE `?resource_id`? = .*LOCK IN SHARE MODE/i',
                     (string)$transaction['trx_query']
                 ));
                 return;
