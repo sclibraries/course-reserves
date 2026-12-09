@@ -1,30 +1,53 @@
 <?php
 
 require_once __DIR__ . '/../_support/concurrency/Api116B1ConcurrencyCase.php';
+require_once __DIR__ . '/../_support/concurrency/Api116B3c1b2CopyForwardFixtureCleanup.php';
+require_once __DIR__ . '/../_support/concurrency/Api116B3c1b2CopyForwardTestSupport.php';
 
 use PHPUnit\Framework\Assert;
 
 /** Copy-forward serialization against attachment and another reactivation. */
 class Api116B3c1b2CopyForwardCest extends Api116B1ConcurrencyCase
 {
+    use Api116B3c1b2CopyForwardTestSupport;
+
+    private $extraOfferingIds = [];
+    private $newTargetKeys = [];
+    private $copiedPairs = [];
+
+    public function _after(ConcurrencyTester $I)
+    {
+        Api116B3c1b2CopyForwardFixtureCleanup::clean(
+            \Yii::$app->db,
+            $this->supervisor,
+            array_values($this->extraOfferingIds),
+            $this->newTargetKeys,
+            $this->copiedPairs
+        );
+        parent::_after($I);
+    }
+
     public function testTwoReactivatesToTheSameNewTermCreateOneTargetAndCopyOnce(ConcurrencyTester $I)
     {
+        $run = substr(md5(uniqid('', true)), 0, 10);
         $course = $this->courseForOffering($this->offering);
-        $sourceOfferingId = $this->insertSourceOffering($course['course_id'], 'same-term-source');
-        $source = $this->electronic('same-term-source-resource', $sourceOfferingId);
+        $sourceOfferingId = $this->insertSourceOffering($course['course_id'], 'same-term-source-' . $run);
+        $source = $this->electronic('same-term-source-resource-' . $run, $sourceOfferingId);
+        $targetTermId = 'test-api116b3c1b2-same-term-' . $run;
         $target = $this->copyRequest($course, [
-            'folio_course_id' => 'test-api116b3c1b2-same-term-target',
-            'term_id' => 'test-api116b3c1b2-same-term',
+            'folio_course_id' => 'test-api116b3c1b2-same-term-target-' . $run,
+            'term_id' => $targetTermId,
             'term_name' => 'Fall 2038',
             'section_name' => '01',
             'start_date' => '2038-01-10 00:00:00',
             'end_date' => '2038-06-30 23:59:59',
         ]);
+        $this->newTargetKeys[] = ['course_id' => $course['course_id'], 'term_id' => $targetTermId];
         $countsBefore = $this->publicationCounts();
 
         $this->pauseAt('copy-a', 'copy_forward', $target, 'discovered');
         $this->supervisor->release('copy-a', 'discovered', 1);
-        $this->pauseAt('copy-a', 'copy_forward', $target, 'after_insert');
+        $this->supervisor->advanceToPhase('copy-a', 'after_insert');
         $this->pauseAt('copy-b', 'copy_forward', $target, 'discovered');
         $this->releaseIntoBlock('copy-b', 'offering', $this->offering);
 
@@ -38,9 +61,9 @@ class Api116B3c1b2CopyForwardCest extends Api116B1ConcurrencyCase
             (string)$first['result']['body']['offering_id'],
             (string)$second['result']['body']['offering_id']
         );
-        $targetOfferingId = $this->targetOfferingId($course['course_id'], 'test-api116b3c1b2-same-term');
+        $targetOfferingId = $this->targetOfferingId($course['course_id'], $targetTermId);
         Assert::assertNotNull($targetOfferingId);
-        Assert::assertSame(1, $this->targetOfferingCount($course['course_id'], 'test-api116b3c1b2-same-term'));
+        Assert::assertSame(1, $this->targetOfferingCount($course['course_id'], $targetTermId));
         Assert::assertSame(1, $this->pairCount($targetOfferingId, $source['resource_id']));
         Assert::assertSame(1, $this->pairCount($sourceOfferingId, $source['resource_id']));
         Assert::assertSame($countsBefore, $this->publicationCounts());
@@ -60,12 +83,13 @@ class Api116B3c1b2CopyForwardCest extends Api116B1ConcurrencyCase
 
     public function testFirstReactivatesOnAnEmptyCourseLockTheCourseAndCreateOneTarget(ConcurrencyTester $I)
     {
+        $run = substr(md5(uniqid('', true)), 0, 10);
         $empty = $this->tracker->fixture()->createCourseOffering([
-            'course_name' => 'test-api116b3c1b2-empty-course',
-            'course_number' => 'test-api116b3c1b2-empty-course',
+            'course_name' => 'test-api116b3c1b2-empty-course-' . $run,
+            'course_number' => 'test-api116b3c1b2-empty-course-' . $run,
         ], [
-            'folio_course_id' => 'test-api116b3c1b2-empty-initial-folio',
-            'term_id' => 'test-api116b3c1b2-empty-initial-term',
+            'folio_course_id' => 'test-api116b3c1b2-empty-initial-folio-' . $run,
+            'term_id' => 'test-api116b3c1b2-empty-initial-term-' . $run,
             'term_name' => 'Initial term',
             'section_name' => '01',
         ]);
@@ -73,17 +97,19 @@ class Api116B3c1b2CopyForwardCest extends Api116B1ConcurrencyCase
             'offering_id' => $empty['offering_id'],
         ])->execute();
         $course = ['course_id' => $empty['course_id']];
+        $targetTermId = 'test-api116b3c1b2-empty-target-term-' . $run;
         $target = $this->copyRequest($course, [
-            'folio_course_id' => 'test-api116b3c1b2-empty-target-folio',
-            'term_id' => 'test-api116b3c1b2-empty-target-term',
+            'folio_course_id' => 'test-api116b3c1b2-empty-target-folio-' . $run,
+            'term_id' => $targetTermId,
             'term_name' => 'Target term',
             'section_name' => '01',
             'start_date' => '2038-01-10 00:00:00',
             'end_date' => '2038-06-30 23:59:59',
         ]);
+        $this->newTargetKeys[] = ['course_id' => $course['course_id'], 'term_id' => $targetTermId];
         $countsBefore = $this->publicationCounts();
 
-        $this->pauseAt('empty-a', 'copy_forward', $target, 'after_insert');
+        $this->pauseAt('empty-a', 'copy_forward', $target, 'locked');
         $this->pauseAt('empty-b', 'copy_forward', $target, 'discovered');
         $this->releaseIntoWait(
             'empty-b',
@@ -94,13 +120,13 @@ class Api116B3c1b2CopyForwardCest extends Api116B1ConcurrencyCase
             '/\\bFROM\\s+`?courses`?\\b.*\\bFOR\\s+UPDATE\\b/is'
         );
 
-        $this->supervisor->release('empty-a', 'after_insert', 1);
+        $this->supervisor->release('empty-a', 'locked', 1);
         $first = $this->supervisor->complete('empty-a');
         $second = $this->supervisor->complete('empty-b');
 
-        $targetOfferingId = $this->targetOfferingId($course['course_id'], 'test-api116b3c1b2-empty-target-term');
+        $targetOfferingId = $this->targetOfferingId($course['course_id'], $targetTermId);
         Assert::assertNotNull($targetOfferingId);
-        Assert::assertSame(1, $this->targetOfferingCount($course['course_id'], 'test-api116b3c1b2-empty-target-term'));
+        Assert::assertSame(1, $this->targetOfferingCount($course['course_id'], $targetTermId));
         Assert::assertSame(
             (string)$targetOfferingId,
             (string)$first['result']['body']['offering_id']
@@ -132,16 +158,17 @@ class Api116B3c1b2CopyForwardCest extends Api116B1ConcurrencyCase
 
     public function testCopyForwardWaitsForAttachmentOnTheSameCourseOffering(ConcurrencyTester $I)
     {
+        $run = substr(md5(uniqid('', true)), 0, 10);
         $course = $this->courseForOffering($this->offering);
-        $sourceOfferingId = $this->insertSourceOffering($course['course_id'], 'attach-source');
-        $targetPointer = $this->electronic('attach-copy-existing', $this->offering);
+        $sourceOfferingId = $this->insertSourceOffering($course['course_id'], 'attach-source-' . $run);
+        $targetPointer = $this->electronic('attach-copy-existing-' . $run, $this->offering);
         \Yii::$app->db->createCommand()->insert('course_resources', [
             'offering_id' => $sourceOfferingId,
             'resource_id' => $targetPointer['resource_id'],
             'order' => 11,
         ])->execute();
-        $sourceOnly = $this->electronic('attach-copy-new', $sourceOfferingId);
-        $item = $this->item('attach-copy-item', $this->offering);
+        $sourceOnly = $this->electronic('attach-copy-new-' . $run, $sourceOfferingId);
+        $item = $this->item('attach-copy-item-' . $run, $this->offering);
         $this->tracker->insertPublicationState($item);
         $stateBefore = $this->stateRow($item);
         $targetPairBefore = $this->courseResource($targetPointer['course_resource_id']);
@@ -154,6 +181,10 @@ class Api116B3c1b2CopyForwardCest extends Api116B1ConcurrencyCase
             'start_date' => $course['start_date'],
             'end_date' => $course['end_date'],
         ]);
+        $this->copiedPairs[] = [
+            'offering_id' => $this->offering,
+            'resource_id' => $sourceOnly['resource_id'],
+        ];
 
         $this->pauseAt('attach-holder', 'attach_by_pointer', [
             'item' => $item,
@@ -185,16 +216,6 @@ class Api116B3c1b2CopyForwardCest extends Api116B1ConcurrencyCase
         ]);
     }
 
-    private function courseForOffering($offeringId)
-    {
-        return \Yii::$app->db->createCommand(
-            'SELECT c.course_id, c.permanent_course_uuid, co.folio_course_id, co.term_id, co.term_name, '
-            . 'co.section_name, co.start_date, co.end_date FROM course_offerings co '
-            . 'INNER JOIN courses c ON c.course_id = co.course_id WHERE co.offering_id = :id',
-            [':id' => $offeringId]
-        )->queryOne();
-    }
-
     private function insertSourceOffering($courseId, $suffix)
     {
         \Yii::$app->db->createCommand()->insert('course_offerings', [
@@ -206,81 +227,9 @@ class Api116B3c1b2CopyForwardCest extends Api116B1ConcurrencyCase
             'start_date' => '2026-01-01 00:00:00',
             'end_date' => '2026-05-01 00:00:00',
         ])->execute();
-        return (int)\Yii::$app->db->getLastInsertID();
+        $id = (int)\Yii::$app->db->getLastInsertID();
+        $this->extraOfferingIds[$id] = $id;
+        return $id;
     }
 
-    private function copyRequest(array $course, array $offering)
-    {
-        return [
-            'course_id' => $course['course_id'],
-            'folio_course_id' => $offering['folio_course_id'],
-            'term_id' => $offering['term_id'],
-            'term_name' => $offering['term_name'],
-            'section_name' => $offering['section_name'],
-            'start_date' => $offering['start_date'],
-            'end_date' => $offering['end_date'],
-        ];
-    }
-
-    private function targetOfferingId($courseId, $termId)
-    {
-        $id = \Yii::$app->db->createCommand(
-            'SELECT offering_id FROM course_offerings WHERE course_id = :course_id AND term_id = :term_id '
-            . 'AND section_name = :section',
-            [':course_id' => $courseId, ':term_id' => $termId, ':section' => '01']
-        )->queryScalar();
-        return $id === false ? null : (int)$id;
-    }
-
-    private function targetOfferingCount($courseId, $termId)
-    {
-        return (int)\Yii::$app->db->createCommand(
-            'SELECT COUNT(*) FROM course_offerings WHERE course_id = :course_id AND term_id = :term_id '
-            . 'AND section_name = :section',
-            [':course_id' => $courseId, ':term_id' => $termId, ':section' => '01']
-        )->queryScalar();
-    }
-
-    private function pairCount($offeringId, $resourceId)
-    {
-        return (int)\Yii::$app->db->createCommand(
-            'SELECT COUNT(*) FROM course_resources WHERE offering_id = :offering_id AND resource_id = :resource_id',
-            [':offering_id' => $offeringId, ':resource_id' => $resourceId]
-        )->queryScalar();
-    }
-
-    private function courseResourceId($offeringId, $resourceId)
-    {
-        return (int)\Yii::$app->db->createCommand(
-            'SELECT course_resource_id FROM course_resources WHERE offering_id = :offering_id '
-            . 'AND resource_id = :resource_id',
-            [':offering_id' => $offeringId, ':resource_id' => $resourceId]
-        )->queryScalar();
-    }
-
-    private function courseResource($id)
-    {
-        return \Yii::$app->db->createCommand(
-            'SELECT * FROM course_resources WHERE course_resource_id = :id', [':id' => $id]
-        )->queryOne();
-    }
-
-    private function destinationCount($courseResourceId)
-    {
-        return (int)\Yii::$app->db->createCommand(
-            'SELECT COUNT(*) FROM publication_destinations WHERE course_resource_id = :id',
-            [':id' => $courseResourceId]
-        )->queryScalar();
-    }
-
-    private function publicationCounts()
-    {
-        $counts = [];
-        foreach ([
-            'publication_destinations', 'publication_attachments', 'submission_publication_state', 'workflow_events',
-        ] as $table) {
-            $counts[$table] = (int)\Yii::$app->db->createCommand('SELECT COUNT(*) FROM ' . $table)->queryScalar();
-        }
-        return $counts;
-    }
 }
