@@ -23,6 +23,16 @@ class SharedRowConcurrencyWorkerOps
                 return (new \app\services\ResourceMutationService())
                     ->delete($request['resource_id'], $request['actor']);
             }
+            if ($operation === 'shared_resource_edit') {
+                try {
+                    $updated = (new \app\services\ResourceMutationService())->update(
+                        $request['resource_id'], $request['data']
+                    );
+                    return ['status' => 200, 'resource_name' => $updated['resource']->name];
+                } catch (\yii\web\NotFoundHttpException $exception) {
+                    return ['status' => 404];
+                }
+            }
             if ($operation === 'shared_attach') {
                 $registry = new \app\services\PublicationDestinationRegistry($db);
                 return $registry->attach($request['item'], (int)$request['destination_id']);
