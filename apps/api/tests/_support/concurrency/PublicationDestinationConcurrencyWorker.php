@@ -24,6 +24,7 @@ require_once $apiRoot . '/vendor/yiisoft/yii2/Yii.php';
 require_once __DIR__ . '/PublicationDestinationConcurrencyProbe.php';
 require_once __DIR__ . '/PublicationDestinationConcurrencyCommand.php';
 require_once __DIR__ . '/PublicationDestinationConcurrencyWorkerOps.php';
+require_once __DIR__ . '/FacultySubmissionConcurrencyWorkerOps.php';
 
 class Api119A2ChecklistConcurrencyCommand extends PublicationDestinationConcurrencyCommand
 {
@@ -85,7 +86,8 @@ $request = PublicationDestinationConcurrencyWire::read(STDIN);
 $operation = $request['op'] ?? '';
 $testDbConfig = require $apiRoot . '/config/test_db.php';
 $draftDeleteWorker = strpos($operation, 'draft_delete_') === 0;
-$checklistWorker = strpos($operation, 'checklist_') === 0 || $operation === 'faculty_delete' || $draftDeleteWorker;
+$checklistWorker = strpos($operation, 'checklist_') === 0 || $operation === 'faculty_delete' || $draftDeleteWorker
+    || strpos($operation, 'faculty_submission_') === 0;
 $sharedRowWorker = strpos($operation, 'shared_') === 0 || $operation === 'uuid_link';
 $itemLockWorker = strpos($operation, 'item_lock_') === 0;
 $postLockReadWorker = strpos($operation, 'item_lock_a5_') === 0;
@@ -101,13 +103,7 @@ if ($postLockReadWorker) {
 if ($draftDeleteWorker) {
     require_once __DIR__ . '/FacultyDraftDeletionConcurrencyWorkerOps.php';
 }
-$testDbConfig['commandClass'] = $checklistWorker
-    ? ($draftDeleteWorker
-        ? FacultyDraftDeletionConcurrencyCommand::class
-        : Api119A2ChecklistConcurrencyCommand::class)
-    : ($itemLockWorker
-        ? Api119A4ItemLockConcurrencyCommand::class
-        : ($sharedRowWorker ? SharedRowConcurrencyWorkerCommand::class : PublicationDestinationConcurrencyCommand::class));
+$testDbConfig['commandClass'] = FacultySubmissionConcurrencyWorkerOps::commandClass($operation);
 if ($checklistWorker) {
     require_once __DIR__ . '/Api119A2ChecklistWorker.php';
     $config = ArrayHelper::merge(
@@ -208,6 +204,9 @@ try {
 
 function runConcurrencyOperation($operation, array $request, $db, &$attempt)
 {
+    if (strpos($operation, 'faculty_submission_') === 0) {
+        return FacultySubmissionConcurrencyWorkerOps::run($operation, $request, $db);
+    }
     if (strpos($operation, 'draft_delete_') === 0) {
         return FacultyDraftDeletionConcurrencyWorkerOps::run($operation, $request, $db);
     }

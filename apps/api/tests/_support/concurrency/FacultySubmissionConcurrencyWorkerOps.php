@@ -1,0 +1,161 @@
+<?php
+
+use app\services\FacultyDraftService;
+use app\services\ResourceMutationService;
+
+/** Runs faculty insert writers and a real source-resource edit in isolated workers. */
+class FacultySubmissionConcurrencyCommand extends PublicationDestinationConcurrencyCommand
+{
+    private static $observer;
+
+    public static function setObserver($observer)
+    {
+        self::$observer = $observer;
+    }
+
+    public function execute()
+    {
+        $sql = $this->getRawSql();
+        if (self::$observer !== null) {
+            call_user_func(self::$observer, $sql, 'before');
+        }
+        $result = parent::execute();
+        if (self::$observer !== null) {
+            call_user_func(self::$observer, $sql, 'after');
+        }
+        return $result;
+    }
+}
+
+class FacultySubmissionConcurrencyWorkerOps
+{
+    private static $request;
+    private static $probe;
+    private static $itemInsertPaused = false;
+
+    public static function commandClass($operation)
+    {
+        $classes = [
+            'draft_delete_' => 'FacultyDraftDeletionConcurrencyCommand',
+            'faculty_submission_' => FacultySubmissionConcurrencyCommand::class,
+            'checklist_' => 'Api119A2ChecklistConcurrencyCommand',
+            'faculty_delete' => 'Api119A2ChecklistConcurrencyCommand',
+            'item_lock_' => 'Api119A4ItemLockConcurrencyCommand',
+            'shared_' => 'SharedRowConcurrencyWorkerCommand',
+            'uuid_link' => 'SharedRowConcurrencyWorkerCommand',
+        ];
+        foreach ($classes as $prefix => $class) {
+            if (strpos($operation, $prefix) === 0) {
+                return $class;
+            }
+        }
+        return PublicationDestinationConcurrencyCommand::class;
+    }
+
+    public static function run($operation, array $request, $db)
+    {
+        PublicationDestinationConcurrencyWorkerOps::assertFixtureManifest($request['manifest'] ?? [], $db);
+        self::$request = $request;
+        self::$itemInsertPaused = false;
+        self::$probe = new PublicationDestinationConcurrencyProbe($operation);
+        FacultySubmissionConcurrencyCommand::setObserver(function ($sql, $when) {
+            self::observe($sql, $when);
+        });
+        $levelBefore = self::level($db);
+        try {
+            if ($operation === 'faculty_submission_resource_edit') {
+                $probe = new PublicationDestinationConcurrencyProbe($operation);
+                $result = (new ResourceMutationService(null, null, null, null, $probe))->update(
+                    (int)$request['resource_id'], ['external_note' => $request['external_note']]
+                );
+                $attempts = count(array_filter(PublicationDestinationConcurrencyCommand::queries(), function ($sql) {
+                    return preg_match('/SELECT \* FROM resources WHERE resource_id = .*FOR UPDATE/i', $sql);
+                }));
+                return [
+                    'status' => 200,
+                    'resource_name' => $result['resource']->name,
+                    'resource_attempts' => $attempts,
+                    'level_before' => $levelBefore,
+                    'level_after' => self::level($db),
+                ];
+            }
+
+            return self::write($operation, $request, $db, $levelBefore);
+        } finally {
+            FacultySubmissionConcurrencyCommand::setObserver(null);
+        }
+    }
+
+    private static function write($operation, array $request, $db, $levelBefore)
+    {
+        $service = new FacultyDraftService();
+        \Yii::$app->response->statusCode = 200;
+        try {
+            if ($operation === 'faculty_submission_create') {
+                $response = $service->create($request['actor'], $request['data']);
+                $status = (int)$response['status_code'];
+                $body = $response['body'];
+            } elseif ($operation === 'faculty_submission_update') {
+                $submission = \app\models\FacultySubmission::findOne($request['submission_id']);
+                $body = $service->updateDraft($submission, $request['actor'], $request['data']);
+                $status = (int)\Yii::$app->response->statusCode;
+            } else {
+                $body = $service->submitComplete($request['actor'], $request['data']);
+                $status = (int)\Yii::$app->response->statusCode;
+            }
+            $error = null;
+            $mysqlCode = null;
+            $submissionId = $operation === 'faculty_submission_update'
+                ? (int)$request['submission_id'] : self::submissionId($request);
+        } catch (\Throwable $exception) {
+            $status = $exception instanceof \yii\web\HttpException ? (int)$exception->statusCode : 500;
+            $body = null;
+            $error = $exception->getMessage();
+            $mysqlCode = PublicationDestinationConcurrencyWorkerOps::mysqlCode($exception);
+            $submissionId = null;
+        }
+
+        return [
+            'status' => $status,
+            'submission_id' => $submissionId,
+            'body' => $body,
+            'error' => $error,
+            'mysql_code' => $mysqlCode,
+            'level_before' => $levelBefore,
+            'level_after' => self::level(\Yii::$app->db),
+        ];
+    }
+
+    private static function submissionId(array $request)
+    {
+        return \Yii::$app->db->createCommand(
+            'SELECT submission_id FROM faculty_submissions WHERE shibboleth_user_id = :owner '
+            . 'AND course_code = :course AND term_code = :term AND section = :section '
+            . 'ORDER BY submission_id DESC LIMIT 1',
+            [
+                ':owner' => $request['actor']['user_id'],
+                ':course' => $request['data']['courseInfo']['courseCode'],
+                ':term' => $request['data']['courseInfo']['term'],
+                ':section' => $request['data']['courseInfo']['section'],
+            ]
+        )->queryScalar();
+    }
+
+    private static function observe($sql, $when)
+    {
+        if (self::$request['op'] === 'faculty_submission_resource_edit') {
+            return;
+        }
+        if ($when === 'before' && !self::$itemInsertPaused
+            && preg_match('/^INSERT INTO `?submission_new_resources`?/i', $sql)) {
+            self::$itemInsertPaused = true;
+            self::$probe->checkpoint('before_insert', 1, ['table' => 'submission_new_resources', 'sql' => $sql]);
+        }
+    }
+
+    private static function level($db)
+    {
+        $transaction = $db->getTransaction();
+        return $transaction !== null && $transaction->isActive ? $transaction->level : 0;
+    }
+}
