@@ -76,9 +76,14 @@ class Api116B3c1b2CopyForwardCest extends Api116B1ConcurrencyCase
             'attempt_started:1', 'discovered:1', 'locked:1', 'after_insert:1', 'committed:1',
         ]);
         $this->assertHistory('copy-b', [
-            'attempt_started:1', 'discovered:1', 'locked:1',
+            'attempt_started:1', 'discovered:1',
             'attempt_started:2', 'discovered:2', 'locked:2', 'after_insert:2', 'committed:2',
         ]);
+        $copyBAttempts = $this->attemptQueries('copy-b', $second);
+        Assert::assertSame(0, preg_match(
+            '/\\bFROM\\s+`?courses`?\\b.*\\bFOR\\s+UPDATE\\b/is',
+            implode("\n", $copyBAttempts[0])
+        ), 'A changed offering set must replay before locking the course row.');
     }
 
     public function testNewGlobalFolioMatchIsIncludedInNextAscendingOfferingLock(ConcurrencyTester $I)
@@ -114,7 +119,6 @@ class Api116B3c1b2CopyForwardCest extends Api116B1ConcurrencyCase
 
         $this->supervisor->release('folio-holder', 'locked', 1);
         $this->supervisor->complete('folio-holder');
-        $this->supervisor->release('folio-copy', 'discovered', 1);
         $secondDiscovery = $this->supervisor->advanceToPhase('folio-copy', 'discovered');
         $expectedIds = [$this->offering, $sourceOfferingId, $this->otherOffering];
         sort($expectedIds, SORT_NUMERIC);

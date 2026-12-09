@@ -201,7 +201,7 @@ trait Api116B3c1b2ReactivateRetrySupport
             preg_quote((string)$resourceId, '~') . '\'?\\s*,~i';
     }
 
-    private function request(FunctionalTester $I, $method, $route, array $body)
+    private function sendReactivateRequest(FunctionalTester $I, $method, $route, array $body)
     {
         $I->haveHttpHeader('Authorization', 'Bearer ' . $this->staffToken);
         $I->sendJsonRequest($method, $route, $body);

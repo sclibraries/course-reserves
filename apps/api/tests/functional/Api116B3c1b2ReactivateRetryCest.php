@@ -66,7 +66,7 @@ class Api116B3c1b2ReactivateRetryCest extends Api109FunctionalCest
             1
         );
 
-        $this->request(
+        $this->sendReactivateRequest(
             $I,
             'POST',
             'course/reactivate-course',
@@ -131,7 +131,7 @@ class Api116B3c1b2ReactivateRetryCest extends Api109FunctionalCest
             3
         );
 
-        $this->request(
+        $this->sendReactivateRequest(
             $I,
             'POST',
             'course/reactivate-course',
@@ -192,7 +192,7 @@ class Api116B3c1b2ReactivateRetryCest extends Api109FunctionalCest
         $payload = $this->payload($course['permanent_course_uuid'], 'update-collision');
         $payload['params']['courseOfferings']['offering']['section_name'] = '02';
 
-        $this->request($I, 'POST', 'course/reactivate-course', $payload);
+        $this->sendReactivateRequest($I, 'POST', 'course/reactivate-course', $payload);
 
         $I->seeResponseCodeIs(500);
         $body = $this->response($I);
@@ -220,7 +220,7 @@ class Api116B3c1b2ReactivateRetryCest extends Api109FunctionalCest
         Api119A3MutationCommand::resetQueries();
         Api119A3MutationCommand::failWithCode('/^INSERT\\s+INTO\\s+`?course_offerings`?/i', 1062, 1);
 
-        $this->request(
+        $this->sendReactivateRequest(
             $I,
             'POST',
             'course/reactivate-course',
@@ -265,7 +265,7 @@ class Api116B3c1b2ReactivateRetryCest extends Api109FunctionalCest
             }
         );
 
-        $this->request(
+        $this->sendReactivateRequest(
             $I,
             'POST',
             'course/reactivate-course',
