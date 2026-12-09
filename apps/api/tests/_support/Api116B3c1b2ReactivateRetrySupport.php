@@ -207,13 +207,6 @@ trait Api116B3c1b2ReactivateRetrySupport
         $I->sendJsonRequest($method, $route, $body);
     }
 
-    private function response(FunctionalTester $I)
-    {
-        $body = json_decode($I->grabPageSource(), true);
-        Assert::assertIsArray($body);
-        return $body;
-    }
-
     private function assertDecidingReadsAreCurrent(array $queries, $attemptCount)
     {
         $normalized = array_map(function ($sql) {
