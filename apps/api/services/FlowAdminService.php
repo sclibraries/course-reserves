@@ -191,10 +191,7 @@ class FlowAdminService
 
     private function validate(array $steps)
     {
-        $groups = Yii::$app->db->createCommand(
-            'SELECT name FROM staff_groups ORDER BY name LOCK IN SHARE MODE'
-        )->queryColumn();
-        return $this->validator->validate($steps, $groups);
+        return $this->validator->validate($steps, $this->flows->groupNames(true));
     }
 
     private function normalizeSteps($steps)

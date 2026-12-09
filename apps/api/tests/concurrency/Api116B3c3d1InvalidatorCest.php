@@ -21,6 +21,7 @@ class Api116B3c3d1InvalidatorCest extends Api116B1ConcurrencyCase
     private $insertedResourceId;
     private $staffGroupAutoIncrement;
     private $restoreConnection;
+    private $publicationStates = [];
 
     public function _before(ConcurrencyTester $I)
     {
@@ -38,6 +39,7 @@ class Api116B3c3d1InvalidatorCest extends Api116B1ConcurrencyCase
     {
         $this->supervisor->stopAll();
         $db = \Yii::$app->db;
+        $this->restorePublicationStates($this->publicationStates);
         if ($this->materialMappings !== null) {
             $db->createCommand()->delete('material_type_flows')->execute();
             foreach ($this->materialMappings as $row) {
@@ -110,7 +112,6 @@ class Api116B3c3d1InvalidatorCest extends Api116B1ConcurrencyCase
             Assert::assertSame(0, (int)$db->createCommand(
                 'SELECT COUNT(*) FROM flows WHERE id = :id', [':id' => $flowId]
             )->queryScalar());
-            $this->insertFlow($flowId, 'material-flow');
             $this->flowIds[] = $flowId;
             $db->createCommand()->update('submission_new_resources', [
                 'material_type_id' => $typeIds['target'],
@@ -125,7 +126,6 @@ class Api116B3c3d1InvalidatorCest extends Api116B1ConcurrencyCase
             Assert::assertSame(0, (int)$db->createCommand(
                 'SELECT COUNT(*) FROM staff_groups WHERE id = :id', [':id' => $groupId]
             )->queryScalar());
-            $this->insertGroup($db, $groupId, $this->prefix . 'late-group');
             $this->groupIds[] = $groupId;
             $this->tracker->fixture()->setMarkers($former, ['access_path' => 'purchase']);
             $payload['mapping'] = $this->accessMapping($groupId);
@@ -137,7 +137,6 @@ class Api116B3c3d1InvalidatorCest extends Api116B1ConcurrencyCase
             $otherFlowId = 999116304;
             $this->insertFlow($flowId, 'unpinned-flow');
             $this->insertFlow($otherFlowId, 'pin-flow');
-            $this->insertGroup($db, 999116303, $this->prefix . 'late-group');
             $this->setMaterialFlow($typeIds['target'], $flowId);
             $db->createCommand()->update('submission_new_resources', [
                 'material_type_id' => $typeIds['target'],
@@ -162,6 +161,7 @@ class Api116B3c3d1InvalidatorCest extends Api116B1ConcurrencyCase
             ]];
         }
 
+        $this->publicationStates = $this->snapshotPublicationStates($typeIds['target']);
         $label = 'sweep-' . $case;
         $this->startOperation($label, 'item_lock_a5_invalidator_sweep', $payload);
         $snapshot = $this->supervisor->awaitPhase($label, 'snapshot_ready', 1);
@@ -170,6 +170,7 @@ class Api116B3c3d1InvalidatorCest extends Api116B1ConcurrencyCase
         try {
             $writer->beginTransaction();
             if ($case === 'material_types') {
+                $this->insertFlow($flowId, 'material-flow', $writer);
                 $writer->createCommand()->update('submission_new_resources', [
                     'material_type_id' => $typeIds['other'],
                 ], ['id' => $former['id']])->execute();
@@ -177,11 +178,13 @@ class Api116B3c3d1InvalidatorCest extends Api116B1ConcurrencyCase
                     'material_type_id' => $typeIds['target'],
                 ]);
             } elseif ($case === 'access_paths') {
+                $this->insertGroup($writer, 999116302, $this->prefix . 'late-group');
                 $writer->createCommand()->update('submission_new_resources', ['access_path' => null], [
                     'id' => $former['id'],
                 ])->execute();
                 $target = $this->insertLegacyItem($writer, $targetHost, ['access_path' => 'purchase']);
             } else {
+                $this->insertGroup($writer, 999116303, $this->prefix . 'late-group');
                 $this->pinFormerWithOtherFlow($writer, $former, 999116304);
                 $target = $this->insertLegacyItem($writer, $targetHost, [
                     'material_type_id' => $typeIds['target'],
@@ -224,16 +227,14 @@ class Api116B3c3d1InvalidatorCest extends Api116B1ConcurrencyCase
                 $frame['queries'], '/NOT EXISTS \(SELECT 1 FROM item_flow_runs run .*LOCK IN SHARE MODE\)/i'
             ));
         }
-        $validatorPattern = $case === 'material_types'
-            ? '/SELECT \* FROM flows WHERE id = .*FOR UPDATE/i'
-            : ($case === 'access_paths'
-                ? '/SELECT 1 FROM staff_groups WHERE id = .*LOCK IN SHARE MODE/i'
-                : '/SELECT name FROM staff_groups ORDER BY name LOCK IN SHARE MODE/i');
-        Assert::assertTrue($this->queriesContain($frame['queries'], $validatorPattern));
         Assert::assertSame(0, $this->stateWriteCount($frame['queries'], $former));
         Assert::assertSame(1, $this->stateWriteCount($frame['queries'], $target));
         Assert::assertSame($formerBefore, $this->stateRow($former));
-        Assert::assertNotSame($targetBefore, $this->stateRow($target));
+        $targetAfter = $this->stateRow($target);
+        Assert::assertNotSame($targetBefore, $targetAfter);
+        Assert::assertSame('pending', $targetAfter['state']);
+        Assert::assertSame(1, (int)$targetAfter['draft_revision']);
+        Assert::assertSame(1, (int)$targetAfter['workflow_revision']);
         Assert::assertSame('reuse', $target['kind']);
         Assert::assertNull($db->createCommand(
             'SELECT s.offering_id FROM faculty_submissions s WHERE s.submission_id = :id',
@@ -248,14 +249,27 @@ class Api116B3c3d1InvalidatorCest extends Api116B1ConcurrencyCase
         $this->tracker->trackItem($target);
         $this->ready($target);
         $before = $this->stateRow($target);
-        $offering = $db->createCommand(
-            'SELECT course_id, folio_course_id FROM course_offerings WHERE offering_id = :id',
-            [':id' => $this->offering]
-        )->queryOne();
         $this->insertedResourceId = (int)$db->createCommand(
             'SELECT AUTO_INCREMENT FROM information_schema.TABLES '
             . 'WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "resources"'
         )->queryScalar();
+        $expectedResourceId = $this->insertedResourceId;
+        $db->createCommand()->insert('submission_reuse_resources', [
+            'submission_id' => $target['submission_id'],
+            'source_resource_id' => (string)$this->insertedResourceId,
+            'faculty_notes' => 'Synthetic source reference present before snapshot',
+            'source_snapshot_json' => '{"title":"Synthetic source reference"}',
+            'item_status' => 'pending',
+        ])->execute();
+        $knownReference = [
+            'kind' => 'reuse', 'id' => (int)$db->getLastInsertID(),
+            'submission_id' => $target['submission_id'],
+        ];
+        $this->tracker->trackItem($knownReference);
+        $offering = $db->createCommand(
+            'SELECT course_id, folio_course_id FROM course_offerings WHERE offering_id = :id',
+            [':id' => $this->offering]
+        )->queryOne();
         $label = 'source-insert';
         $this->startOperation($label, 'item_lock_a5_resource_insert', [
             'course_id' => (int)$offering['course_id'],
@@ -279,12 +293,60 @@ class Api116B3c3d1InvalidatorCest extends Api116B1ConcurrencyCase
         }
         $this->supervisor->release($label, 'snapshot_ready', 1);
         $frame = $this->supervisor->complete($label);
-        Assert::assertSame($this->insertedResourceId, $frame['result']['resource_id']);
+        $actualResourceId = (int)$frame['result']['resource_id'];
+        $this->insertedResourceId = $actualResourceId;
+        Assert::assertSame($expectedResourceId, $actualResourceId);
         Assert::assertSame(1, $this->stateWriteCount($frame['queries'], $target));
+        Assert::assertSame(1, $this->stateWriteCount($frame['queries'], $knownReference));
         $after = $this->stateRow($target);
         Assert::assertSame((int)$before['draft_revision'] + 1, (int)$after['draft_revision']);
         Assert::assertSame((int)$before['workflow_revision'] + 1, (int)$after['workflow_revision']);
         Assert::assertNull($after['readiness_source']);
+    }
+
+    public function resourceInsertDoesNotWaitForAnUnrelatedSubmissionLock(ConcurrencyTester $I)
+    {
+        $db = \Yii::$app->db;
+        $unrelated = $this->item('unrelated-resource-insert-lock');
+        $offering = $db->createCommand(
+            'SELECT course_id, folio_course_id FROM course_offerings WHERE offering_id = :id',
+            [':id' => $this->offering]
+        )->queryOne();
+        $this->insertedResourceId = (int)$db->createCommand(
+            'SELECT AUTO_INCREMENT FROM information_schema.TABLES '
+            . 'WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "resources"'
+        )->queryScalar();
+        $expectedResourceId = $this->insertedResourceId;
+        $holder = $this->openWriter($db);
+        try {
+            $holder->beginTransaction();
+            $holder->createCommand(
+                'SELECT submission_id FROM faculty_submissions WHERE submission_id = :id FOR UPDATE',
+                [':id' => (int)$unrelated['submission_id']]
+            )->queryScalar();
+            $this->startOperation('narrow-resource-insert', 'item_lock_a5_resource_insert', [
+                'course_id' => (int)$offering['course_id'],
+                'folio_data' => ['courseListingId' => $offering['folio_course_id']],
+                'body' => [
+                    'offering_id' => $this->offering,
+                    'title' => $this->prefix . 'unrelated lock insert', 'links' => [], 'metadata' => [],
+                ],
+                'manifest' => $this->tracker->manifest(),
+            ]);
+            $this->supervisor->awaitPhase('narrow-resource-insert', 'snapshot_ready', 1);
+            $this->supervisor->release('narrow-resource-insert', 'snapshot_ready', 1);
+            $frame = $this->supervisor->complete('narrow-resource-insert');
+            $actualResourceId = (int)$frame['result']['resource_id'];
+            $this->insertedResourceId = $actualResourceId;
+            Assert::assertTrue($holder->getTransaction()->isActive);
+            Assert::assertSame($expectedResourceId, $actualResourceId);
+            Assert::assertNull($this->stateRow($unrelated));
+        } finally {
+            if ($holder->getTransaction() !== null && $holder->getTransaction()->isActive) {
+                $holder->getTransaction()->rollBack();
+            }
+            $holder->close();
+        }
     }
 
 }

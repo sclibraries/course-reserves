@@ -24,17 +24,19 @@ class AccessPathMappingRepository
         )->queryAll();
     }
 
-    public function flowExists($id)
+    public function flowExists($id, $forShare = false)
     {
         return (bool)Yii::$app->db->createCommand(
-            'SELECT 1 FROM flows WHERE id = :id LIMIT 1', [':id' => (int)$id]
+            'SELECT 1 FROM flows WHERE id = :id LIMIT 1' . ($forShare ? ' LOCK IN SHARE MODE' : ''),
+            [':id' => (int)$id]
         )->queryScalar();
     }
 
-    public function groupExists($id)
+    public function groupExists($id, $forShare = false)
     {
         return (bool)Yii::$app->db->createCommand(
-            'SELECT 1 FROM staff_groups WHERE id = :id LIMIT 1', [':id' => (int)$id]
+            'SELECT 1 FROM staff_groups WHERE id = :id LIMIT 1' . ($forShare ? ' LOCK IN SHARE MODE' : ''),
+            [':id' => (int)$id]
         )->queryScalar();
     }
 

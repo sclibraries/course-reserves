@@ -191,9 +191,11 @@ class FlowRepository
         )->queryScalar();
     }
 
-    public function groupNames()
+    public function groupNames($forShare = false)
     {
-        return Yii::$app->db->createCommand('SELECT name FROM staff_groups ORDER BY name')->queryColumn();
+        return Yii::$app->db->createCommand(
+            'SELECT name FROM staff_groups ORDER BY name' . ($forShare ? ' LOCK IN SHARE MODE' : '')
+        )->queryColumn();
     }
 
     public function allMaterialTypes($forUpdate = false)

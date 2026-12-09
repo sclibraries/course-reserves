@@ -4,7 +4,7 @@ namespace app\services;
 
 use Yii;
 
-/** Finds items affected by shared flow and access-path mapping writes and invalidates them under lock. */
+/** Finds and invalidates submission items affected by source and workflow-context changes. */
 class SubmissionPublicationInvalidator
 {
     private $publication;
@@ -45,13 +45,31 @@ class SubmissionPublicationInvalidator
         $this->invalidateRows($rows, false, null, [], true);
     }
 
-    public function sourceResource($resourceId, $publishingItem = null, array $excludedItems = [])
+    public function sourceResourceInsert($resourceId)
     {
         $resourceId = SourceResourceId::canonical($resourceId);
         if ($resourceId === null) {
             return;
         }
-        $this->sourceResourceCurrent($resourceId, $excludedItems, $publishingItem);
+
+        Transactional::run(function () use ($resourceId) {
+            $discoveredRows = $this->sourceResourceRows($resourceId);
+            $submissionIds = array_values(array_unique(array_map('intval', array_column(
+                $discoveredRows, 'submission_id'
+            ))));
+            sort($submissionIds, SORT_NUMERIC);
+            $this->lockSourceResourceSubmissions($submissionIds);
+            $this->assertNoUnlockedSourceResourceRows($resourceId, $submissionIds);
+
+            $rows = $this->currentSourceResourceRowsForSubmissions($resourceId, $submissionIds);
+            $prelockedRows = [];
+            foreach ($rows as $row) {
+                $prelockedRows[$row['kind'] . ':' . $row['id']] = [
+                    'missing' => null, 'submission_id' => $row['submission_id'],
+                ];
+            }
+            $this->invalidateRows($rows, true, null, [], true, $prelockedRows);
+        });
     }
 
     public function sourceResourceCurrent($resourceId, array $excludedItems = [], $publishingItem = null)
@@ -117,6 +135,79 @@ class SubmissionPublicationInvalidator
         $rows = [];
         foreach (['new' => $newRows, 'reuse' => $reuseRows] as $kind => $items) {
             foreach ($items as $row) {
+                $rows[] = [
+                    'kind' => $kind, 'id' => (int)$row['id'],
+                    'submission_id' => (int)$row['submission_id'],
+                ];
+            }
+        }
+        return $rows;
+    }
+
+    private function lockSourceResourceSubmissions(array $submissionIds)
+    {
+        foreach ($submissionIds as $submissionId) {
+            $lockedId = Yii::$app->db->createCommand(
+                'SELECT submission_id FROM faculty_submissions WHERE submission_id = :id FOR UPDATE',
+                [':id' => $submissionId]
+            )->queryScalar();
+            if ($lockedId === false || $lockedId === null) {
+                throw new ItemAssociationChanged('A source resource submission changed during invalidation.');
+            }
+        }
+    }
+
+    private function assertNoUnlockedSourceResourceRows($resourceId, array $submissionIds)
+    {
+        foreach (['new' => 'submission_new_resources', 'reuse' => 'submission_reuse_resources'] as $kind => $table) {
+            $params = [];
+            $sql = 'SELECT item.submission_id FROM ' . $table . ' item WHERE ';
+            if ($kind === 'new') {
+                $sql .= 'item.source_resource_id = :source_id '
+                    . 'AND BINARY item.source_resource_id = BINARY :source_id_exact ';
+                $params[':source_id'] = (string)$resourceId;
+                $params[':source_id_exact'] = (string)$resourceId;
+            } else {
+                $sql .= 'item.source_resource_id = :source_id ';
+                $params[':source_id'] = (int)$resourceId;
+            }
+            if ($submissionIds) {
+                $slots = SqlInList::placeholders($submissionIds, 'locked_', $params);
+                $sql .= 'AND item.submission_id NOT IN (' . $slots . ') ';
+            }
+            $outsideSubmissionId = Yii::$app->db->createCommand(
+                $sql . 'ORDER BY item.id LIMIT 1 FOR UPDATE', $params
+            )->queryScalar();
+            if ($outsideSubmissionId !== false && $outsideSubmissionId !== null) {
+                throw new ItemAssociationChanged('A source resource item moved during invalidation.');
+            }
+        }
+    }
+
+    private function currentSourceResourceRowsForSubmissions($resourceId, array $submissionIds)
+    {
+        $rows = [];
+        foreach (['new' => 'submission_new_resources', 'reuse' => 'submission_reuse_resources'] as $kind => $table) {
+            $params = [];
+            $slots = $submissionIds
+                ? SqlInList::placeholders($submissionIds, 'submission_', $params)
+                : 'NULL';
+            $sql = 'SELECT item.id, item.submission_id FROM ' . $table . ' item WHERE ';
+            if ($kind === 'new') {
+                $sql .= 'item.source_resource_id = :source_id '
+                    . 'AND BINARY item.source_resource_id = BINARY :source_id_exact ';
+                $params[':source_id'] = (string)$resourceId;
+                $params[':source_id_exact'] = (string)$resourceId;
+            } else {
+                $sql .= 'item.source_resource_id = :source_id ';
+                $params[':source_id'] = (int)$resourceId;
+            }
+            $found = Yii::$app->db->createCommand(
+                $sql . 'AND item.submission_id IN (' . $slots . ') '
+                    . 'ORDER BY item.submission_id, item.id FOR UPDATE',
+                $params
+            )->queryAll();
+            foreach ($found as $row) {
                 $rows[] = [
                     'kind' => $kind, 'id' => (int)$row['id'],
                     'submission_id' => (int)$row['submission_id'],

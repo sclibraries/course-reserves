@@ -81,7 +81,7 @@ class Api114ResourceChildInvalidationCest extends Api109FunctionalCest
         ], ['item_kind' => 'new', 'item_id' => $items['new']['id']])->execute();
 
         // This call represents the post-save bookkeeping path for the publishing item.
-        (new SubmissionPublicationInvalidator())->sourceResource($items['resource_id'], [
+        (new SubmissionPublicationInvalidator())->sourceResourceCurrent($items['resource_id'], [], [
             'kind' => 'new',
             'id' => $items['new']['id'],
         ]);

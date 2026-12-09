@@ -202,7 +202,7 @@ class Api116BAttachedItemsCest extends Api116ADestinationRegistryTestBase
         ], ['item_kind' => 'new', 'item_id' => $this->otherItem['id']])->execute();
         $attachedBefore = $this->stateRow($this->attached);
 
-        (new SubmissionPublicationInvalidator())->sourceResource($pointer['resource_id']);
+        (new SubmissionPublicationInvalidator())->sourceResourceCurrent($pointer['resource_id']);
 
         Assert::assertSame($attachedBefore, $this->stateRow($this->attached));
         $plainAfter = $this->stateRow($this->otherItem);

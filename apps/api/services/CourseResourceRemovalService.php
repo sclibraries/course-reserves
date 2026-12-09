@@ -153,7 +153,6 @@ class CourseResourceRemovalService
             $items = $this->coordinator->retireAndReset(
                 $destinationIds, $actor, 'Could not retire resource publication destinations.'
             );
-            $resource->sourceInvalidationUsesCurrentRows = true;
             $resource->skipSourceInvalidationItems = $items;
             if (!$resource->delete()) {
                 throw new BadRequestHttpException('Failed to delete resource.');
