@@ -197,10 +197,25 @@ class FacultyProxyPermission extends ActiveRecord
     /**
      * Check if proxy can access specific course
      */
-    public function canAccessCourse($folioCourseListingId, $updateExpiredStatus = true)
+    public function canAccessCourse($folioCourseListingId, $updateExpiredStatus = true, $currentRead = false)
     {
         if (!$this->isActive($updateExpiredStatus)) {
             return false;
+        }
+
+        if ($currentRead) {
+            if ($this->permission_type === self::PERMISSION_FULL_ACCESS
+                || $this->permission_type === self::PERMISSION_VIEW_ONLY) {
+                return true;
+            }
+            if ($this->permission_type !== self::PERMISSION_SPECIFIC_COURSES) {
+                return false;
+            }
+            return FacultyProxyCoursePermission::findBySql(
+                'SELECT * FROM faculty_proxy_course_permissions WHERE permission_id = :permission_id '
+                . 'AND folio_course_listing_id = :course_id FOR UPDATE',
+                [':permission_id' => $this->permission_id, ':course_id' => $folioCourseListingId]
+            )->one() !== null;
         }
 
         return self::find()

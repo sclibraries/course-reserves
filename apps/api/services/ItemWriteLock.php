@@ -12,7 +12,7 @@ class ItemWriteLock
 {
     private $items;
 
-    public function __construct(ItemClaimRepository $items = null)
+    public function __construct(?ItemClaimRepository $items = null)
     {
         $this->items = $items ?: new ItemClaimRepository();
     }
@@ -58,10 +58,7 @@ class ItemWriteLock
             return $this->missing($kind, null, 'item');
         }
 
-        $submission = FacultySubmission::findBySql(
-            'SELECT * FROM faculty_submissions WHERE submission_id = :id FOR UPDATE',
-            [':id' => (int)$submissionId]
-        )->one();
+        $submission = $this->lockSubmission($submissionId);
         $model = $kind === 'new' ? SubmissionNewResource::class : SubmissionReuseResource::class;
         $item = $model::findBySql(
             'SELECT * FROM ' . $table . ' WHERE id = :id FOR UPDATE',
@@ -84,6 +81,15 @@ class ItemWriteLock
             'item' => $item,
             'missing' => null,
         ];
+    }
+
+    public function lockSubmission($submissionId)
+    {
+        $this->requireTransaction();
+        return FacultySubmission::findBySql(
+            'SELECT * FROM faculty_submissions WHERE submission_id = :id FOR UPDATE',
+            [':id' => (int)$submissionId]
+        )->one();
     }
 
     private function requireTransaction()

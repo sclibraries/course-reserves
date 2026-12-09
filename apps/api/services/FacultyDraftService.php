@@ -102,10 +102,7 @@ class FacultyDraftService
     public function updateDraft($submission, array $actor, array $data)
     {
         return Transactional::run(function ($transaction) use ($submission, $actor, $data) {
-            $submission = FacultySubmission::findBySql(
-                'SELECT * FROM faculty_submissions WHERE submission_id = :id FOR UPDATE',
-                [':id' => $submission->submission_id]
-            )->one();
+            $submission = (new ItemWriteLock())->lockSubmission($submission->submission_id);
             if (!$submission) {
                 throw new NotFoundHttpException('Submission not found');
             }
@@ -200,28 +197,8 @@ class FacultyDraftService
 
     public function deleteDraft($uuid, array $actor)
     {
-        $submission = FacultySubmission::find()->where(['submission_uuid' => $uuid])->one();
-        if (!$submission) {
-            throw new NotFoundHttpException('Submission not found');
-        }
-        if ($submission->status !== FacultySubmission::STATUS_DRAFT) {
-            Yii::$app->response->statusCode = 409;
-            return ['error_code' => 'not_a_draft'];
-        }
-        if (Roles::isStaff($actor['role'] ?? null)) {
-            throw new ForbiddenHttpException('Only the faculty owner or proxy may discard a draft');
-        }
-        $access = $this->ownership->accessDetails($submission, $actor);
-        if ($access['access'] !== 'owner' &&
-            ($access['access'] !== 'proxy' || empty($access['proxy_can_edit']))) {
-            throw new ForbiddenHttpException('Only the faculty owner or an editing proxy may discard a draft');
-        }
-        Transactional::run(function () use ($submission) {
-            $this->payloads->deletePayload($submission->submission_id, true);
-            $submission->delete();
-        });
-        Yii::$app->response->statusCode = 204;
-        return null;
+        return (new FacultyDraftDeletionService($this->ownership, $this->payloads))
+            ->delete($uuid, $actor);
     }
 
     private function resolveAndValidate(array $actor, array $data, $draft = false)

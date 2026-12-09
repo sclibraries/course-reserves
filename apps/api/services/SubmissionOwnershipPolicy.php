@@ -187,13 +187,13 @@ class SubmissionOwnershipPolicy
     /**
      * Describe why a listed row is available to the current actor.
      */
-    public function accessDetails($submission, array $actor)
+    public function accessDetails($submission, array $actor, $currentRead = false)
     {
         if ($submission->shibboleth_user_id === $actor['user_id']) {
             return ['access' => 'owner'];
         }
 
-        $permission = $this->findPermission($submission->shibboleth_user_id, $actor['user_id']);
+        $permission = $this->findPermission($submission->shibboleth_user_id, $actor['user_id'], $currentRead);
         if (Roles::isStaff($actor['role'] ?? null)) {
             if ($permission) {
                 return [
@@ -202,7 +202,7 @@ class SubmissionOwnershipPolicy
                 ];
             }
         } elseif ($permission && $permission->isActive(false) &&
-            $permission->canAccessCourse($submission->folio_course_listing_id, false)) {
+            $permission->canAccessCourse($submission->folio_course_listing_id, false, $currentRead)) {
             return [
                 'access' => 'proxy',
                 'proxy_can_edit' => $permission->canEdit(false),
@@ -236,8 +236,20 @@ class SubmissionOwnershipPolicy
         return $submission;
     }
 
-    private function findPermission($ownerId, $actorId)
+    private function findPermission($ownerId, $actorId, $currentRead = false)
     {
+        if ($currentRead) {
+            return FacultyProxyPermission::findBySql(
+                'SELECT * FROM faculty_proxy_permissions WHERE faculty_shibboleth_id = :owner '
+                . 'AND proxy_shibboleth_id = :proxy AND status = :status FOR UPDATE',
+                [
+                    ':owner' => $ownerId,
+                    ':proxy' => $actorId,
+                    ':status' => FacultyProxyPermission::STATUS_ACTIVE,
+                ]
+            )->one();
+        }
+
         return FacultyProxyPermission::find()
             ->where([
                 'faculty_shibboleth_id' => $ownerId,

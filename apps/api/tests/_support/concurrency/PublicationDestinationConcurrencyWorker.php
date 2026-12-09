@@ -84,7 +84,8 @@ class Api119A4ItemLockConcurrencyCommand extends PublicationDestinationConcurren
 $request = PublicationDestinationConcurrencyWire::read(STDIN);
 $operation = $request['op'] ?? '';
 $testDbConfig = require $apiRoot . '/config/test_db.php';
-$checklistWorker = strpos($operation, 'checklist_') === 0 || $operation === 'faculty_delete';
+$draftDeleteWorker = strpos($operation, 'draft_delete_') === 0;
+$checklistWorker = strpos($operation, 'checklist_') === 0 || $operation === 'faculty_delete' || $draftDeleteWorker;
 $sharedRowWorker = strpos($operation, 'shared_') === 0 || $operation === 'uuid_link';
 $itemLockWorker = strpos($operation, 'item_lock_') === 0;
 $postLockReadWorker = strpos($operation, 'item_lock_a5_') === 0;
@@ -97,8 +98,13 @@ if ($itemLockWorker) {
 if ($postLockReadWorker) {
     require_once __DIR__ . '/PostLockReadConcurrencyWorkerOps.php';
 }
+if ($draftDeleteWorker) {
+    require_once __DIR__ . '/FacultyDraftDeletionConcurrencyWorkerOps.php';
+}
 $testDbConfig['commandClass'] = $checklistWorker
-    ? Api119A2ChecklistConcurrencyCommand::class
+    ? ($draftDeleteWorker
+        ? FacultyDraftDeletionConcurrencyCommand::class
+        : Api119A2ChecklistConcurrencyCommand::class)
     : ($itemLockWorker
         ? Api119A4ItemLockConcurrencyCommand::class
         : ($sharedRowWorker ? SharedRowConcurrencyWorkerCommand::class : PublicationDestinationConcurrencyCommand::class));
@@ -202,6 +208,9 @@ try {
 
 function runConcurrencyOperation($operation, array $request, $db, &$attempt)
 {
+    if (strpos($operation, 'draft_delete_') === 0) {
+        return FacultyDraftDeletionConcurrencyWorkerOps::run($operation, $request, $db);
+    }
     if (strpos($operation, 'shared_') === 0 || $operation === 'uuid_link') {
         PublicationDestinationConcurrencyWorkerOps::assertFixtureManifest($request['manifest'] ?? [], $db);
         return SharedRowConcurrencyWorkerOps::run($operation, $request, $db);
