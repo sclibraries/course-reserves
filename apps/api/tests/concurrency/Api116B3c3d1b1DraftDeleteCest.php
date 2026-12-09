@@ -58,6 +58,7 @@ class Api116B3c3d1b1DraftDeleteCest extends Api116B1ConcurrencyCase
             '/FROM\s+`?course_offerings`?\s+WHERE\s+`?offering_id`?\s+IN\s*\(.*FOR UPDATE/i'
         );
 
+        $this->supervisor->release('sweep', 'locked', 1);
         $sweep = $this->supervisor->complete('sweep');
         $deleted = $this->supervisor->complete('delete');
         $this->assertOutsideTransactions($sweep, $deleted);
