@@ -27,7 +27,6 @@ class Api116B3c3c2StaffCreateCest extends BaseFunctionalCest
     private $materialTypeName;
     private $syllabusDirectory;
     private $previousSyllabusDefinition;
-    private $syllabusStore;
 
     public function _before(FunctionalTester $I)
     {
@@ -44,12 +43,12 @@ class Api116B3c3c2StaffCreateCest extends BaseFunctionalCest
         \Yii::$container->set(FolioService::class, $this->folio);
         \Yii::$container->set(GoogleDocFetcherInterface::class, $this->googleFetcher());
         $settings = \Yii::$app->params['syllabus'];
-        $this->syllabusStore = new TestApi116B3c3c2TrackingSyllabusStore(
+        $syllabusStore = new SyllabusStore(
             \Yii::$container->get(GoogleDocFetcherInterface::class),
             $this->syllabusDirectory,
             $settings['maxUploadBytes']
         );
-        \Yii::$container->set(SyllabusStore::class, $this->syllabusStore);
+        \Yii::$container->set(SyllabusStore::class, $syllabusStore);
         $db = \Yii::$app->db;
         $this->commandClass = $db->commandClass;
         $db->commandClass = Api119A3MutationCommand::class;
@@ -190,11 +189,16 @@ class Api116B3c3c2StaffCreateCest extends BaseFunctionalCest
 
     private function assertFailedSyllabusAttempt($failure)
     {
-        Assert::assertSame($failure, count($this->syllabusStore->inserted));
-        $attempt = $this->syllabusStore->inserted[$failure - 1];
-        Assert::assertGreaterThan(0, $attempt['id']);
-        Assert::assertGreaterThan(0, $attempt['submission_id']);
-        Assert::assertFileExists($this->syllabusDirectory . DIRECTORY_SEPARATOR . $attempt['basename']);
+        $queries = Api119A3MutationCommand::queries();
+        $inserts = $this->matchingIndexes($queries, '/^\s*INSERT INTO [`]?submission_syllabi[`]?/i');
+        Assert::assertCount($failure, $inserts);
+        $insertIndex = $inserts[$failure - 1];
+        Assert::assertSame(1, preg_match('/[\'\"]([a-f0-9]{32}\.(?:pdf|docx|txt))[\'\"]/',
+            $queries[$insertIndex], $match));
+        Assert::assertFileExists($this->syllabusDirectory . DIRECTORY_SEPARATOR . $match[1]);
+        $reads = $this->matchingIndexes(array_slice($queries, $insertIndex + 1),
+            '/SELECT \* FROM [`]?submission_syllabi[`]? WHERE [`]?id[`]? = \d+/i');
+        Assert::assertNotEmpty($reads, 'Syllabus insert must be read back before the injected failure.');
     }
 
     private function post(FunctionalTester $I, array $payload)

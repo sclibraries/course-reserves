@@ -1,6 +1,5 @@
 <?php
 
-use app\services\SyllabusStore;
 use PHPUnit\Framework\Assert;
 
 trait Api116B3c3c2StaffCreateSupport
@@ -127,21 +126,5 @@ trait Api116B3c3c2StaffCreateSupport
             if (is_file($path)) @unlink($path);
         }
         @rmdir($this->syllabusDirectory);
-    }
-}
-
-class TestApi116B3c3c2TrackingSyllabusStore extends SyllabusStore
-{
-    public $inserted = [];
-
-    public function add($submissionId, array $payload, array $actor, &$storedBasename = null)
-    {
-        $syllabus = parent::add($submissionId, $payload, $actor, $storedBasename);
-        $this->inserted[] = [
-            'basename' => $storedBasename,
-            'submission_id' => (int)$submissionId,
-            'id' => $syllabus['id'],
-        ];
-        return $syllabus;
     }
 }
