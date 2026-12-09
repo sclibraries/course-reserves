@@ -11,6 +11,7 @@ class PublicationDestinationConcurrencyWorkerOps
         'reuse_item' => ['submission_reuse_resources', 'id'],
         'attachment' => ['publication_attachments', 'id'],
         'destination' => ['publication_destinations', 'id'],
+        'course' => ['courses', 'course_id'],
         'offering' => ['course_offerings', 'offering_id'],
         'resource' => ['resources', 'resource_id'],
         'course_resource' => ['course_resources', 'course_resource_id'],

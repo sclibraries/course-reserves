@@ -3,168 +3,275 @@
 namespace app\services;
 
 use Yii;
+use app\models\CourseOfferings;
+use app\models\Courses;
+use yii\db\IntegrityException;
+use yii\web\ServerErrorHttpException;
 
 /** Applies the legacy course reactivation update and resource copy-forward. */
 class CourseCopyForwardService
 {
+    private $probe;
+    private $destinationLocks;
+    private $validator;
+
+    public function __construct(?PublicationDestinationProbe $probe = null)
+    {
+        $this->probe = $probe ?: new NullPublicationDestinationProbe();
+        $this->destinationLocks = new PublicationDestinationLock();
+        $this->validator = new ResourceMutationValidator();
+    }
+
     public function reactivate(
-        $course,
+        $courseId,
         $payloadCourse,
         $folioCourseId,
         $termId,
         $termName,
         $section,
         $startMysql,
-        $endMysql,
-        $tx
+        $endMysql
     ) {
-        // Refresh parent descriptors inside the transaction so the rename is atomic with the copy.
-        if ($payloadCourse) {
-            $c = $payloadCourse;
-            if (!empty($c['course_name']))     $course->course_name   = trim((string)$c['course_name']);
-            if (!empty($c['department_id']))   $course->department_id = (string)$c['department_id'];
-            if (array_key_exists('department_name', $c)) $course->department_name = (string)$c['department_name'];
-            if (array_key_exists('location_id',   $c))   $course->location_id     = (string)$c['location_id'];
-            if (array_key_exists('location_name', $c))   $course->location_name   = (string)$c['location_name'];
-            if (!$course->save()) {
-                throw new \yii\web\ServerErrorHttpException(
-                    'Course update failed: ' . json_encode($course->getErrors())
-                );
+        $attempt = 0;
+        return Transactional::retrying(function () use (
+            $courseId,
+            $payloadCourse,
+            $folioCourseId,
+            $termId,
+            $termName,
+            $section,
+            $startMysql,
+            $endMysql,
+            &$attempt
+        ) {
+            $attempt++;
+            $this->probe->checkpoint('attempt_started', $attempt);
+            $courseOfferingIds = $this->offeringIdsForCourse($courseId);
+            $knownOfferingIds = $courseOfferingIds;
+            if ($folioCourseId !== '') {
+                $folioOfferingId = Yii::$app->db->createCommand(
+                    'SELECT offering_id FROM course_offerings WHERE folio_course_id = :folio_course_id',
+                    [':folio_course_id' => $folioCourseId]
+                )->queryScalar();
+                if ($folioOfferingId !== false && $folioOfferingId !== null) {
+                    $knownOfferingIds[] = $folioOfferingId;
+                }
+            }
+            $knownOfferingIds = PublicationDestinationLock::ids($knownOfferingIds);
+            $this->probe->checkpoint('discovered', $attempt, ['offering_ids' => $knownOfferingIds]);
+            $this->destinationLocks->lock(['offering_ids' => $knownOfferingIds]);
+
+            $course = Courses::findBySql(
+                'SELECT * FROM courses WHERE course_id = :id FOR UPDATE',
+                [':id' => $courseId]
+            )->one();
+            if (!$course) {
+                throw new ServerErrorHttpException('Course not found.');
+            }
+            $this->probe->checkpoint('locked', $attempt, ['offering_ids' => $knownOfferingIds]);
+            $currentOfferings = $this->offeringsForCourse($course->course_id);
+            $currentOfferingIds = PublicationDestinationLock::ids(array_map(function ($offering) {
+                return $offering->offering_id;
+            }, $currentOfferings));
+            if ($currentOfferingIds !== PublicationDestinationLock::ids($courseOfferingIds)) {
+                throw new ItemAssociationChanged('The course offerings changed during reactivation.');
+            }
+
+            $this->updateCourse($course, $payloadCourse);
+            $existingByFolio = $folioCourseId === '' ? null : $this->offeringByFolio($folioCourseId);
+            $existingPair = $this->offeringByPair($course->course_id, $termId, $section);
+            $this->assertNoConflicts($course, $existingByFolio, $existingPair, $folioCourseId, $termId);
+
+            $offering = $existingByFolio ?: $existingPair;
+            if (!$offering) {
+                $offering = new CourseOfferings();
+                $offering->course_id = $course->course_id;
+                $offering->term_id = $termId;
+                $offering->term_name = $termName;
+                $offering->section_name = $section;
+                if ($folioCourseId !== '') {
+                    $offering->folio_course_id = $folioCourseId;
+                }
+            } else {
+                if ($folioCourseId !== '') {
+                    $offering->folio_course_id = $folioCourseId;
+                }
+                if ($termName !== '') {
+                    $offering->term_name = $termName;
+                }
+                $offering->section_name = $section;
+            }
+
+            if ($startMysql !== null) {
+                $offering->start_date = $startMysql;
+            }
+            if ($endMysql !== null) {
+                $offering->end_date = $endMysql;
+            }
+            $offering->status = CourseOfferingDates::computeOfferingStatus($offering->start_date, $offering->end_date);
+            $offering = $this->saveOfferingOrFindWinner(
+                $offering,
+                $course->course_id,
+                $termId,
+                $section,
+                $folioCourseId
+            );
+
+            $source = $this->previousOffering($course->course_id, $offering, $section);
+            if ($source) {
+                (new CourseCopyForwardResourceCopier())->copy($source->offering_id, $offering);
+            }
+            $this->probe->checkpoint('after_insert', $attempt);
+
+            return [
+                'course' => $course->toArray(),
+                'offering' => $offering->toArray(),
+                'current_offering_id' => $offering->offering_id,
+                'offering_id' => $offering->offering_id,
+            ];
+        });
+    }
+
+    private function updateCourse(Courses $course, $payloadCourse)
+    {
+        if (!$payloadCourse) {
+            return;
+        }
+        if (!empty($payloadCourse['course_name'])) {
+            $course->course_name = trim((string)$payloadCourse['course_name']);
+        }
+        if (!empty($payloadCourse['department_id'])) {
+            $course->department_id = (string)$payloadCourse['department_id'];
+        }
+        foreach (['department_name', 'location_id', 'location_name'] as $field) {
+            if (array_key_exists($field, $payloadCourse)) {
+                $course->$field = (string)$payloadCourse[$field];
             }
         }
 
-        // Guard A: folioCourseId already linked to a different course.
-        if ($folioCourseId !== '') {
-            $existingByFolio = \app\models\CourseOfferings::findOne(['folio_course_id' => $folioCourseId]);
-            if ($existingByFolio && (int)$existingByFolio->course_id !== (int)$course->course_id) {
-                throw new \yii\web\ConflictHttpException(sprintf(
-                    'FOLIO course %s is already linked to course_id=%d. ' .
-                    'Please correct the listing in FOLIO or use Reactivate on that course.',
-                    $folioCourseId, $existingByFolio->course_id
-                ));
-            }
-        } else {
-            $existingByFolio = null;
+        if (!$this->validator->validate($course, [], true) || !$course->save(false)) {
+            throw new ServerErrorHttpException('Course update failed: ' . json_encode($course->getErrors()));
         }
+    }
 
-        // Guard B: same (course,term) but different folio id.
-        $existingPair = \app\models\CourseOfferings::findOne([
-            'course_id' => $course->course_id,
-            'term_id'   => $termId,
-            'section_name' => $section,
-        ]);
+    private function assertNoConflicts(Courses $course, $existingByFolio, $existingPair, $folioCourseId, $termId)
+    {
+        if ($existingByFolio && (int)$existingByFolio->course_id !== (int)$course->course_id) {
+            throw new \yii\web\ConflictHttpException(sprintf(
+                'FOLIO course %s is already linked to course_id=%d. ' .
+                'Please correct the listing in FOLIO or use Reactivate on that course.',
+                $folioCourseId,
+                $existingByFolio->course_id
+            ));
+        }
         if ($existingPair && $existingPair->folio_course_id && $folioCourseId !== '' &&
             $existingPair->folio_course_id !== $folioCourseId) {
             throw new \yii\web\ConflictHttpException(sprintf(
                 'This course already has an offering for term_id=%s (folio=%s). ' .
                 'Incoming folio=%s does not match. Please verify in FOLIO.',
-                $termId, $existingPair->folio_course_id, $folioCourseId
+                $termId,
+                $existingPair->folio_course_id,
+                $folioCourseId
             ));
         }
+    }
 
-        /** @var \app\models\CourseOfferings|null $offering */
-        $offering = $existingByFolio ?: $existingPair;
-        if (!$offering) {
-            $offering = new \app\models\CourseOfferings();
-            $offering->course_id = $course->course_id;
-            $offering->term_id   = $termId;
-            $offering->term_name = $termName;
-            $offering->section_name = $section;
-            if ($folioCourseId !== '') $offering->folio_course_id = $folioCourseId;
-        } else {
-            if ($folioCourseId !== '') $offering->folio_course_id = $folioCourseId; // no-op if same
-            if ($termName !== '')      $offering->term_name       = $termName;
-            $offering->section_name = $section; // normalize
+    private function saveOfferingOrFindWinner(
+        CourseOfferings $offering,
+        $courseId,
+        $termId,
+        $section,
+        $folioCourseId
+    ) {
+        $saved = $this->validator->validate($offering, ['course_id'], true)
+            ? $this->saveOffering($offering)
+            : false;
+        if ($saved) {
+            return $offering;
         }
 
-        if ($startMysql !== null) $offering->start_date = $startMysql;
-        if ($endMysql   !== null) $offering->end_date   = $endMysql;
-        $offering->status = CourseOfferingDates::computeOfferingStatus($offering->start_date, $offering->end_date);
+        $winner = $this->offeringByPair($courseId, $termId, $section);
+        if (!$winner && $folioCourseId !== '') {
+            $winner = $this->offeringByFolio($folioCourseId);
+        }
+        if (!$winner) {
+            throw new ServerErrorHttpException(
+                'Failed to save offering: ' . json_encode($offering->getErrors())
+            );
+        }
+        return $winner;
+    }
 
-        if (!$offering->save()) {
-            // Unique/race fallback.
-            $winner = \app\models\CourseOfferings::findOne(array(
-                'course_id'    => $course->course_id,
-                'term_id'      => $termId,
-                'section_name' => $section,
-            ));
-            if (!$winner && $folioCourseId !== '') {
-                $winner = \app\models\CourseOfferings::findOne(array('folio_course_id' => $folioCourseId));
-            }
-            if (!$winner) {
-                throw new \yii\web\ServerErrorHttpException(
-                    'Failed to save offering: ' . json_encode($offering->getErrors())
+    private function saveOffering(CourseOfferings $offering)
+    {
+        try {
+            return $offering->save(false);
+        } catch (IntegrityException $exception) {
+            if ((int)($exception->errorInfo[1] ?? 0) === 1062) {
+                throw new PublicationDestinationRestartRequired(
+                    'Course offering was created concurrently.',
+                    0,
+                    $exception
                 );
             }
-            $offering = $winner;
+            throw $exception;
         }
+    }
 
-        // Copy only from the most recent previous offering, with each visibility rule independent.
-        $targetStart = $offering->start_date;
-        $query = \app\models\CourseOfferings::find()
-            ->where(array('course_id' => $course->course_id))
-            ->andWhere(array('<>', 'offering_id', $offering->offering_id))
-            ->andWhere(array('section_name' => $section));
-        if ($targetStart) {
-            $query->andWhere(array('<=', 'start_date', $targetStart));
+    private function previousOffering($courseId, CourseOfferings $target, $section)
+    {
+        $parameters = [':course_id' => $courseId, ':offering_id' => $target->offering_id];
+        $dateLimit = '';
+        if ($target->start_date) {
+            $dateLimit = ' AND start_date <= :start_date';
+            $parameters[':start_date'] = $target->start_date;
         }
-        $prev = $query->orderBy(array('start_date' => SORT_DESC, 'created_at' => SORT_DESC))->one();
-
-        if (!$prev) {
-            $query = \app\models\CourseOfferings::find()
-                ->where(array('course_id' => $course->course_id))
-                ->andWhere(array('<>', 'offering_id', $offering->offering_id));
-            if ($targetStart) {
-                $query->andWhere(array('<=', 'start_date', $targetStart));
-            }
-            $prev = $query->orderBy(array('start_date' => SORT_DESC, 'created_at' => SORT_DESC))->one();
+        $sameSection = CourseOfferings::findBySql(
+            'SELECT * FROM course_offerings WHERE course_id = :course_id AND offering_id <> :offering_id '
+            . 'AND section_name = :section' . $dateLimit
+            . ' ORDER BY start_date DESC, created_at DESC LIMIT 1 FOR UPDATE',
+            $parameters + [':section' => $section]
+        )->one();
+        if ($sameSection) {
+            return $sameSection;
         }
+        return CourseOfferings::findBySql(
+            'SELECT * FROM course_offerings WHERE course_id = :course_id AND offering_id <> :offering_id '
+            . $dateLimit . ' ORDER BY start_date DESC, created_at DESC LIMIT 1 FOR UPDATE',
+            $parameters
+        )->one();
+    }
 
-        if ($prev) {
-            $startVis = $offering->start_date ? date('Y-m-d', strtotime($offering->start_date)) : null;
-            $endVis = $offering->end_date ? date('Y-m-d', strtotime($offering->end_date)) : null;
-            $sql = "
-                INSERT IGNORE INTO course_resources
-                    (offering_id, resource_id, `order`, start_visibility, end_visibility,
-                    use_resource_visibility, primary_link_start_visibility, primary_link_end_visibility,
-                    use_primary_link_visibility)
-                SELECT
-                    :newOfferingId,
-                    cr.resource_id,
-                    COALESCE(cr.`order`, 999),
-                    CASE WHEN (cr.use_resource_visibility = 1 OR cr.start_visibility IS NOT NULL
-                        OR cr.end_visibility IS NOT NULL) THEN :startVis ELSE NULL END,
-                    CASE WHEN (cr.use_resource_visibility = 1 OR cr.start_visibility IS NOT NULL
-                        OR cr.end_visibility IS NOT NULL) THEN :endVis ELSE NULL END,
-                    CASE WHEN (cr.use_resource_visibility = 1 OR cr.start_visibility IS NOT NULL
-                        OR cr.end_visibility IS NOT NULL) THEN 1 ELSE 0 END,
-                    CASE WHEN (cr.use_primary_link_visibility = 1 OR cr.primary_link_start_visibility IS NOT NULL
-                        OR cr.primary_link_end_visibility IS NOT NULL) THEN :startVis ELSE NULL END,
-                    CASE WHEN (cr.use_primary_link_visibility = 1 OR cr.primary_link_start_visibility IS NOT NULL
-                        OR cr.primary_link_end_visibility IS NOT NULL) THEN :endVis ELSE NULL END,
-                    CASE WHEN (cr.use_primary_link_visibility = 1 OR cr.primary_link_start_visibility IS NOT NULL
-                        OR cr.primary_link_end_visibility IS NOT NULL) THEN 1 ELSE 0 END
-                FROM course_resources cr
-                WHERE cr.offering_id = :prevOfferingId
-                AND NOT EXISTS (
-                    SELECT 1 FROM course_resources x
-                    WHERE x.offering_id = :newOfferingId AND x.resource_id = cr.resource_id
-                )
-            ";
-            Yii::$app->db->createCommand($sql, [
-                ':newOfferingId' => $offering->offering_id,
-                ':prevOfferingId' => $prev->offering_id,
-                ':startVis' => $startVis,
-                ':endVis' => $endVis,
-            ])->execute();
-        }
+    private function offeringIdsForCourse($courseId)
+    {
+        return PublicationDestinationLock::ids(Yii::$app->db->createCommand(
+            'SELECT offering_id FROM course_offerings WHERE course_id = :course_id ORDER BY offering_id',
+            [':course_id' => $courseId]
+        )->queryColumn());
+    }
 
-        $tx->commit();
-        return [
-            'course' => $course->toArray(),
-            'offering' => $offering->toArray(),
-            'current_offering_id' => $offering->offering_id,
-            'offering_id' => $offering->offering_id,
-        ];
+    private function offeringsForCourse($courseId)
+    {
+        return CourseOfferings::findBySql(
+            'SELECT * FROM course_offerings WHERE course_id = :course_id ORDER BY offering_id FOR UPDATE',
+            [':course_id' => $courseId]
+        )->all();
+    }
+
+    private function offeringByFolio($folioCourseId)
+    {
+        return CourseOfferings::findBySql(
+            'SELECT * FROM course_offerings WHERE folio_course_id = :folio_course_id LIMIT 1 FOR UPDATE',
+            [':folio_course_id' => $folioCourseId]
+        )->one();
+    }
+
+    private function offeringByPair($courseId, $termId, $section)
+    {
+        return CourseOfferings::findBySql(
+            'SELECT * FROM course_offerings WHERE course_id = :course_id AND term_id = :term_id '
+            . 'AND section_name = :section LIMIT 1 FOR UPDATE',
+            [':course_id' => $courseId, ':term_id' => $termId, ':section' => $section]
+        )->one();
     }
 }

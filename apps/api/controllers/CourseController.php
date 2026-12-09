@@ -593,21 +593,20 @@ class CourseController extends ActiveController
         $startMysql = !empty($o['start_date']) ? CourseOfferingDates::isoToMysql($o['start_date']) : null;
         $endMysql   = !empty($o['end_date'])   ? CourseOfferingDates::isoToMysql($o['end_date'])   : null;
 
-        $tx = Yii::$app->db->beginTransaction();
         try {
             return (new CourseCopyForwardService())->reactivate(
-                $course,
+                $course->course_id,
                 $payloadCourse,
                 $folioCourseId,
                 $termId,
                 $termName,
                 $section,
                 $startMysql,
-                $endMysql,
-                $tx
+                $endMysql
             );
+        } catch (\app\services\ItemContention $e) {
+            throw $e;
         } catch (\Throwable $e) {
-            if ($tx->isActive) $tx->rollBack();
             Yii::error($e->getMessage(), __METHOD__);
             throw new \yii\web\ServerErrorHttpException('Reactivate failed: ' . $e->getMessage());
         }

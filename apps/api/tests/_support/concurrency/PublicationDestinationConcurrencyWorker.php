@@ -331,6 +331,20 @@ function runConcurrencyOperation($operation, array $request, $db, &$attempt)
                 'resource_id' => $request['resource_id'],
             ]);
         },
+        'copy_forward' => function () use ($probe, $request, &$attempt) {
+            $body = (new \app\services\CourseCopyForwardService($probe))->reactivate(
+                $request['course_id'],
+                $request['course'] ?? null,
+                $request['folio_course_id'] ?? '',
+                $request['term_id'],
+                $request['term_name'],
+                $request['section_name'],
+                $request['start_date'] ?? null,
+                $request['end_date'] ?? null
+            );
+            $probe->checkpoint('committed', $attempt);
+            return ['status' => 200, 'body' => $body];
+        },
         'physical_upsert' => function () use ($db, $probe, $request, &$attempt) {
             $lock = new \app\services\PublicationDestinationLock();
             $physicalRegistry = new PublicationDestinationRegistry($db, $lock, null, $probe);
