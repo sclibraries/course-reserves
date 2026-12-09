@@ -15,6 +15,20 @@ class Api116B3c3d2RaceCasesCest extends Api116B1ConcurrencyCase
         $this->prefix = 'test-api116b3c3d2-' . substr(md5(uniqid('', true)), 0, 8) . '-';
     }
 
+    public function _after(ConcurrencyTester $I)
+    {
+        $this->supervisor->stopAll();
+        $listing = $this->listingForTargetOffering();
+        $db = \Yii::$app->db;
+        $db->createCommand()->delete('course_offerings', [
+            'folio_course_id' => $listing['courseListingId'],
+        ])->execute();
+        $db->createCommand()->delete('courses', [
+            'course_number' => $listing['courseNumber'],
+        ])->execute();
+        parent::_after($I);
+    }
+
     /**
      * @example {"order":"unlink_first"}
      * @example {"order":"relink_first"}
@@ -74,7 +88,12 @@ class Api116B3c3d2RaceCasesCest extends Api116B1ConcurrencyCase
         )->queryOne();
         if ($example['order'] === 'unlink_first') {
             Assert::assertSame('linked', $submission['link_state']);
-            Assert::assertSame((string)$this->otherOffering, $submission['offering_id']);
+            $targetOfferingId = \Yii::$app->db->createCommand(
+                'SELECT offering_id FROM course_offerings WHERE folio_course_id = :id',
+                [':id' => $listing['courseListingId']]
+            )->queryScalar();
+            Assert::assertNotFalse($targetOfferingId);
+            Assert::assertSame((string)$targetOfferingId, $submission['offering_id']);
             Assert::assertSame($listing['courseListingId'], $submission['folio_course_listing_id']);
         } else {
             Assert::assertSame('needs_linking', $submission['link_state']);
@@ -199,7 +218,7 @@ class Api116B3c3d2RaceCasesCest extends Api116B1ConcurrencyCase
         ];
         $attachments = [];
         foreach ($items as $index => $item) {
-            $attachments[] = $this->tracker->fixture()->insertAttachment(
+            $attachments[] = $this->tracker->insertAttachment(
                 $destinations[$index], $item, ['name' => 'Synthetic stale snapshot ' . $index]
             );
         }
@@ -211,16 +230,16 @@ class Api116B3c3d2RaceCasesCest extends Api116B1ConcurrencyCase
 
     private function listingForTargetOffering()
     {
-        $listingId = $this->prefix . 'folio-other';
+        $listingId = $this->prefix . 'listing-relink';
         return [
             'id' => $listingId,
             'courseListingId' => $listingId,
-            'courseNumber' => $this->prefix . 'other',
+            'courseNumber' => $this->prefix . 'RACE-relink',
             'name' => 'Synthetic target course',
             'departmentId' => $this->prefix . 'department',
             'departmentObject' => ['name' => 'Synthetic Department'],
             'courseListingObject' => [
-                'termId' => $this->prefix . 'term-other',
+                'termId' => $this->prefix . 'term-relink',
                 'termObject' => ['name' => 'Fall 2027'],
                 'locationId' => $this->prefix . 'location',
                 'locationObject' => ['name' => 'Synthetic Location'],
