@@ -125,8 +125,13 @@ class Api119A3MutationCommand extends \yii\db\Command
         $sqlState = self::$failureCode === 1062 ? '23000' : '40001';
         $message = self::$failureCode === 1062
             ? 'Duplicate entry for key uniq_course_term_section'
-            : 'Deadlock found when trying to get lock';
-        $previous = new \PDOException('Synthetic database error after an earlier write.');
+            : (self::$afterExecution
+                ? 'Synthetic database error after an earlier write.'
+                : 'Synthetic deadlock after an earlier write.');
+        $previousMessage = self::$failureCode === 1213 && !self::$afterExecution
+            ? 'Synthetic deadlock after an earlier write.'
+            : 'Synthetic database error after an earlier write.';
+        $previous = new \PDOException($previousMessage);
         $previous->errorInfo = [$sqlState, self::$failureCode, $message];
         throw \Yii::$app->db->getSchema()->convertException(
             $previous,

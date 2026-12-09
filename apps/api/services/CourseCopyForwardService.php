@@ -4,7 +4,6 @@ namespace app\services;
 
 use app\models\CourseOfferings;
 use app\models\Courses;
-use yii\db\IntegrityException;
 use yii\web\NotFoundHttpException;
 use yii\web\ServerErrorHttpException;
 
@@ -224,7 +223,7 @@ class CourseCopyForwardService
         $isNewRecord = $offering->getIsNewRecord();
         try {
             return $offering->save(false);
-        } catch (IntegrityException $exception) {
+        } catch (\yii\db\Exception $exception) {
             if ($isNewRecord && (int)($exception->errorInfo[1] ?? 0) === 1062) {
                 throw new PublicationDestinationRestartRequired(
                     'Course offering was created concurrently.',
