@@ -19,42 +19,36 @@ class SyllabusStore
         $this->uploadValidator = new SyllabusUploadValidator($maxUploadBytes);
     }
 
-    public function add($submissionId, array $payload, array $actor)
+    public function add($submissionId, array $payload, array $actor, &$storedBasename = null)
     {
+        $storedBasename = null;
         if (array_key_exists('google_doc_url', $payload)) {
             if (array_intersect(['filename', 'mime_type', 'content_base64', 'extracted_text'], array_keys($payload))) {
                 throw new SyllabusException('Send a Google Doc link or a file, not both.', 'invalid_syllabus', 400);
             }
-            return $this->storeGoogleDoc($submissionId, $payload['google_doc_url'], $actor);
+            return $this->storeGoogleDoc($submissionId, $payload['google_doc_url'], $actor, $storedBasename);
         }
-        return $this->storeUpload($submissionId, $payload, $actor);
+        return $this->storeUpload($submissionId, $payload, $actor, $storedBasename);
     }
 
-    public function removeStoredFileForSubmission($submissionId, $syllabusId)
+    public function removeStoredFile($storedBasename)
     {
-        $storedPath = Yii::$app->db->createCommand(
-            'SELECT stored_path FROM submission_syllabi WHERE submission_id = :submission_id AND id = :id',
-            [':submission_id' => (int)$submissionId, ':id' => (int)$syllabusId]
-        )->queryScalar();
-        if (!$storedPath) {
-            return;
-        }
-
-        $path = $this->storageDirectory() . DIRECTORY_SEPARATOR . basename($storedPath);
+        if (!is_string($storedBasename) || !preg_match('/^[a-f0-9]{32}\.(pdf|docx|txt)$/', $storedBasename)) return;
+        $path = $this->storageDirectory() . DIRECTORY_SEPARATOR . $storedBasename;
         if (is_file($path) && !@unlink($path)) {
             throw new \RuntimeException('Stored syllabus file could not be removed after transaction failure.');
         }
     }
 
-    public function storeUpload($submissionId, array $payload, array $actor)
+    public function storeUpload($submissionId, array $payload, array $actor, &$storedBasename = null)
     {
         $upload = $this->uploadValidator->validate($payload);
         $extension = $upload['mime_type'] === SyllabusUploadValidator::PDF_MIME ? 'pdf' : 'docx';
         return $this->store($submissionId, 'upload', null, null, $upload['original_filename'],
-            $upload['mime_type'], $upload['bytes'], $upload['extracted_text'], $extension, $actor);
+            $upload['mime_type'], $upload['bytes'], $upload['extracted_text'], $extension, $actor, $storedBasename);
     }
 
-    public function storeGoogleDoc($submissionId, $url, array $actor)
+    public function storeGoogleDoc($submissionId, $url, array $actor, &$storedBasename = null)
     {
         $documentId = GoogleDocUrl::documentId($url);
         if ($documentId === null) {
@@ -67,7 +61,7 @@ class SyllabusStore
         $text = $this->fetchGoogleDocText($documentId);
         $url = GoogleDocUrl::sourceUrl($documentId);
         return $this->store($submissionId, 'google_doc', $documentId, $url, 'syllabus.txt', 'text/plain',
-            $text, $text, 'txt', $actor);
+            $text, $text, 'txt', $actor, $storedBasename);
     }
 
     public function googleDocText($url)
@@ -153,7 +147,7 @@ class SyllabusStore
     }
 
     private function store($submissionId, $source, $documentId, $sourceUrl, $originalFilename,
-        $mimeType, $bytes, $text, $extension, array $actor)
+        $mimeType, $bytes, $text, $extension, array $actor, &$storedBasename = null)
     {
         $addedByRole = $this->addedByRole($actor);
         $path = null;
@@ -162,6 +156,7 @@ class SyllabusStore
             FileHelper::createDirectory($directory, 0700, true);
             $name = bin2hex(random_bytes(16)) . '.' . $extension;
             $path = $directory . DIRECTORY_SEPARATOR . $name;
+            $storedBasename = $name;
             $written = @file_put_contents($path, $bytes, LOCK_EX);
             if ($written !== strlen($bytes)) {
                 throw new \RuntimeException('Syllabus bytes could not be written completely.');

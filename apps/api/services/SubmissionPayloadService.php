@@ -83,7 +83,7 @@ class SubmissionPayloadService
         return $resourceData;
     }
 
-    public function replace($submissionId, array $payload, array $actor)
+    public function replace($submissionId, array $payload, array $actor, bool $currentReads = false)
     {
         $resources = $this->resourcesFromPayload($payload);
         $folders = $this->foldersFromPayload($payload);
@@ -125,7 +125,7 @@ class SubmissionPayloadService
             $isReuse = !empty($resource['is_reuse']);
             $item = new SubmissionNewResource();
             $item->submission_id = $submissionId;
-            $item->material_type_id = $this->materialTypeId($materialType);
+            $item->material_type_id = $this->materialTypeId($materialType, $currentReads);
             $item->resource_data = json_encode($data);
             $item->is_reuse = $isReuse ? 1 : 0;
             $source = $isReuse ? $resource : [];
@@ -146,7 +146,8 @@ class SubmissionPayloadService
             }
         }
 
-        $this->saveMetadata($submissionId, $metadata, $payload, $actor, count($resources), count($folders));
+        $this->saveMetadata($submissionId, $metadata, $payload, $actor,
+            count($resources), count($folders), $currentReads);
     }
 
     public function rawPayload($submissionId)
@@ -251,20 +252,29 @@ class SubmissionPayloadService
         return array_intersect_key($item, array_flip(self::RESOURCE_FIELDS));
     }
 
-    private function materialTypeId($name)
+    private function materialTypeId($name, bool $currentReads = false)
     {
         static $cache = [];
-        if (isset($cache[$name])) {
+        if (!$currentReads && isset($cache[$name])) {
             return $cache[$name];
         }
-        $type = MaterialTypes::find()->where(['name' => $name])->one();
-        $cache[$name] = $type ? $type->material_type_id : null;
-        return $cache[$name];
+        if ($currentReads) {
+            $command = MaterialTypes::find()->select(['material_type_id'])->where(['name' => $name])->createCommand();
+            $row = Yii::$app->db->createCommand($command->getSql() . ' FOR UPDATE', $command->params)->queryOne();
+            $id = $row ? $row['material_type_id'] : null;
+        } else {
+            $type = MaterialTypes::find()->where(['name' => $name])->one();
+            $id = $type ? $type->material_type_id : null;
+            $cache[$name] = $id;
+        }
+        return $id;
     }
 
-    private function saveMetadata($submissionId, array $metadata, array $payload, array $actor, $items, $folders)
+    private function saveMetadata($submissionId, array $metadata, array $payload, array $actor, $items, $folders,
+        bool $currentReads = false)
     {
-        $row = SubmissionMetadata::find()->where(['submission_id' => $submissionId])->one();
+        // Staff creation always persists a new submission, so its metadata row cannot exist yet.
+        $row = $currentReads ? null : SubmissionMetadata::find()->where(['submission_id' => $submissionId])->one();
         if (!$row) {
             $row = new SubmissionMetadata();
             $row->submission_id = $submissionId;

@@ -22,9 +22,10 @@ class SubmittedSubmissionCreator
     }
 
     public function create(array $context, array $actor, array $data, array $attributes = [],
-        ?callable $afterCreate = null, ?callable $onFailure = null, bool $reuseDraft = true)
+        ?callable $afterCreate = null, ?callable $onFailure = null, bool $reuseDraft = true,
+        bool $currentReads = false)
     {
-        $existing = $this->contexts->findForCourse($context);
+        $existing = $this->contexts->findForCourse($context, $currentReads);
         if ($existing && $existing->status === FacultySubmission::STATUS_DRAFT && !$reuseDraft) {
             return ['draft_exists' => true];
         }
@@ -50,10 +51,13 @@ class SubmittedSubmissionCreator
             foreach ($attributes as $name => $value) {
                 $submission->setAttribute($name, $value);
             }
-            if (!$submission->save()) {
+            $saved = $currentReads
+                ? CurrentReadValidator::validateAndSave($submission)
+                : $submission->save();
+            if (!$saved) {
                 throw new \RuntimeException('Failed to save submission: ' . json_encode($submission->errors));
             }
-            $this->payloads->replace($submission->submission_id, $data, $actor);
+            $this->payloads->replace($submission->submission_id, $data, $actor, $currentReads);
             $this->publicationStates->ensureForSubmission($submission->submission_id);
             if ($afterCreate !== null) {
                 call_user_func($afterCreate, $submission);

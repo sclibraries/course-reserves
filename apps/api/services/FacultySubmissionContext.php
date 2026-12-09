@@ -2,6 +2,7 @@
 
 namespace app\services;
 
+use Yii;
 use app\components\Roles;
 use app\models\FacultySubmission;
 use yii\web\BadRequestHttpException;
@@ -89,7 +90,7 @@ class FacultySubmissionContext
         ];
     }
 
-    public function findForCourse(array $context)
+    public function findForCourse(array $context, bool $currentRead = false)
     {
         $roster = $context['roster_course'];
         $criteria = $roster
@@ -99,8 +100,17 @@ class FacultySubmissionContext
                 'course_code' => $context['course_code'],
                 'section' => $context['section'],
             ];
-        return FacultySubmission::find()->where(['shibboleth_user_id' => $context['owner_id']])
-            ->andWhere($criteria)->one();
+        $query = FacultySubmission::find()->where(['shibboleth_user_id' => $context['owner_id']])
+            ->andWhere($criteria);
+        if (!$currentRead) return $query->one();
+
+        $command = $query->createCommand();
+        $row = Yii::$app->db->createCommand($command->getSql() . ' FOR UPDATE', $command->params)->queryOne();
+        if (!$row) return null;
+        $submission = FacultySubmission::instantiate($row);
+        FacultySubmission::populateRecord($submission, $row);
+        $submission->afterFind();
+        return $submission;
     }
 
     public function newSubmission(array $context, $status)
