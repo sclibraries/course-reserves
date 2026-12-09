@@ -128,7 +128,9 @@ class FacultyDraftDeletionConcurrencyWorkerOps
             if (!$submission->save(false)) {
                 throw new \RuntimeException('Could not apply the controlled offering move.');
             }
-            self::checkpoint('offering_changed', 1, 'submission offering updated before commit');
+            self::checkpoint('locked', 1, 'offering_changed', [
+                'detail' => 'submission offering updated before commit',
+            ]);
         });
         return [
             'level_before' => $levelBefore,
@@ -158,7 +160,7 @@ class FacultyDraftDeletionConcurrencyWorkerOps
                     'id' => $request['course_permission_id'],
                 ])->execute();
             }
-            self::checkpoint('authorization_changed', 1, $request['change']);
+            self::checkpoint('locked', 1, 'authorization_changed', ['change' => $request['change']]);
         });
         return ['level_before' => $levelBefore, 'level_after' => self::level($db)];
     }
@@ -169,7 +171,7 @@ class FacultyDraftDeletionConcurrencyWorkerOps
             && preg_match('/FROM faculty_submissions s STRAIGHT_JOIN submission_reuse_resources item '
                 . '.*ORDER BY s\.submission_id, item\.id FOR UPDATE/i', $sql)) {
             self::$sweepPaused = true;
-            self::checkpoint('sweep_locked', 1, $sql);
+            self::checkpoint('locked', 1, 'source_sweep', ['sql' => $sql]);
             return;
         }
 
@@ -178,34 +180,34 @@ class FacultyDraftDeletionConcurrencyWorkerOps
         }
         if ($when === 'after' && !empty(self::$request['pause_discovery'])
             && self::$discoveryPauses === 0
-            && preg_match('/FROM faculty_submissions WHERE submission_uuid =/i', $sql)) {
+            && preg_match('/FROM\s+`?faculty_submissions`?\s+WHERE\s+`?submission_uuid`?\s*=/i', $sql)) {
             self::$discoveryPauses++;
-            self::checkpoint('discovered', 1, $sql);
+            self::checkpoint('discovered', 1, 'submission_discovery', ['sql' => $sql]);
         } elseif ($when === 'before' && !empty(self::$request['pause_offering'])
             && self::$offeringPauses === 0
-            && preg_match('/FROM course_offerings WHERE offering_id IN \(.*FOR UPDATE/i', $sql)) {
+            && preg_match('/FROM\s+`?course_offerings`?\s+WHERE\s+`?offering_id`?\s+IN\s*\(.*FOR UPDATE/i', $sql)) {
             self::$offeringPauses++;
-            self::checkpoint('offering_lock', 1, $sql);
+            self::checkpoint('locked', 1, 'offering_lock', ['sql' => $sql]);
         } elseif ($when === 'before' && !empty(self::$request['pause_submission'])
             && self::$submissionPauses === 0
-            && preg_match('/SELECT \* FROM faculty_submissions WHERE submission_id = .*FOR UPDATE/i', $sql)) {
+            && preg_match('/SELECT\s+\*\s+FROM\s+`?faculty_submissions`?\s+WHERE\s+`?submission_id`?\s*=.*FOR UPDATE/i', $sql)) {
             self::$submissionPauses++;
-            self::checkpoint('submission_lock', 1, $sql);
+            self::checkpoint('locked', 1, 'submission_lock', ['sql' => $sql]);
         } elseif ($when === 'before' && !empty(self::$request['pause_parent_delete'])
             && self::$parentDeletePauses === 0
-            && preg_match('/DELETE FROM `?faculty_submissions`? WHERE `?submission_id`?\s*=/i', $sql)) {
+            && preg_match('/DELETE\s+FROM\s+`?faculty_submissions`?\s+WHERE\s+`?submission_id`?\s*=/i', $sql)) {
             self::$parentDeletePauses++;
-            self::checkpoint('parent_delete', 1, $sql);
+            self::checkpoint('locked', 1, 'parent_delete', ['sql' => $sql]);
         }
     }
 
-    private static function checkpoint($phase, $attempt, $sql)
+    private static function checkpoint($phase, $attempt, $pausePoint, array $context)
     {
         PublicationDestinationConcurrencyWire::write(STDOUT, [
             'op' => self::$request['op'],
             'attempt' => $attempt,
             'phase' => $phase,
-            'context' => ['sql' => $sql],
+            'context' => array_merge(['pause_point' => $pausePoint], $context),
         ]);
         $answer = PublicationDestinationConcurrencyWire::read(STDIN);
         if (($answer['command'] ?? null) !== 'go' || ($answer['phase'] ?? null) !== $phase

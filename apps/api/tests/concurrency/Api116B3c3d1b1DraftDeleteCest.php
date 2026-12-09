@@ -38,30 +38,29 @@ class Api116B3c3d1b1DraftDeleteCest extends Api116B1ConcurrencyCase
             'resource_id' => $source['resource_id'],
             'external_note' => 'Synthetic source edit while draft deletion waits',
         ]);
-        $this->supervisor->awaitPhase('sweep', 'sweep_locked', 1);
+        $sweepPause = $this->supervisor->awaitPhase('sweep', 'locked', 1);
+        $this->assertPause($sweepPause, 'source_sweep', '/ORDER BY s\.submission_id, item\.id FOR UPDATE/i');
         $this->assertContended($this->lockProbe('submission', $item['submission_id']));
         $this->assertContended($this->lockProbe('reuse_item', $item['id']));
 
-        $this->pauseAt('delete', 'draft_delete_run', [
+        $deletePause = $this->pauseAt('delete', 'draft_delete_run', [
             'uuid' => $item['uuid'],
             'actor' => $item['actor'],
             'pause_submission' => true,
-        ], 'submission_lock');
+        ], 'locked');
+        $this->assertPause($deletePause, 'submission_lock', '/SELECT\s+\*\s+FROM\s+`?faculty_submissions`?/i');
         $this->releaseIntoWait(
             'delete',
-            'submission_lock',
+            'locked',
             function () use ($item) {
                 return $this->lockProbe('submission', $item['submission_id']);
             },
-            '/SELECT \* FROM faculty_submissions WHERE submission_id = .*FOR UPDATE/i'
+            '/SELECT\s+\*\s+FROM\s+`?faculty_submissions`?\s+WHERE\s+`?submission_id`?\s*=.*FOR UPDATE/i'
         );
 
         $sweep = $this->supervisor->complete('sweep');
         $deleted = $this->supervisor->complete('delete');
-        Assert::assertSame(0, $sweep['result']['level_before']);
-        Assert::assertSame(0, $sweep['result']['level_after']);
-        Assert::assertSame(0, $deleted['result']['level_before']);
-        Assert::assertSame(0, $deleted['result']['level_after']);
+        $this->assertOutsideTransactions($sweep, $deleted);
         Assert::assertSame(204, $deleted['result']['status']);
         $this->assertDeleted($item);
     }
@@ -75,44 +74,45 @@ class Api116B3c3d1b1DraftDeleteCest extends Api116B1ConcurrencyCase
             'pause_discovery' => true,
             'pause_offering' => true,
         ]);
-        $this->supervisor->awaitPhase('delete', 'discovered', 1);
+        $discovery = $this->supervisor->awaitPhase('delete', 'discovered', 1);
+        $this->assertPause($discovery, 'submission_discovery', '/FROM\s+`?faculty_submissions`?.*submission_uuid/i');
 
         $this->startOperation('move', 'draft_delete_move', [
             'submission_id' => $item['submission_id'],
             'old_offering_id' => $this->offering,
             'new_offering_id' => $this->otherOffering,
         ]);
-        $this->supervisor->awaitPhase('move', 'offering_changed', 1);
+        $movePause = $this->supervisor->awaitPhase('move', 'locked', 1);
+        $this->assertPause($movePause, 'offering_changed');
         $this->supervisor->release('delete', 'discovered', 1);
-        $this->supervisor->awaitPhase('delete', 'offering_lock', 1);
+        $offeringPause = $this->supervisor->awaitPhase('delete', 'locked', 1);
+        $this->assertPause($offeringPause, 'offering_lock', '/FROM\s+`?course_offerings`?.*FOR UPDATE/i');
         $this->releaseIntoWait(
             'delete',
-            'offering_lock',
+            'locked',
             function () {
                 return $this->lockProbe('offering', $this->offering);
             },
-            '/FROM `?course_offerings`? WHERE `?offering_id`? IN \(.*FOR UPDATE/i'
+            '/FROM\s+`?course_offerings`?\s+WHERE\s+`?offering_id`?\s+IN\s*\(.*FOR UPDATE/i'
         );
 
-        $this->supervisor->release('move', 'offering_changed', 1);
+        $this->supervisor->release('move', 'locked', 1);
         $moved = $this->supervisor->complete('move');
         $deleted = $this->supervisor->complete('delete');
-        Assert::assertSame(0, $moved['result']['level_before']);
-        Assert::assertSame(0, $moved['result']['level_after']);
+        $this->assertOutsideTransactions($moved);
         Assert::assertSame((int)$this->otherOffering, $moved['result']['offering_id']);
-        Assert::assertSame(0, $deleted['result']['level_before']);
-        Assert::assertSame(0, $deleted['result']['level_after']);
+        $this->assertOutsideTransactions($deleted);
         Assert::assertSame(204, $deleted['result']['status']);
         $offeringLocks = $this->queriesMatching(
             $deleted['queries'],
-            '/FROM `?course_offerings`? WHERE `?offering_id`? IN \(/i'
+            '/FROM\s+`?course_offerings`?\s+WHERE\s+`?offering_id`?\s+IN\s*\(/i'
         );
         Assert::assertCount(2, $offeringLocks);
         Assert::assertContains((string)$this->offering, $offeringLocks[0]);
         Assert::assertContains((string)$this->otherOffering, $offeringLocks[1]);
         Assert::assertCount(2, $this->queriesMatching(
             $deleted['queries'],
-            '/SELECT \* FROM faculty_submissions WHERE submission_id = .*FOR UPDATE/i'
+            '/SELECT\s+\*\s+FROM\s+`?faculty_submissions`?\s+WHERE\s+`?submission_id`?\s*=.*FOR UPDATE/i'
         ));
         $this->assertDeleted($item);
     }
@@ -120,35 +120,34 @@ class Api116B3c3d1b1DraftDeleteCest extends Api116B1ConcurrencyCase
     public function secondConcurrentDeleteSeesTheCommittedRemovalAsNotFound(ConcurrencyTester $I)
     {
         $item = $this->draft('double-delete');
-        $this->pauseAt('first-delete', 'draft_delete_run', [
+        $firstPause = $this->pauseAt('first-delete', 'draft_delete_run', [
             'uuid' => $item['uuid'],
             'actor' => $item['actor'],
             'pause_parent_delete' => true,
-        ], 'parent_delete');
-        $this->pauseAt('second-delete', 'draft_delete_run', [
+        ], 'locked');
+        $this->assertPause($firstPause, 'parent_delete', '/DELETE\s+FROM\s+`?faculty_submissions`?/i');
+        $secondPause = $this->pauseAt('second-delete', 'draft_delete_run', [
             'uuid' => $item['uuid'],
             'actor' => $item['actor'],
             'pause_offering' => true,
-        ], 'offering_lock');
+        ], 'locked');
+        $this->assertPause($secondPause, 'offering_lock', '/FROM\s+`?course_offerings`?.*FOR UPDATE/i');
         $this->releaseIntoWait(
             'second-delete',
-            'offering_lock',
+            'locked',
             function () {
                 return $this->lockProbe('offering', $this->offering);
             },
-            '/FROM `?course_offerings`? WHERE `?offering_id`? IN \(.*FOR UPDATE/i'
+            '/FROM\s+`?course_offerings`?\s+WHERE\s+`?offering_id`?\s+IN\s*\(.*FOR UPDATE/i'
         );
 
-        $this->supervisor->release('first-delete', 'parent_delete', 1);
+        $this->supervisor->release('first-delete', 'locked', 1);
         $first = $this->supervisor->complete('first-delete');
         $second = $this->supervisor->complete('second-delete');
         Assert::assertSame(204, $first['result']['status']);
         Assert::assertSame(404, $second['result']['status']);
         Assert::assertSame('Submission not found', $second['result']['body']['message']);
-        Assert::assertSame(0, $first['result']['level_before']);
-        Assert::assertSame(0, $first['result']['level_after']);
-        Assert::assertSame(0, $second['result']['level_before']);
-        Assert::assertSame(0, $second['result']['level_after']);
+        $this->assertOutsideTransactions($first, $second);
         $this->assertDeleted($item);
     }
 
@@ -188,41 +187,41 @@ class Api116B3c3d1b1DraftDeleteCest extends Api116B1ConcurrencyCase
             'pause_discovery' => true,
             'pause_submission' => true,
         ]);
-        $this->supervisor->awaitPhase('delete', 'discovered', 1);
+        $discovery = $this->supervisor->awaitPhase('delete', 'discovered', 1);
+        $this->assertPause($discovery, 'submission_discovery', '/FROM\s+`?faculty_submissions`?.*submission_uuid/i');
         $this->startOperation('authorization-change', 'draft_delete_authorization', [
             'submission_id' => $item['submission_id'],
             'permission_id' => $permissionId,
             'course_permission_id' => $scopeId,
             'change' => $example['change'],
         ]);
-        $this->supervisor->awaitPhase('authorization-change', 'authorization_changed', 1);
+        $authorizationPause = $this->supervisor->awaitPhase('authorization-change', 'locked', 1);
+        $this->assertPause($authorizationPause, 'authorization_changed');
         $this->supervisor->release('delete', 'discovered', 1);
-        $this->supervisor->awaitPhase('delete', 'submission_lock', 1);
+        $submissionPause = $this->supervisor->awaitPhase('delete', 'locked', 1);
+        $this->assertPause($submissionPause, 'submission_lock', '/SELECT\s+\*\s+FROM\s+`?faculty_submissions`?/i');
         $this->releaseIntoWait(
             'delete',
-            'submission_lock',
+            'locked',
             function () use ($item) {
                 return $this->lockProbe('submission', $item['submission_id']);
             },
-            '/SELECT \* FROM faculty_submissions WHERE submission_id = .*FOR UPDATE/i'
+            '/SELECT\s+\*\s+FROM\s+`?faculty_submissions`?\s+WHERE\s+`?submission_id`?\s*=.*FOR UPDATE/i'
         );
 
-        $this->supervisor->release('authorization-change', 'authorization_changed', 1);
+        $this->supervisor->release('authorization-change', 'locked', 1);
         $changed = $this->supervisor->complete('authorization-change');
         $deleted = $this->supervisor->complete('delete');
-        Assert::assertSame(0, $changed['result']['level_before']);
-        Assert::assertSame(0, $changed['result']['level_after']);
-        Assert::assertSame(0, $deleted['result']['level_before']);
-        Assert::assertSame(0, $deleted['result']['level_after']);
+        $this->assertOutsideTransactions($changed, $deleted);
         Assert::assertSame((int)$example['expected'], $deleted['result']['status']);
         Assert::assertNotEmpty($this->queriesMatching(
             $deleted['queries'],
-            '/FROM faculty_proxy_permissions WHERE .*FOR UPDATE/i'
+            '/FROM\s+`?faculty_proxy_permissions`?\s+WHERE .*FOR UPDATE/i'
         ));
         if ($example['specific']) {
             Assert::assertNotEmpty($this->queriesMatching(
                 $deleted['queries'],
-                '/FROM faculty_proxy_course_permissions WHERE .*FOR UPDATE/i'
+                '/FROM\s+`?faculty_proxy_course_permissions`?\s+WHERE .*FOR UPDATE/i'
             ));
         }
         if ((int)$example['expected'] === 204) {
@@ -284,5 +283,17 @@ class Api116B3c3d1b1DraftDeleteCest extends Api116B1ConcurrencyCase
         return array_values(array_filter($queries, function ($query) use ($pattern) {
             return preg_match($pattern, $query) === 1;
         }));
+    }
+
+    private function assertPause(array $frame, $pausePoint, $sqlPattern = null)
+    {
+        $context = $frame['context'] ?? [];
+        Assert::assertSame($pausePoint, $context['pause_point'] ?? null);
+        if ($sqlPattern !== null) Assert::assertSame(1, preg_match($sqlPattern, $context['sql'] ?? ''));
+    }
+
+    private function assertOutsideTransactions(array ...$operations)
+    {
+        foreach ($operations as $operation) Assert::assertSame([0, 0], [$operation['result']['level_before'], $operation['result']['level_after']]);
     }
 }
