@@ -31,8 +31,9 @@ class Api116B3c1b3ReactivateChoicesCest extends Api109FunctionalCest
         $course = $this->createCourse($case['name']);
         $incomingFolio = $this->prefix . 'incoming-folio';
         $targetTerm = $this->prefix . 'target-term';
+        $pairTargetStart = $case['lookup'] === 'folio' ? null : $case['target_start'];
         $pairTargetId = $this->insertOffering(
-            $course['course_id'], 'pair-target', $targetTerm, '02', null, $case['target_start']
+            $course['course_id'], 'pair-target', $targetTerm, '02', null, $pairTargetStart
         );
         $expectedTargetId = $pairTargetId;
         if ($case['lookup'] === 'folio') {
