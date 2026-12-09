@@ -1,8 +1,6 @@
 <?php
 
-use PHPUnit\Framework\Assert;
-
-/** Injects deterministic deadlocks after earlier writes in an API-119A3 attempt. */
+/** Records SQL and injects deterministic failures around API-119A3 mutation statements. */
 class Api119A3MutationCommand extends \yii\db\Command
 {
     private static $pattern;
@@ -10,6 +8,10 @@ class Api119A3MutationCommand extends \yii\db\Command
     private static $matches = 0;
     private static $queries = [];
     private static $afterFailure;
+    private static $failureCode = 1213;
+    private static $afterExecution = false;
+    private static $beforePattern;
+    private static $beforeCallback;
 
     public static function clearConfiguration()
     {
@@ -17,6 +19,10 @@ class Api119A3MutationCommand extends \yii\db\Command
         self::$remaining = self::$matches = 0;
         self::$queries = [];
         self::$afterFailure = null;
+        self::$failureCode = 1213;
+        self::$afterExecution = false;
+        self::$beforePattern = null;
+        self::$beforeCallback = null;
     }
 
     public static function resetQueries()
@@ -31,10 +37,33 @@ class Api119A3MutationCommand extends \yii\db\Command
 
     public static function failNext($pattern, $count = 1, $afterFailure = null)
     {
+        self::configureFailure($pattern, 1213, $count, false, $afterFailure);
+    }
+
+    public static function failWithCode($pattern, $mysqlCode, $count = 1)
+    {
+        self::configureFailure($pattern, $mysqlCode, $count, false, null);
+    }
+
+    public static function failAfterNext($pattern, $count = 1, $mysqlCode = 1213)
+    {
+        self::configureFailure($pattern, $mysqlCode, $count, true, null);
+    }
+
+    public static function beforeNextQuery($pattern, callable $callback)
+    {
+        self::$beforePattern = $pattern;
+        self::$beforeCallback = $callback;
+    }
+
+    private static function configureFailure($pattern, $mysqlCode, $count, $afterExecution, $afterFailure)
+    {
         self::$pattern = $pattern;
         self::$remaining = $count;
         self::$matches = 0;
         self::$afterFailure = $afterFailure;
+        self::$failureCode = (int)$mysqlCode;
+        self::$afterExecution = (bool)$afterExecution;
     }
 
     public static function matches()
@@ -44,256 +73,68 @@ class Api119A3MutationCommand extends \yii\db\Command
 
     public function execute()
     {
-        self::observe($this->getRawSql());
-        return parent::execute();
+        $sql = $this->getRawSql();
+        self::beforeExecute($sql);
+        $result = parent::execute();
+        self::afterExecute($sql);
+        return $result;
     }
 
     protected function queryInternal($method, $fetchMode = null)
     {
-        self::observe($this->getRawSql());
-        return parent::queryInternal($method, $fetchMode);
+        $sql = $this->getRawSql();
+        self::beforeExecute($sql);
+        $result = parent::queryInternal($method, $fetchMode);
+        self::afterExecute($sql);
+        return $result;
     }
 
-    private static function observe($sql)
+    private static function beforeExecute($sql)
     {
         self::$queries[] = $sql;
-        if (self::$remaining === 0 || !preg_match(self::$pattern, $sql)) {
+        if (self::$beforePattern !== null && preg_match(self::$beforePattern, $sql)) {
+            $callback = self::$beforeCallback;
+            self::$beforePattern = self::$beforeCallback = null;
+            call_user_func($callback, $sql);
+        }
+        if (!self::$afterExecution) {
+            self::maybeFail($sql);
+        }
+    }
+
+    private static function afterExecute($sql)
+    {
+        if (self::$afterExecution) {
+            self::maybeFail($sql);
+        }
+    }
+
+    private static function maybeFail($sql)
+    {
+        if (self::$remaining === 0 || self::$pattern === null || !preg_match(self::$pattern, $sql)) {
             return;
         }
-
         self::$remaining--;
         self::$matches++;
-        \Yii::$app->db->createCommand('ROLLBACK')->execute();
+        if (self::$failureCode === 1213) {
+            \Yii::$app->db->createCommand('ROLLBACK')->execute();
+        }
         if (self::$afterFailure) {
             call_user_func(self::$afterFailure, self::$matches);
         }
-        $previous = new \PDOException('Synthetic deadlock after an earlier write.');
-        $previous->errorInfo = ['40001', 1213, 'Deadlock found when trying to get lock'];
+        $sqlState = self::$failureCode === 1062 ? '23000' : '40001';
+        $message = self::$failureCode === 1062
+            ? 'Duplicate entry for key uniq_course_term_section'
+            : 'Deadlock found when trying to get lock';
+        $previous = new \PDOException('Synthetic database error after an earlier write.');
+        $previous->errorInfo = [$sqlState, self::$failureCode, $message];
         throw \Yii::$app->db->getSchema()->convertException(
             $previous,
-            'UPDATE workflow_events SET event_type = event_type'
+            self::$failureCode === 1062
+                ? 'INSERT INTO course_offerings (course_id) VALUES (1)'
+                : 'UPDATE workflow_events SET event_type = event_type'
         );
     }
 }
 
-trait Api119A3MutationRequestSupport
-{
-    private function assertRetriedWriter(FunctionalTester $I, $operation, array $case)
-    {
-        Api119A3MutationCommand::failNext($case['failure_pattern'], 2);
-        $this->send($I, $case);
-        $I->seeResponseCodeIs($case['success_status']);
-        Assert::assertSame(2, Api119A3MutationCommand::matches(), $operation);
-        switch ($operation) {
-            case 'resource-update':
-                Assert::assertSame($this->prefix . 'updated', $this->resource($case['resource_id'])['name']);
-                break;
-            case 'resource-add-link':
-                Assert::assertSame(1, $this->linkCount($case['resource_id'], $case['url']));
-                break;
-            case 'resource-delete-link':
-                Assert::assertSame(0, $this->linkCount($case['resource_id'], $case['url']));
-                break;
-            case 'resource-delete':
-                Assert::assertNull($this->resource($case['resource_id']));
-                break;
-            case 'material-map':
-                Assert::assertSame($case['flow_id'], (int)$this->materialFlow($case['material_type_id']));
-                break;
-            case 'access-map':
-                Assert::assertSame($case['flow_id'], (int)$this->accessFlow('purchase'));
-                break;
-            case 'flow-version':
-                Assert::assertSame(2, $this->versionCount($case['flow_id']));
-                break;
-            case 'switch-flow':
-                Assert::assertSame($case['flow_id'], (int)$this->latestRun($case['item_id'])['flow_id']);
-                break;
-        }
-        Api119A3MutationCommand::clearConfiguration();
-    }
-
-    private function writerCase(FunctionalTester $I, $operation)
-    {
-        $case = ['operation' => $operation, 'success_status' => 200];
-        if (strpos($operation, 'resource-') === 0) {
-            $resourceId = $this->resourceRow($operation . '-resource');
-            $item = $this->item($operation . '-item', null, $resourceId);
-            $link = $this->link($resourceId, $operation . '-link');
-            $case += ['resource_id' => $resourceId, 'item_id' => $item['id'], 'link_id' => $link['id']];
-            $case['failure_pattern'] = '/SELECT \* FROM faculty_submissions WHERE submission_id = .* FOR UPDATE/i';
-            if ($operation === 'resource-update') {
-                $case += ['method' => 'PUT', 'route' => 'resource/update', 'params' => ['id' => $resourceId],
-                    'body' => ['name' => $this->prefix . 'updated']];
-            } elseif ($operation === 'resource-add-link') {
-                $url = 'https://example.test/' . $this->prefix . $operation;
-                $case += ['method' => 'POST', 'route' => 'resource/add-link', 'params' => ['resourceId' => $resourceId],
-                    'body' => ['url' => $url, 'title' => 'Synthetic retry link'], 'url' => $url];
-            } elseif ($operation === 'resource-delete-link') {
-                $case += ['method' => 'DELETE', 'route' => 'resource/delete-link', 'params' => ['id' => $link['id']],
-                    'body' => [], 'url' => $link['url']];
-            } else {
-                $case['method'] = 'DELETE';
-                $case['route'] = 'resource/delete';
-                $case['params'] = ['id' => $resourceId];
-                $case['body'] = [];
-                $case['success_status'] = 204;
-            }
-            return $case;
-        }
-
-        $case['failure_pattern'] = '/INSERT INTO `?workflow_events`?/i';
-        if ($operation === 'material-map') {
-            $typeId = $this->materialTypeId();
-            $flowId = $this->flow($operation);
-            $item = $this->item($operation . '-item', $typeId);
-            $this->publicationState($item);
-            $case += ['flow_id' => $flowId, 'material_type_id' => $typeId,
-                'method' => 'PUT', 'route' => 'workflow-flow-admin/mapping', 'params' => [],
-                'body' => ['mapping' => $this->materialMapping($typeId, $flowId)], 'role' => 'admin'];
-        } elseif ($operation === 'access-map') {
-            $flowId = $this->flow($operation);
-            $item = $this->item($operation . '-item', null, null, 'purchase');
-            $this->publicationState($item);
-            $case += ['flow_id' => $flowId, 'method' => 'PUT', 'route' => 'workflow-flow-admin/access-path-mapping',
-                'params' => [], 'body' => ['mapping' => $this->accessMapping('purchase', $flowId)], 'role' => 'admin'];
-        } elseif ($operation === 'flow-version') {
-            $flowId = $this->flow($operation);
-            $case += ['flow_id' => $flowId, 'method' => 'POST', 'route' => 'workflow-flow-admin/versions',
-                'params' => ['id' => $flowId], 'body' => ['steps' => $this->steps('Version two')], 'role' => 'admin',
-                'success_status' => 201];
-            $case['success_status'] = 201;
-        } else {
-            $item = $this->item($operation . '-item');
-            $flowId = $this->flow($operation);
-            $this->claim($item['id']);
-            $case += ['item_id' => $item['id'], 'flow_id' => $flowId, 'method' => 'POST',
-                'route' => 'workflow-flow/switch-flow', 'params' => ['kind' => 'new', 'id' => $item['id']],
-                'body' => ['flow_id' => $flowId, 'reason' => 'Synthetic retry'], 'role' => 'staff'];
-        }
-        return $case;
-    }
-
-    private function send(FunctionalTester $I, array $case)
-    {
-        $this->request(
-            $I,
-            $case['method'],
-            $case['route'],
-            $case['body'],
-            $case['role'] ?? 'staff',
-            $case['params']
-        );
-    }
-
-    private function request(FunctionalTester $I, $method, $route, array $body, $role, array $params = [])
-    {
-        $I->haveHttpHeader('Authorization', 'Bearer ' . ($role === 'admin' ? $this->adminToken : $this->staffToken));
-        $I->sendJsonRequest($method, $route, $body, $params);
-    }
-
-    private function writerSnapshot($operation, array $case)
-    {
-        switch ($operation) {
-            case 'resource-update':
-                return $this->resource($case['resource_id'])['name'];
-            case 'resource-add-link':
-                return $this->linkCount($case['resource_id'], $case['url']);
-            case 'resource-delete-link':
-                return $this->linkCount($case['resource_id'], $case['url']);
-            case 'resource-delete':
-                return $this->resource($case['resource_id'])['name'];
-            case 'material-map':
-                return $this->materialFlow($case['material_type_id']);
-            case 'access-map':
-                return $this->accessFlow('purchase');
-            case 'flow-version':
-                return $this->versionCount($case['flow_id']);
-            case 'switch-flow':
-                return [$this->runs($case['item_id']), $this->itemRow($case['item_id'])['claimed_by']];
-        }
-        return null;
-    }
-
-    private function resourceRow($name)
-    {
-        \Yii::$app->db->createCommand()->insert('resources', [
-            'name' => $this->prefix . $name,
-            'item_url' => 'https://example.test/' . $this->prefix . $name,
-            'description' => 'Synthetic API-119A3 source',
-            'use_proxy' => 0,
-        ])->execute();
-        $id = (int)\Yii::$app->db->getLastInsertID();
-        $this->resourceIds[] = $id;
-        return $id;
-    }
-
-    private function resource($id)
-    {
-        return \Yii::$app->db->createCommand(
-            'SELECT * FROM resources WHERE resource_id = :id', [':id' => $id]
-        )->queryOne() ?: null;
-    }
-
-    private function link($resourceId, $suffix)
-    {
-        $url = 'https://example.test/' . $this->prefix . $suffix;
-        \Yii::$app->db->createCommand()->insert('resource_links', [
-            'resource_id' => $resourceId, 'url' => $url, 'title' => 'Synthetic linked source', 'use_proxy' => 0,
-        ])->execute();
-        return ['id' => (int)\Yii::$app->db->getLastInsertID(), 'url' => $url];
-    }
-
-    private function linkCount($resourceId, $url)
-    {
-        return (int)\Yii::$app->db->createCommand(
-            'SELECT COUNT(*) FROM resource_links WHERE resource_id = :id AND url = :url',
-            [':id' => $resourceId, ':url' => $url]
-        )->queryScalar();
-    }
-
-    private function item($suffix, $materialTypeId = null, $sourceResourceId = null, $accessPath = null)
-    {
-        $uuid = $this->uuid();
-        $submissionId = TestSubmissionFixture::create($uuid, $this->prefix . 'faculty', [
-            'term_code' => 'Fall 2027', 'course_code' => 'TST 119A3-' . substr(str_replace('-', '', $uuid), 0, 8),
-            'section' => '01', 'course_title' => $this->prefix . $suffix, 'link_state' => 'linked',
-        ]);
-        $this->uuids[] = $uuid;
-        $itemId = (int)\Yii::$app->db->createCommand(
-            'SELECT id FROM submission_new_resources WHERE submission_id = :id ORDER BY id LIMIT 1',
-            [':id' => $submissionId]
-        )->queryScalar();
-        $this->itemIds[] = $itemId;
-        $values = array_filter([
-            'material_type_id' => $materialTypeId,
-            'source_resource_id' => $sourceResourceId === null ? null : (string)$sourceResourceId,
-            'access_path' => $accessPath,
-        ], function ($value) {
-            return $value !== null;
-        });
-        if ($values) {
-            \Yii::$app->db->createCommand()->update('submission_new_resources', $values, ['id' => $itemId])->execute();
-        }
-        return ['id' => $itemId, 'submission_id' => $submissionId, 'uuid' => $uuid];
-    }
-
-    private function flow($suffix)
-    {
-        $db = \Yii::$app->db;
-        $db->createCommand()->insert('flows', [
-            'name' => $this->prefix . $suffix . '-' . count($this->flowIds),
-            'description' => 'Synthetic API-119A3 flow',
-            'created_by' => $this->prefix . 'admin',
-        ])->execute();
-        $id = (int)$db->getLastInsertID();
-        $this->flowIds[] = $id;
-        $db->createCommand()->insert('flow_versions', [
-            'flow_id' => $id, 'version' => 1,
-            'steps_json' => json_encode($this->steps('Synthetic flow'), JSON_UNESCAPED_SLASHES),
-            'created_by' => $this->prefix . 'admin',
-        ])->execute();
-        return $id;
-    }
-
-}
+require_once __DIR__ . '/Api119A3MutationRequestSupport.php';

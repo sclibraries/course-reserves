@@ -81,6 +81,64 @@ class Api116B3c1b2CopyForwardCest extends Api116B1ConcurrencyCase
         ]);
     }
 
+    public function testNewGlobalFolioMatchIsIncludedInNextAscendingOfferingLock(ConcurrencyTester $I)
+    {
+        $run = substr(md5(uniqid('', true)), 0, 10);
+        $course = $this->courseForOffering($this->offering);
+        $sourceOfferingId = $this->insertSourceOffering($course['course_id'], 'folio-race-source-' . $run);
+        $source = $this->electronic('folio-race-source-resource-' . $run, $sourceOfferingId);
+        $targetFolioId = 'test-api116b3c1b2-folio-race-' . $run;
+        $targetTermId = 'test-api116b3c1b2-folio-race-term-' . $run;
+        $this->newTargetKeys[] = ['course_id' => $course['course_id'], 'term_id' => $targetTermId];
+        $request = $this->copyRequest($course, [
+            'folio_course_id' => $targetFolioId,
+            'term_id' => $targetTermId,
+            'term_name' => 'Fall 2037',
+            'section_name' => '01',
+            'start_date' => '2037-01-10 00:00:00',
+            'end_date' => '2037-06-30 23:59:59',
+        ]);
+        $pointer = $this->electronic('folio-race-held-' . $run, $this->offering);
+        $item = $this->item('folio-race-item-' . $run, $this->offering);
+        $this->tracker->insertPublicationState($item);
+
+        $this->pauseAt('folio-holder', 'attach_by_pointer', [
+            'item' => $item,
+            'pointer' => $pointer,
+        ], 'locked');
+        $this->pauseAt('folio-copy', 'copy_forward', $request, 'discovered');
+        $this->releaseIntoBlock('folio-copy', 'offering', $this->offering);
+        \Yii::$app->db->createCommand()->update('course_offerings', [
+            'folio_course_id' => $targetFolioId,
+        ], ['offering_id' => $this->otherOffering])->execute();
+
+        $this->supervisor->release('folio-holder', 'locked', 1);
+        $this->supervisor->complete('folio-holder');
+        $this->supervisor->release('folio-copy', 'discovered', 1);
+        $secondDiscovery = $this->supervisor->advanceToPhase('folio-copy', 'discovered');
+        $expectedIds = [$this->offering, $sourceOfferingId, $this->otherOffering];
+        sort($expectedIds, SORT_NUMERIC);
+        Assert::assertSame($expectedIds, array_map('intval', $secondDiscovery['context']['offering_ids']));
+        $this->supervisor->release('folio-copy', 'discovered', 2);
+
+        do {
+            $frame = $this->supervisor->next('folio-copy');
+            if ($frame['phase'] !== 'result') {
+                $this->supervisor->release('folio-copy', $frame['phase'], $frame['attempt']);
+            }
+        } while ($frame['phase'] !== 'result');
+
+        Assert::assertFalse($frame['ok']);
+        Assert::assertSame(409, $frame['status_code']);
+        Assert::assertStringContainsString('ConflictHttpException', $frame['error']);
+        Assert::assertSame(0, $this->targetOfferingCount($course['course_id'], $targetTermId));
+        Assert::assertSame(1, $this->pairCount($sourceOfferingId, $source['resource_id']));
+        $this->assertCourseLockFirst('folio-copy', $frame, [
+            [$this->offering, $sourceOfferingId],
+            [$this->offering, $sourceOfferingId, $this->otherOffering],
+        ]);
+    }
+
     public function testFirstReactivatesOnAnEmptyCourseLockTheCourseAndCreateOneTarget(ConcurrencyTester $I)
     {
         $run = substr(md5(uniqid('', true)), 0, 10);

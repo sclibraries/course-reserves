@@ -31,9 +31,9 @@ class CourseCopyForwardResourceCopier
             if (isset($existingResourceIds[(string)$source->resource_id])) {
                 continue;
             }
-            $resourceVisibility = $source->use_resource_visibility || $source->start_visibility !== null ||
+            $resourceVisibility = (int)$source->use_resource_visibility === 1 || $source->start_visibility !== null ||
                 $source->end_visibility !== null;
-            $linkVisibility = $source->use_primary_link_visibility ||
+            $linkVisibility = (int)$source->use_primary_link_visibility === 1 ||
                 $source->primary_link_start_visibility !== null || $source->primary_link_end_visibility !== null;
             Yii::$app->db->createCommand()->insert('course_resources', [
                 'offering_id' => $target->offering_id,

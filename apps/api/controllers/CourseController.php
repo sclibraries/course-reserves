@@ -556,8 +556,10 @@ class CourseController extends ActiveController
         // 1) Identify course FIRST
         /** @var \app\models\Courses|null $course */
         $course = null;
+        $requestedCourseUuid = null;
         if (!empty($p['permanentCourseUUID'])) {
-            $course = \app\models\Courses::findOne(['permanent_course_uuid' => (string)$p['permanentCourseUUID']]);
+            $requestedCourseUuid = (string)$p['permanentCourseUUID'];
+            $course = \app\models\Courses::findOne(['permanent_course_uuid' => $requestedCourseUuid]);
         } elseif (!empty($p['course_id'])) {
             $course = \app\models\Courses::findOne((int)$p['course_id']);
         }
@@ -602,8 +604,11 @@ class CourseController extends ActiveController
                 $termName,
                 $section,
                 $startMysql,
-                $endMysql
+                $endMysql,
+                $requestedCourseUuid
             );
+        } catch (\yii\web\NotFoundHttpException $e) {
+            throw $e;
         } catch (\app\services\ItemContention $e) {
             throw $e;
         } catch (\Throwable $e) {

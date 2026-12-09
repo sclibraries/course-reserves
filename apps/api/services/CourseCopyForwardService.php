@@ -2,10 +2,10 @@
 
 namespace app\services;
 
-use Yii;
 use app\models\CourseOfferings;
 use app\models\Courses;
 use yii\db\IntegrityException;
+use yii\web\NotFoundHttpException;
 use yii\web\ServerErrorHttpException;
 
 /** Applies the legacy course reactivation update and resource copy-forward. */
@@ -14,12 +14,14 @@ class CourseCopyForwardService
     private $probe;
     private $destinationLocks;
     private $validator;
+    private $offeringLookup;
 
     public function __construct(?PublicationDestinationProbe $probe = null)
     {
         $this->probe = $probe ?: new NullPublicationDestinationProbe();
         $this->destinationLocks = new PublicationDestinationLock();
         $this->validator = new ResourceMutationValidator();
+        $this->offeringLookup = new CourseCopyForwardOfferingLookup();
     }
 
     public function reactivate(
@@ -30,7 +32,8 @@ class CourseCopyForwardService
         $termName,
         $section,
         $startMysql,
-        $endMysql
+        $endMysql,
+        $requestedCourseUuid = null
     ) {
         $attempt = 0;
         return Transactional::retrying(function () use (
@@ -42,24 +45,35 @@ class CourseCopyForwardService
             $section,
             $startMysql,
             $endMysql,
+            $requestedCourseUuid,
             &$attempt
         ) {
             $attempt++;
             $this->probe->checkpoint('attempt_started', $attempt);
-            $courseOfferingIds = $this->offeringIdsForCourse($courseId);
+            $courseOfferingIds = $this->offeringLookup->discoverCourseIds($courseId);
             $knownOfferingIds = $courseOfferingIds;
+            $discoveredFolioOfferingId = null;
             if ($folioCourseId !== '') {
-                $folioOfferingId = Yii::$app->db->createCommand(
-                    'SELECT offering_id FROM course_offerings WHERE folio_course_id = :folio_course_id',
-                    [':folio_course_id' => $folioCourseId]
-                )->queryScalar();
-                if ($folioOfferingId !== false && $folioOfferingId !== null) {
-                    $knownOfferingIds[] = $folioOfferingId;
+                $discoveredFolioOfferingId = $this->offeringLookup->discoverFolioId($folioCourseId);
+                if ($discoveredFolioOfferingId !== false && $discoveredFolioOfferingId !== null) {
+                    $knownOfferingIds[] = $discoveredFolioOfferingId;
                 }
             }
             $knownOfferingIds = PublicationDestinationLock::ids($knownOfferingIds);
             $this->probe->checkpoint('discovered', $attempt, ['offering_ids' => $knownOfferingIds]);
             $this->destinationLocks->lock(['offering_ids' => $knownOfferingIds]);
+
+            // Keep existing offerings before the course in the global lock order. An empty course has no offering
+            // rows to lock, so its course row remains the first locking read as characterized by the API.
+            $existingByFolio = null;
+            if ($knownOfferingIds) {
+                $existingByFolio = $this->assertOfferingSetUnchanged(
+                    $courseId,
+                    $courseOfferingIds,
+                    $folioCourseId,
+                    $discoveredFolioOfferingId
+                );
+            }
 
             $course = Courses::findBySql(
                 'SELECT * FROM courses WHERE course_id = :id FOR UPDATE',
@@ -68,19 +82,22 @@ class CourseCopyForwardService
             if (!$course) {
                 throw new ServerErrorHttpException('Course not found.');
             }
+            if ($requestedCourseUuid !== null && (string)$course->permanent_course_uuid !== $requestedCourseUuid) {
+                throw new NotFoundHttpException('Course not found.');
+            }
             $this->probe->checkpoint('locked', $attempt, ['offering_ids' => $knownOfferingIds]);
-            $currentOfferings = $this->offeringsForCourse($course->course_id);
-            $currentOfferingIds = PublicationDestinationLock::ids(array_map(function ($offering) {
-                return $offering->offering_id;
-            }, $currentOfferings));
-            if ($currentOfferingIds !== PublicationDestinationLock::ids($courseOfferingIds)) {
-                throw new ItemAssociationChanged('The course offerings changed during reactivation.');
+            if (!$knownOfferingIds) {
+                $existingByFolio = $this->assertOfferingSetUnchanged(
+                    $course->course_id,
+                    $courseOfferingIds,
+                    $folioCourseId,
+                    $discoveredFolioOfferingId
+                );
             }
 
-            $this->updateCourse($course, $payloadCourse);
-            $existingByFolio = $folioCourseId === '' ? null : $this->offeringByFolio($folioCourseId);
-            $existingPair = $this->offeringByPair($course->course_id, $termId, $section);
+            $existingPair = $this->offeringLookup->currentByPair($course->course_id, $termId, $section);
             $this->assertNoConflicts($course, $existingByFolio, $existingPair, $folioCourseId, $termId);
+            $this->updateCourse($course, $payloadCourse);
 
             $offering = $existingByFolio ?: $existingPair;
             if (!$offering) {
@@ -117,7 +134,7 @@ class CourseCopyForwardService
                 $folioCourseId
             );
 
-            $source = $this->previousOffering($course->course_id, $offering, $section);
+            $source = $this->offeringLookup->previous($course->course_id, $offering, $section);
             if ($source) {
                 (new CourseCopyForwardResourceCopier())->copy($source->offering_id, $offering);
             }
@@ -190,9 +207,9 @@ class CourseCopyForwardService
             return $offering;
         }
 
-        $winner = $this->offeringByPair($courseId, $termId, $section);
+        $winner = $this->offeringLookup->currentByPair($courseId, $termId, $section);
         if (!$winner && $folioCourseId !== '') {
-            $winner = $this->offeringByFolio($folioCourseId);
+            $winner = $this->offeringLookup->currentByFolio($folioCourseId);
         }
         if (!$winner) {
             throw new ServerErrorHttpException(
@@ -204,10 +221,11 @@ class CourseCopyForwardService
 
     private function saveOffering(CourseOfferings $offering)
     {
+        $isNewRecord = $offering->getIsNewRecord();
         try {
             return $offering->save(false);
         } catch (IntegrityException $exception) {
-            if ((int)($exception->errorInfo[1] ?? 0) === 1062) {
+            if ($isNewRecord && (int)($exception->errorInfo[1] ?? 0) === 1062) {
                 throw new PublicationDestinationRestartRequired(
                     'Course offering was created concurrently.',
                     0,
@@ -218,60 +236,26 @@ class CourseCopyForwardService
         }
     }
 
-    private function previousOffering($courseId, CourseOfferings $target, $section)
+    private function assertOfferingSetUnchanged($courseId, array $courseOfferingIds, $folioCourseId, $discoveredFolioId)
     {
-        $parameters = [':course_id' => $courseId, ':offering_id' => $target->offering_id];
-        $dateLimit = '';
-        if ($target->start_date) {
-            $dateLimit = ' AND start_date <= :start_date';
-            $parameters[':start_date'] = $target->start_date;
+        $currentOfferings = $this->offeringLookup->currentForCourse($courseId);
+        $currentOfferingIds = PublicationDestinationLock::ids(array_map(function ($offering) {
+            return $offering->offering_id;
+        }, $currentOfferings));
+        if ($currentOfferingIds !== PublicationDestinationLock::ids($courseOfferingIds)) {
+            throw new ItemAssociationChanged('The course offerings changed during reactivation.');
         }
-        $sameSection = CourseOfferings::findBySql(
-            'SELECT * FROM course_offerings WHERE course_id = :course_id AND offering_id <> :offering_id '
-            . 'AND section_name = :section' . $dateLimit
-            . ' ORDER BY start_date DESC, created_at DESC LIMIT 1 FOR UPDATE',
-            $parameters + [':section' => $section]
-        )->one();
-        if ($sameSection) {
-            return $sameSection;
+
+        $existingByFolio = $folioCourseId === ''
+            ? null
+            : $this->offeringLookup->currentByFolio($folioCourseId);
+        $currentFolioId = $existingByFolio ? (string)$existingByFolio->offering_id : null;
+        $discoveredFolioId = $discoveredFolioId === false || $discoveredFolioId === null
+            ? null
+            : (string)$discoveredFolioId;
+        if ($currentFolioId !== $discoveredFolioId) {
+            throw new ItemAssociationChanged('The course offerings changed during reactivation.');
         }
-        return CourseOfferings::findBySql(
-            'SELECT * FROM course_offerings WHERE course_id = :course_id AND offering_id <> :offering_id '
-            . $dateLimit . ' ORDER BY start_date DESC, created_at DESC LIMIT 1 FOR UPDATE',
-            $parameters
-        )->one();
-    }
-
-    private function offeringIdsForCourse($courseId)
-    {
-        return PublicationDestinationLock::ids(Yii::$app->db->createCommand(
-            'SELECT offering_id FROM course_offerings WHERE course_id = :course_id ORDER BY offering_id',
-            [':course_id' => $courseId]
-        )->queryColumn());
-    }
-
-    private function offeringsForCourse($courseId)
-    {
-        return CourseOfferings::findBySql(
-            'SELECT * FROM course_offerings WHERE course_id = :course_id ORDER BY offering_id FOR UPDATE',
-            [':course_id' => $courseId]
-        )->all();
-    }
-
-    private function offeringByFolio($folioCourseId)
-    {
-        return CourseOfferings::findBySql(
-            'SELECT * FROM course_offerings WHERE folio_course_id = :folio_course_id LIMIT 1 FOR UPDATE',
-            [':folio_course_id' => $folioCourseId]
-        )->one();
-    }
-
-    private function offeringByPair($courseId, $termId, $section)
-    {
-        return CourseOfferings::findBySql(
-            'SELECT * FROM course_offerings WHERE course_id = :course_id AND term_id = :term_id '
-            . 'AND section_name = :section LIMIT 1 FOR UPDATE',
-            [':course_id' => $courseId, ':term_id' => $termId, ':section' => $section]
-        )->one();
+        return $existingByFolio;
     }
 }
