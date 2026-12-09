@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . '/Api116B3c1b3CopyForwardAssertions.php';
+
 use PHPUnit\Framework\Assert;
 
 /** Synthetic course data and assertions for the copy-forward retry cases. */
@@ -120,15 +122,6 @@ trait Api116B3c1b2ReactivateRetrySupport
         )->queryScalar();
     }
 
-    private function pairCount($offeringId, $resourceId, $db = null)
-    {
-        $db = $db ?: Yii::$app->db;
-        return (int)$db->createCommand(
-            'SELECT COUNT(*) FROM course_resources WHERE offering_id = :offering_id AND resource_id = :resource_id',
-            [':offering_id' => $offeringId, ':resource_id' => $resourceId]
-        )->queryScalar();
-    }
-
     private function pairCountForTerm($courseId, $suffix, $db = null)
     {
         $db = $db ?: Yii::$app->db;
@@ -137,18 +130,6 @@ trait Api116B3c1b2ReactivateRetrySupport
             . 'ON co.offering_id = cr.offering_id WHERE co.course_id = :course_id AND co.term_id = :term_id',
             [':course_id' => $courseId, ':term_id' => $this->targetTerm($suffix)]
         )->queryScalar();
-    }
-
-    private function publicationCounts($db = null)
-    {
-        $db = $db ?: Yii::$app->db;
-        $counts = [];
-        foreach ([
-            'publication_destinations', 'publication_attachments', 'submission_publication_state', 'workflow_events',
-        ] as $table) {
-            $counts[$table] = (int)$db->createCommand('SELECT COUNT(*) FROM ' . $table)->queryScalar();
-        }
-        return $counts;
     }
 
     private function resourcePairsForCourse($courseId, $db)

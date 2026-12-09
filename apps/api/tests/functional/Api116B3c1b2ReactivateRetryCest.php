@@ -6,6 +6,7 @@ require_once __DIR__ . '/../_support/Api119A3MutationCommand.php';
 require_once __DIR__ . '/../_support/Api116B3c1b2ReactivateRetrySupport.php';
 
 use PHPUnit\Framework\Assert;
+use Api116B3c1b3CopyForwardAssertions as Cfa;
 
 /** Whole-write retry and exhaustion coverage for course reactivation. */
 class Api116B3c1b2ReactivateRetryCest extends Api109FunctionalCest
@@ -58,7 +59,7 @@ class Api116B3c1b2ReactivateRetryCest extends Api109FunctionalCest
             'primary_link_end_visibility' => null,
         ], ['course_resource_id' => $sourceResources[1]['course_resource_id']])->execute();
         $registryBefore = $this->withUnforced(function ($db) {
-            return $this->publicationCounts($db);
+            return Cfa::publicationCounts($db);
         });
         Api119A3MutationCommand::resetQueries();
         Api119A3MutationCommand::failAfterNext(
@@ -85,7 +86,7 @@ class Api116B3c1b2ReactivateRetryCest extends Api109FunctionalCest
             Assert::assertSame((string)$target['offering_id'], (string)$body['offering_id']);
             Assert::assertSame(1, $this->targetCount($course['course_id'], 'retry', $db));
             foreach ($sourceResources as $index => $sourceResource) {
-                Assert::assertSame(1, $this->pairCount($target['offering_id'], $sourceResource['resource_id'], $db));
+                Assert::assertSame(1, Cfa::pairCount($target['offering_id'], $sourceResource['resource_id'], $db));
                 if ($index === 1) {
                     $copy = $db->createCommand(
                         'SELECT * FROM course_resources WHERE offering_id = :offering_id '
@@ -112,7 +113,7 @@ class Api116B3c1b2ReactivateRetryCest extends Api109FunctionalCest
                 (string)$source['offering_id'],
                 $this->sourceOffering($course['course_id'], 'retry', $db)['offering_id']
             );
-            Assert::assertSame($registryBefore, $this->publicationCounts($db));
+            Assert::assertSame($registryBefore, Cfa::publicationCounts($db));
         });
     }
 
@@ -123,7 +124,7 @@ class Api116B3c1b2ReactivateRetryCest extends Api109FunctionalCest
             return $this->course($course['course_id'], $db);
         });
         $registryBefore = $this->withUnforced(function ($db) {
-            return $this->publicationCounts($db);
+            return Cfa::publicationCounts($db);
         });
         Api119A3MutationCommand::resetQueries();
         Api119A3MutationCommand::failAfterNext(
@@ -152,9 +153,9 @@ class Api116B3c1b2ReactivateRetryCest extends Api109FunctionalCest
             Assert::assertSame(0, $this->targetCount($course['course_id'], 'exhausted', $db));
             Assert::assertSame(0, $this->pairCountForTerm($course['course_id'], 'exhausted', $db));
             foreach ($sourceResources as $sourceResource) {
-                Assert::assertSame(1, $this->pairCount($source['offering_id'], $sourceResource['resource_id'], $db));
+                Assert::assertSame(1, Cfa::pairCount($source['offering_id'], $sourceResource['resource_id'], $db));
             }
-            Assert::assertSame($registryBefore, $this->publicationCounts($db));
+            Assert::assertSame($registryBefore, Cfa::publicationCounts($db));
         });
     }
 
@@ -186,7 +187,7 @@ class Api116B3c1b2ReactivateRetryCest extends Api109FunctionalCest
                     [':id' => $course['course_id']]
                 )->queryAll(),
                 'resource_pairs' => $this->resourcePairsForCourse($course['course_id'], $db),
-                'publication_counts' => $this->publicationCounts($db),
+                'publication_counts' => Cfa::publicationCounts($db),
             ];
         });
         $payload = $this->payload($course['permanent_course_uuid'], 'update-collision');
@@ -210,7 +211,7 @@ class Api116B3c1b2ReactivateRetryCest extends Api109FunctionalCest
                 $before['resource_pairs'],
                 $this->resourcePairsForCourse($course['course_id'], $db)
             );
-            Assert::assertSame($before['publication_counts'], $this->publicationCounts($db));
+            Assert::assertSame($before['publication_counts'], Cfa::publicationCounts($db));
         });
     }
 
@@ -238,8 +239,8 @@ class Api116B3c1b2ReactivateRetryCest extends Api109FunctionalCest
             Assert::assertSame(1, $this->targetCount($course['course_id'], 'insert-1062', $db));
             $target = $this->target($course['course_id'], 'insert-1062', $db);
             foreach ($sourceResources as $sourceResource) {
-                Assert::assertSame(1, $this->pairCount($target['offering_id'], $sourceResource['resource_id'], $db));
-                Assert::assertSame(1, $this->pairCount($source['offering_id'], $sourceResource['resource_id'], $db));
+                Assert::assertSame(1, Cfa::pairCount($target['offering_id'], $sourceResource['resource_id'], $db));
+                Assert::assertSame(1, Cfa::pairCount($source['offering_id'], $sourceResource['resource_id'], $db));
             }
         });
     }
@@ -286,7 +287,7 @@ class Api116B3c1b2ReactivateRetryCest extends Api109FunctionalCest
             Assert::assertSame($courseBefore['course_name'], $after['course_name']);
             Assert::assertSame(0, $this->targetCount($course['course_id'], 'uuid-race', $db));
             foreach ($sourceResources as $sourceResource) {
-                Assert::assertSame(1, $this->pairCount($source['offering_id'], $sourceResource['resource_id'], $db));
+                Assert::assertSame(1, Cfa::pairCount($source['offering_id'], $sourceResource['resource_id'], $db));
             }
         });
     }

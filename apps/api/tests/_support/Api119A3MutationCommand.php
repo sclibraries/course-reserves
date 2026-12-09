@@ -12,6 +12,24 @@ class Api119A3MutationCommand extends \yii\db\Command
     private static $afterExecution = false;
     private static $beforePattern;
     private static $beforeCallback;
+    private const FAILURE_MESSAGES = [
+        1062 => [
+            'Duplicate entry for key uniq_course_term_section',
+            'Synthetic database error after an earlier write.',
+        ],
+        1213 => [
+            'Synthetic deadlock after an earlier write.', 'Synthetic deadlock after an earlier write.',
+        ],
+        1205 => [
+            'Synthetic deadlock after an earlier write.', 'Synthetic database error after an earlier write.',
+        ],
+        'after_execution' => [
+            'Synthetic database error after an earlier write.', 'Synthetic database error after an earlier write.',
+        ],
+        'default' => [
+            'Synthetic deadlock after an earlier write.', 'Synthetic database error after an earlier write.',
+        ],
+    ];
 
     public static function clearConfiguration()
     {
@@ -123,14 +141,14 @@ class Api119A3MutationCommand extends \yii\db\Command
             call_user_func(self::$afterFailure, self::$matches);
         }
         $sqlState = self::$failureCode === 1062 ? '23000' : '40001';
-        $message = self::$failureCode === 1062
-            ? 'Duplicate entry for key uniq_course_term_section'
-            : (self::$afterExecution
-                ? 'Synthetic database error after an earlier write.'
-                : 'Synthetic deadlock after an earlier write.');
-        $previousMessage = self::$failureCode === 1213 && !self::$afterExecution
-            ? 'Synthetic deadlock after an earlier write.'
-            : 'Synthetic database error after an earlier write.';
+        $messageCode = self::$failureCode;
+        if (self::$afterExecution && self::$failureCode !== 1062) {
+            $messageCode = 'after_execution';
+        }
+        if (!array_key_exists($messageCode, self::FAILURE_MESSAGES)) {
+            $messageCode = 'default';
+        }
+        list($message, $previousMessage) = self::FAILURE_MESSAGES[$messageCode];
         $previous = new \PDOException($previousMessage);
         $previous->errorInfo = [$sqlState, self::$failureCode, $message];
         throw \Yii::$app->db->getSchema()->convertException(

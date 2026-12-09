@@ -5,6 +5,7 @@ require_once __DIR__ . '/../_support/concurrency/Api116B3c1b2CopyForwardFixtureC
 require_once __DIR__ . '/../_support/concurrency/Api116B3c1b2CopyForwardTestSupport.php';
 
 use PHPUnit\Framework\Assert;
+use Api116B3c1b3CopyForwardAssertions as Cfa;
 
 /** Copy-forward serialization against attachment and another reactivation. */
 class Api116B3c1b2CopyForwardCest extends Api116B1ConcurrencyCase
@@ -43,7 +44,7 @@ class Api116B3c1b2CopyForwardCest extends Api116B1ConcurrencyCase
             'end_date' => '2037-06-30 23:59:59',
         ]);
         $this->newTargetKeys[] = ['course_id' => $course['course_id'], 'term_id' => $targetTermId];
-        $countsBefore = $this->publicationCounts();
+        $countsBefore = Cfa::publicationCounts();
 
         $this->pauseAt('copy-a', 'copy_forward', $target, 'discovered');
         $this->supervisor->release('copy-a', 'discovered', 1);
@@ -64,9 +65,9 @@ class Api116B3c1b2CopyForwardCest extends Api116B1ConcurrencyCase
         $targetOfferingId = $this->targetOfferingId($course['course_id'], $targetTermId);
         Assert::assertNotNull($targetOfferingId);
         Assert::assertSame(1, $this->targetOfferingCount($course['course_id'], $targetTermId));
-        Assert::assertSame(1, $this->pairCount($targetOfferingId, $source['resource_id']));
-        Assert::assertSame(1, $this->pairCount($sourceOfferingId, $source['resource_id']));
-        Assert::assertSame($countsBefore, $this->publicationCounts());
+        Assert::assertSame(1, Cfa::pairCount($targetOfferingId, $source['resource_id']));
+        Assert::assertSame(1, Cfa::pairCount($sourceOfferingId, $source['resource_id']));
+        Assert::assertSame($countsBefore, Cfa::publicationCounts());
         $this->assertCourseLockFirst('copy-a', $first, [[$this->offering, $sourceOfferingId]]);
         $this->assertCourseLockFirst('copy-b', $second, [
             [$this->offering, $sourceOfferingId],
@@ -136,7 +137,7 @@ class Api116B3c1b2CopyForwardCest extends Api116B1ConcurrencyCase
         Assert::assertSame(409, $frame['status_code']);
         Assert::assertStringContainsString('ConflictHttpException', $frame['error']);
         Assert::assertSame(0, $this->targetOfferingCount($course['course_id'], $targetTermId));
-        Assert::assertSame(1, $this->pairCount($sourceOfferingId, $source['resource_id']));
+        Assert::assertSame(1, Cfa::pairCount($sourceOfferingId, $source['resource_id']));
         $this->assertCourseLockFirst('folio-copy', $frame, [
             [$this->offering, $sourceOfferingId],
             [$this->offering, $sourceOfferingId, $this->otherOffering],
@@ -169,7 +170,7 @@ class Api116B3c1b2CopyForwardCest extends Api116B1ConcurrencyCase
             'end_date' => '2037-06-30 23:59:59',
         ]);
         $this->newTargetKeys[] = ['course_id' => $course['course_id'], 'term_id' => $targetTermId];
-        $countsBefore = $this->publicationCounts();
+        $countsBefore = Cfa::publicationCounts();
 
         $this->pauseAt('empty-a', 'copy_forward', $target, 'locked');
         $this->pauseAt('empty-b', 'copy_forward', $target, 'discovered');
@@ -197,7 +198,7 @@ class Api116B3c1b2CopyForwardCest extends Api116B1ConcurrencyCase
             (string)$targetOfferingId,
             (string)$second['result']['body']['offering_id']
         );
-        Assert::assertSame($countsBefore, $this->publicationCounts());
+        Assert::assertSame($countsBefore, Cfa::publicationCounts());
         $this->assertRowLockFirst('empty-a', $first, 'courses', 'course_id', $course['course_id']);
         $attempts = $this->attemptQueries('empty-b', $second);
         Assert::assertSame(1, preg_match(
@@ -230,11 +231,12 @@ class Api116B3c1b2CopyForwardCest extends Api116B1ConcurrencyCase
             'order' => 11,
         ])->execute();
         $sourceOnly = $this->electronic('attach-copy-new-' . $run, $sourceOfferingId);
+        $publishedAttachment = $this->seedPublishedAttachment($sourceOnly);
         $item = $this->item('attach-copy-item-' . $run, $this->offering);
         $this->tracker->insertPublicationState($item);
         $stateBefore = $this->stateRow($item);
         $targetPairBefore = $this->courseResource($targetPointer['course_resource_id']);
-        $countsBefore = $this->publicationCounts();
+        $countsBefore = Cfa::publicationCounts();
         $target = $this->copyRequest($course, [
             'folio_course_id' => $course['folio_course_id'],
             'term_id' => $course['term_id'],
@@ -260,13 +262,13 @@ class Api116B3c1b2CopyForwardCest extends Api116B1ConcurrencyCase
 
         $this->assertStatus($attached, 200);
         Assert::assertSame(200, $copied['result']['status']);
-        Assert::assertSame($targetPairBefore, $this->courseResource($targetPointer['course_resource_id']));
-        Assert::assertSame(1, $this->pairCount($this->offering, $sourceOnly['resource_id']));
+        $this->assertCopyState($targetPairBefore, $targetPointer['course_resource_id'], $publishedAttachment);
+        Assert::assertSame(1, Cfa::pairCount($this->offering, $sourceOnly['resource_id']));
         $copiedPointerId = $this->courseResourceId($this->offering, $sourceOnly['resource_id']);
         Assert::assertSame(0, $this->destinationCount($copiedPointerId));
         Assert::assertCount(1, $this->attachmentRows($item));
         Assert::assertSame($stateBefore, $this->stateRow($item));
-        $countsAfter = $this->publicationCounts();
+        $countsAfter = Cfa::publicationCounts();
         Assert::assertSame($countsBefore['publication_destinations'] + 1, $countsAfter['publication_destinations']);
         Assert::assertSame($countsBefore['publication_attachments'] + 1, $countsAfter['publication_attachments']);
         Assert::assertSame($countsBefore['submission_publication_state'], $countsAfter['submission_publication_state']);
