@@ -100,7 +100,7 @@ class Api116B3c3d1b2DeleteConcurrencyCest extends Api116B1ConcurrencyCase
         ];
         $deletePayload = ['kind' => $kind, 'id' => $id, 'actor' => $this->actor];
         $this->startOperation($mappingLabel, 'api116b3c3d1b2_mapping_put', $mappingPayload);
-        $mappingLock = $this->supervisor->awaitPhase($mappingLabel, 'first_lock', 1);
+        $mappingLock = $this->supervisor->awaitPhase($mappingLabel, 'locked', 1);
         Assert::assertSame(0, $mappingLock['context']['transaction_level_before']);
         Assert::assertRegExp(
             $material ? '/FROM material_types mt LEFT JOIN material_type_flows .*FOR UPDATE/i'
@@ -109,16 +109,16 @@ class Api116B3c3d1b2DeleteConcurrencyCest extends Api116B1ConcurrencyCase
         );
 
         $this->startOperation($deleteLabel, 'api116b3c3d1b2_delete', $deletePayload);
-        $deleteLock = $this->supervisor->awaitPhase($deleteLabel, 'first_lock', 1);
+        $deleteLock = $this->supervisor->awaitPhase($deleteLabel, 'locked', 1);
         Assert::assertSame(0, $deleteLock['context']['transaction_level_before']);
         Assert::assertRegExp(
             $kind === 'flow' ? '/FROM `?flows`? .*FOR UPDATE/i' : '/FROM `?staff_groups`? .*FOR UPDATE/i',
             $deleteLock['context']['sql']
         );
 
-        $this->supervisor->release($mappingLabel, 'first_lock', 1);
+        $this->supervisor->release($mappingLabel, 'locked', 1);
         $this->awaitWorkerWait($mappingLabel, $this->mappingParentLockPattern($material, $id));
-        $this->supervisor->release($deleteLabel, 'first_lock', 1);
+        $this->supervisor->release($deleteLabel, 'locked', 1);
         $mappingFrame = $this->supervisor->complete($mappingLabel);
         $deleteFrame = $this->supervisor->complete($deleteLabel);
 
@@ -175,16 +175,16 @@ class Api116B3c3d1b2DeleteConcurrencyCest extends Api116B1ConcurrencyCase
             $waitPattern = $flow ? '/FROM item_flow_runs .*LOCK IN SHARE MODE/i'
                 : '/FROM `?staff_groups`? .*FOR UPDATE/i';
             if ($flow) {
-                $lock = $this->supervisor->awaitPhase($label, 'first_lock', 1);
+                $lock = $this->supervisor->awaitPhase($label, 'locked', 1);
                 Assert::assertSame(0, $lock['context']['transaction_level_before']);
-                $this->supervisor->release($label, 'first_lock', 1);
+                $this->supervisor->release($label, 'locked', 1);
             }
             $this->awaitWorkerWait($label, $waitPattern);
             $writer->getTransaction()->commit();
             if (!$flow) {
-                $lock = $this->supervisor->awaitPhase($label, 'first_lock', 1);
+                $lock = $this->supervisor->awaitPhase($label, 'locked', 1);
                 Assert::assertSame(0, $lock['context']['transaction_level_before']);
-                $this->supervisor->release($label, 'first_lock', 1);
+                $this->supervisor->release($label, 'locked', 1);
             }
             $frame = $this->supervisor->complete($label);
         } finally {

@@ -93,13 +93,13 @@ class Api116B3c3d1b2ConcurrencyWorkerOps
         PublicationDestinationConcurrencyWire::write(STDOUT, [
             'op' => self::$request['op'],
             'attempt' => 1,
-            'phase' => 'first_lock',
+            'phase' => 'locked',
             'context' => ['sql' => $sql, 'transaction_level_before' => self::$levelBefore],
         ]);
         $answer = PublicationDestinationConcurrencyWire::read(STDIN);
-        if (($answer['command'] ?? null) !== 'go' || ($answer['phase'] ?? null) !== 'first_lock'
+        if (($answer['command'] ?? null) !== 'go' || ($answer['phase'] ?? null) !== 'locked'
             || (int)($answer['attempt'] ?? -1) !== 1) {
-            throw new \RuntimeException('Worker received an invalid first-lock acknowledgement.');
+            throw new \RuntimeException('Worker received an invalid lock acknowledgement.');
         }
     }
 

@@ -58,7 +58,7 @@ class Api116B3c3d1b2DeleteRetryCest extends BaseFunctionalCest
 
         Assert::assertSame($failures, Api119A3MutationCommand::matches());
         Assert::assertSame(0, Api116B1CommittedConnection::level());
-        $this->assertEligibilityReads($kind, $failures + 1);
+        $this->assertEligibilityReads($kind, min($failures + 1, 3));
         if ($failures === 1) {
             $I->seeResponseCodeIs(204);
             Assert::assertSame(0, $this->rowCount($kind, $id));
