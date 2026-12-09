@@ -34,7 +34,7 @@ class SubmittedSubmissionCreator
         }
 
         $submission = Transactional::run(function () use (
-            $existing, $context, $data, $actor, $attributes, $afterCreate
+            $existing, $context, $data, $actor, $attributes, $afterCreate, $currentReads
         ) {
             if ($existing) {
                 $submission = $existing;
