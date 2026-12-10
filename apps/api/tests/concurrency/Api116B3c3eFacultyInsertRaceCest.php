@@ -17,7 +17,7 @@ class Api116B3c3eFacultyInsertRaceCest extends Api116B1ConcurrencyCase
      * @example {"writer":"create","status":201}
      * @example {"writer":"update","status":200}
      */
-    public function testPausedSourceSweepCurrentlySerializesDraftInsert(
+    public function testPausedSourceSweepCurrentlySucceedsForDraftInsert(
         ConcurrencyTester $I,
         \Codeception\Example $example
     )
@@ -25,7 +25,7 @@ class Api116B3c3eFacultyInsertRaceCest extends Api116B1ConcurrencyCase
         $this->assertSourceSweepRace($example['writer'], (int)$example['status']);
     }
 
-    public function testPausedSourceSweepCurrentlySerializesSubmitComplete(ConcurrencyTester $I)
+    public function testPausedSourceSweepCurrentlySucceedsForSubmitComplete(ConcurrencyTester $I)
     {
         $this->assertSourceSweepRace('submit', 200);
     }
@@ -59,19 +59,13 @@ class Api116B3c3eFacultyInsertRaceCest extends Api116B1ConcurrencyCase
         $this->assertPause($sweepPause, 'source_sweep', '/submission_reuse_resources item .*FOR UPDATE/i');
 
         $this->startOperation('writer', $writerRequest['operation'], $writerRequest['payload']);
-        list(, $writerEvent) = $this->supervisor->nextAny(['writer']);
-        $sourceLockReached = $writerEvent['phase'] === 'locked';
-        if ($sourceLockReached) {
-            $this->assertSourceShareLockPause($writerEvent);
-            $this->supervisor->release('writer', 'locked', 1);
-            $this->awaitWaiting('writer', '/FROM `?resources`? WHERE `?resource_id`? = .*LOCK IN SHARE MODE/i', 1000);
-        } else {
-            Assert::assertSame('result', $writerEvent['phase'], json_encode($writerEvent));
-        }
+        $waitPattern = $writer === 'update'
+            ? '/^SELECT \* FROM `?faculty_submissions`? WHERE `?submission_id`? = .*FOR UPDATE/i'
+            : '/^INSERT INTO `?faculty_submissions`?/i';
+        $this->awaitWaiting('writer', $waitPattern, 1000);
         $this->supervisor->release('sweep', 'locked', 1);
 
-        $initialFrames = $sourceLockReached ? [] : ['writer' => $writerEvent];
-        $frames = $this->finishWorkers(['sweep', 'writer'], $initialFrames);
+        $frames = $this->finishWorkers(['sweep', 'writer']);
         $sweep = $frames['sweep']['result'];
         $writerResult = $frames['writer']['result'];
         Assert::assertSame([0, 0], [$sweep['level_before'], $sweep['level_after']]);
@@ -93,10 +87,11 @@ class Api116B3c3eFacultyInsertRaceCest extends Api116B1ConcurrencyCase
             $frames['writer']['queries'],
             '/^INSERT INTO `?submission_new_resources`?/i'
         ));
-        Assert::assertCount($sourceLockReached ? 1 : 0, $this->queriesMatching(
+        Assert::assertCount(1, $this->queriesMatching(
             $frames['writer']['queries'],
             '/FROM `?resources`? WHERE `?resource_id`? = .*LOCK IN SHARE MODE/i'
         ));
+        Assert::assertCount(1, $this->queriesMatching($frames['writer']['queries'], $waitPattern));
         $this->assertInsertedReuse($writerResult, $source['resource_id'], $expectedStatus);
     }
 
@@ -207,12 +202,9 @@ class Api116B3c3eFacultyInsertRaceCest extends Api116B1ConcurrencyCase
         );
     }
 
-    private function finishWorkers(array $labels, array $frames = [])
+    private function finishWorkers(array $labels)
     {
-        foreach ($frames as $frame) {
-            Assert::assertSame('result', $frame['phase']);
-            Assert::assertTrue($frame['ok'], json_encode($frame));
-        }
+        $frames = [];
         while (count($frames) < count($labels)) {
             $active = array_values(array_diff($labels, array_keys($frames)));
             list($label, $frame) = $this->supervisor->nextAny($active);
