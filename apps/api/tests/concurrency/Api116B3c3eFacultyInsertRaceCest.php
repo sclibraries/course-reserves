@@ -62,19 +62,15 @@ class Api116B3c3eFacultyInsertRaceCest extends Api116B1ConcurrencyCase
         $submissionPattern = $writer === 'update'
             ? '/^SELECT \* FROM `?faculty_submissions`? WHERE `?submission_id`? = .*FOR UPDATE/i'
             : '/^INSERT INTO `?faculty_submissions`?/i';
-        if ($writer === 'update') {
-            // updateDraft locks its existing parent before it replaces items.
-            $this->awaitWaiting('writer', $submissionPattern, 1000);
-        } else {
-            // Create and submit insert the parent, then snapshot the source before inserting the item.
+        // The sweep's faculty_submissions locks block every writer at its parent statement first.
+        $this->awaitWaiting('writer', $submissionPattern, 1000);
+        $this->supervisor->release('sweep', 'locked', 1);
+        if ($writer !== 'update') {
+            // Create and submit then snapshot the source before inserting the item.
             $sourceLockPause = $this->supervisor->awaitPhase('writer', 'locked', 1);
             $this->assertSourceShareLockPause($sourceLockPause);
             $this->supervisor->release('writer', 'locked', 1);
-            $this->awaitWaiting(
-                'writer', '/FROM `?resources`? WHERE `?resource_id`? = .*LOCK IN SHARE MODE/i', 1000
-            );
         }
-        $this->supervisor->release('sweep', 'locked', 1);
 
         $frames = $this->finishWorkers(['sweep', 'writer']);
         $sweep = $frames['sweep']['result'];
