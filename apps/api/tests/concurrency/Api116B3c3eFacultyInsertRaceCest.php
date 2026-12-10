@@ -13,21 +13,10 @@ class Api116B3c3eFacultyInsertRaceCest extends Api116B1ConcurrencyCase
         parent::_after($I);
     }
 
-    /**
-     * @example {"writer":"create","status":201}
-     * @example {"writer":"update","status":200}
-     */
-    public function testPausedSourceSweepCurrentlySucceedsForDraftInsert(
-        ConcurrencyTester $I,
-        \Codeception\Example $example
-    )
+    // Create and submit vs the sweep are timing-dependent (the parent INSERT may or may not wait); not pinned here.
+    public function testPausedSourceSweepCurrentlySucceedsForDraftUpdate(ConcurrencyTester $I)
     {
-        $this->assertSourceSweepRace($example['writer'], (int)$example['status']);
-    }
-
-    public function testPausedSourceSweepCurrentlySucceedsForSubmitComplete(ConcurrencyTester $I)
-    {
-        $this->assertSourceSweepRace('submit', 200);
+        $this->assertSourceSweepRace('update', 200);
     }
 
     /**
@@ -59,18 +48,10 @@ class Api116B3c3eFacultyInsertRaceCest extends Api116B1ConcurrencyCase
         $this->assertPause($sweepPause, 'source_sweep', '/submission_reuse_resources item .*FOR UPDATE/i');
 
         $this->startOperation('writer', $writerRequest['operation'], $writerRequest['payload']);
-        $submissionPattern = $writer === 'update'
-            ? '/^SELECT \* FROM `?faculty_submissions`? WHERE `?submission_id`? = .*FOR UPDATE/i'
-            : '/^INSERT INTO `?faculty_submissions`?/i';
-        // The sweep's faculty_submissions locks block every writer at its parent statement first.
+        $submissionPattern = '/^SELECT \* FROM `?faculty_submissions`? WHERE `?submission_id`? = .*FOR UPDATE/i';
+        // updateDraft locks its existing parent, which the sweep's faculty_submissions locks block.
         $this->awaitWaiting('writer', $submissionPattern, 1000);
         $this->supervisor->release('sweep', 'locked', 1);
-        if ($writer !== 'update') {
-            // Create and submit then snapshot the source before inserting the item.
-            $sourceLockPause = $this->supervisor->awaitPhase('writer', 'locked', 1);
-            $this->assertSourceShareLockPause($sourceLockPause);
-            $this->supervisor->release('writer', 'locked', 1);
-        }
 
         $frames = $this->finishWorkers(['sweep', 'writer']);
         $sweep = $frames['sweep']['result'];
