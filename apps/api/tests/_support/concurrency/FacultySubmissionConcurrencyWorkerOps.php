@@ -15,10 +15,15 @@ class FacultySubmissionConcurrencyCommand extends PublicationDestinationConcurre
 
     protected function queryInternal($method, $fetchMode = null)
     {
+        $sql = $this->getRawSql();
         if (self::$observer !== null) {
-            call_user_func(self::$observer, $this->getRawSql());
+            call_user_func(self::$observer, $sql, 'before');
         }
-        return parent::queryInternal($method, $fetchMode);
+        $result = parent::queryInternal($method, $fetchMode);
+        if (self::$observer !== null) {
+            call_user_func(self::$observer, $sql, 'after');
+        }
+        return $result;
     }
 }
 
@@ -27,6 +32,7 @@ class FacultySubmissionConcurrencyWorkerOps
     private static $request;
     private static $probe;
     private static $sourceShareLockPaused = false;
+    private static $courseDiscoveryPaused = false;
 
     public static function commandClass($operation)
     {
@@ -52,9 +58,10 @@ class FacultySubmissionConcurrencyWorkerOps
         PublicationDestinationConcurrencyWorkerOps::assertFixtureManifest($request['manifest'] ?? [], $db);
         self::$request = $request;
         self::$sourceShareLockPaused = false;
+        self::$courseDiscoveryPaused = false;
         self::$probe = new PublicationDestinationConcurrencyProbe($operation);
-        FacultySubmissionConcurrencyCommand::setObserver(function ($sql) {
-            self::observe($sql);
+        FacultySubmissionConcurrencyCommand::setObserver(function ($sql, $phase) {
+            self::observe($sql, $phase);
         });
         $levelBefore = self::level($db);
         try {
@@ -136,9 +143,21 @@ class FacultySubmissionConcurrencyWorkerOps
         )->queryScalar();
     }
 
-    private static function observe($sql)
+    private static function observe($sql, $phase)
     {
-        if (self::$request['op'] !== 'faculty_submission_resource_edit' && !self::$sourceShareLockPaused
+        if ($phase === 'after' && !self::$courseDiscoveryPaused
+            && !empty(self::$request['pause_course_discovery'])
+            && preg_match('/^SELECT \* FROM `?faculty_submissions`? WHERE `?shibboleth_user_id`? = .*$/i', $sql)
+            && stripos($sql, 'FOR UPDATE') === false
+        ) {
+            self::$courseDiscoveryPaused = true;
+            self::$probe->checkpoint('discovered', 1, [
+                'pause_point' => 'course_submission_discovery',
+                'sql' => $sql,
+            ]);
+        }
+        if ($phase === 'before' && self::$request['op'] !== 'faculty_submission_resource_edit'
+            && (self::$request['pause_source_share_lock'] ?? true) && !self::$sourceShareLockPaused
             && preg_match('/FROM `?resources`? WHERE `?resource_id`? = .*LOCK IN SHARE MODE/i', $sql)) {
             self::$sourceShareLockPaused = true;
             self::$probe->checkpoint('locked', 1, [

@@ -156,7 +156,7 @@ class SubmissionOwnershipPolicy
     /**
      * Check whether an actor can read or edit a submission as owner, staff, proxy, or co-instructor.
      */
-    public function canAccess($submission, array $actor, $requireEdit = false)
+    public function canAccess($submission, array $actor, $requireEdit = false, $currentRead = false)
     {
         if ($submission->shibboleth_user_id === $actor['user_id']) {
             return true;
@@ -166,9 +166,9 @@ class SubmissionOwnershipPolicy
             return true;
         }
 
-        $permission = $this->findPermission($submission->shibboleth_user_id, $actor['user_id']);
+        $permission = $this->findPermission($submission->shibboleth_user_id, $actor['user_id'], $currentRead);
         if ($permission && $permission->isActive(false) &&
-            $permission->canAccessCourse($submission->folio_course_listing_id, false) &&
+            $permission->canAccessCourse($submission->folio_course_listing_id, false, $currentRead) &&
             (!$requireEdit || $permission->canEdit(false))) {
             return true;
         }
