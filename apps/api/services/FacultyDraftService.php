@@ -59,15 +59,12 @@ class FacultyDraftService
                     ];
                 }
 
-                $submission = Transactional::run(function () use ($context, $data, $actor) {
-                    $submission = $this->contexts->newSubmission($context, FacultySubmission::STATUS_DRAFT);
-                    $submission->draft_version = 1;
-                    if (!$submission->save()) {
-                        throw new \RuntimeException('Failed to save draft: ' . json_encode($submission->errors));
-                    }
-                    $this->payloads->replace($submission->submission_id, $data, $actor);
-                    return $submission;
-                });
+                $submission = $this->contexts->newSubmission($context, FacultySubmission::STATUS_DRAFT);
+                $submission->draft_version = 1;
+                if (!$submission->save()) {
+                    throw new \RuntimeException('Failed to save draft: ' . json_encode($submission->errors));
+                }
+                $this->payloads->replace($submission->submission_id, $data, $actor);
                 return [
                     'status_code' => 201,
                     'body' => [
@@ -120,9 +117,10 @@ class FacultyDraftService
 
     public function updateDraft($submission, array $actor, array $data)
     {
+        $submissionId = (int)$submission->submission_id;
         try {
-            return Transactional::retrying(function ($transaction) use ($submission, $actor, $data) {
-                $submission = $this->writeLocks->lockByUuid($submission->submission_uuid);
+            return Transactional::retrying(function ($transaction) use ($submissionId, $actor, $data) {
+                $submission = $this->writeLocks->lockById($submissionId);
                 $this->assertDraftEditable($submission, $actor, true);
                 if (!isset($data['draft_version']) || !is_numeric($data['draft_version'])) {
                     $transaction->rollBack();

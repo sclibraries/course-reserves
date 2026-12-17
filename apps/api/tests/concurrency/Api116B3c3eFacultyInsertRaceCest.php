@@ -78,16 +78,16 @@ class Api116B3c3eFacultyInsertRaceCest extends Api116B1ConcurrencyCase
         $frames = $this->finishWorkers(['first', 'second']);
         $results = [$frames['first']['result'], $frames['second']['result']];
         $statuses = array_column($results, 'status');
-        foreach ($statuses as $status) {
-            Assert::assertContains($status, [200, 201]);
-        }
-        Assert::assertContains(201, $statuses);
+        sort($statuses, SORT_NUMERIC);
+        Assert::assertSame([200, 201], $statuses);
+        $existingResponses = array_values(array_filter($results, function ($result) {
+            return $result['status'] === 200;
+        }));
+        Assert::assertCount(1, $existingResponses);
+        Assert::assertTrue($existingResponses[0]['body']['existing'] ?? false);
         foreach ($results as $result) {
-            if ($result['status'] === 200) {
-                Assert::assertTrue($result['body']['existing'] ?? false);
-            }
+            Assert::assertNotEmpty($result['body']['submission_uuid']);
         }
-        Assert::assertSame($results[0]['submission_id'], $results[1]['submission_id']);
         Assert::assertSame(1, (int)\Yii::$app->db->createCommand(
             'SELECT COUNT(*) FROM faculty_submissions WHERE shibboleth_user_id = :owner '
             . 'AND course_code = :course AND term_code = :term AND section = :section',
@@ -98,5 +98,16 @@ class Api116B3c3eFacultyInsertRaceCest extends Api116B1ConcurrencyCase
                 ':section' => $data['courseInfo']['section'],
             ]
         )->queryScalar());
+        $storedUuid = \Yii::$app->db->createCommand(
+            'SELECT submission_uuid FROM faculty_submissions WHERE shibboleth_user_id = :owner '
+            . 'AND course_code = :course AND term_code = :term AND section = :section',
+            [
+                ':owner' => $ownerId,
+                ':course' => $data['courseInfo']['courseCode'],
+                ':term' => $data['courseInfo']['term'],
+                ':section' => $data['courseInfo']['section'],
+            ]
+        )->queryScalar();
+        Assert::assertSame([$storedUuid, $storedUuid], array_column(array_column($results, 'body'), 'submission_uuid'));
     }
 }

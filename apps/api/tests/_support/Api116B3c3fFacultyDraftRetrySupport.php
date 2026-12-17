@@ -4,59 +4,53 @@ use app\models\FacultySubmission;
 use app\services\SubmissionPayloadService;
 use PHPUnit\Framework\Assert;
 
-require_once __DIR__ . '/../../services/SubmissionPayloadService.php';
+require_once __DIR__ . '/Api116B3c3fRetryHelpers.php';
 
-class Api116B3c3fFaultingPayloadService extends SubmissionPayloadService
+trait Api116B3c3fRetryLifecycle
 {
-    public $calls = 0;
-    private $failureFactory;
-    private $throwAttempts;
+    private $restoreConnection;
+    private $originalLogger;
+    private $logger;
+    private $originalCommandClass;
+    private $fixture;
+    private $ownerIds = [];
+    private $submissionUuids = [];
 
-    public function __construct(callable $failureFactory, $throwAttempts = 3)
+    public function _before(FunctionalTester $I)
     {
-        $this->failureFactory = $failureFactory;
-        $this->throwAttempts = $throwAttempts;
+        $this->restoreConnection = Api116B1CommittedConnection::swap();
+        parent::_before($I);
+        $this->originalLogger = \Yii::getLogger();
+        $this->logger = new \yii\log\Logger();
+        $this->logger->flushInterval = 0;
+        \Yii::setLogger($this->logger);
+        $this->fixture = new Api116AFixture('test-api116b3c3f-' . substr(md5(uniqid('', true)), 0, 8) . '-');
+        $this->originalCommandClass = \Yii::$app->db->commandClass;
     }
 
-    public function replace($submissionId, array $payload, array $actor, bool $currentReads = false)
-    {
-        parent::replace($submissionId, $payload, $actor, $currentReads);
-        $this->calls++;
-        if ($this->calls <= $this->throwAttempts) {
-            throw call_user_func($this->failureFactory);
-        }
-    }
-}
-
-class Api116B3fRecordingCommand extends \yii\db\Command
-{
-    private static $queries = [];
-
-    public static function resetQueries()
-    {
-        self::$queries = [];
-    }
-
-    public static function queries()
-    {
-        return self::$queries;
-    }
-
-    public function execute()
+    public function _after(FunctionalTester $I)
     {
         try {
-            return parent::execute();
+            \Yii::$app->db->commandClass = $this->originalCommandClass;
+            Api116B3fRecordingCommand::setQueryObserver(null);
+            foreach (array_unique($this->submissionUuids) as $uuid) {
+                TestSubmissionFixture::delete($uuid);
+            }
+            foreach (array_unique($this->ownerIds) as $ownerId) {
+                $this->deleteOwnerSubmissions($ownerId);
+            }
         } finally {
-            self::$queries[] = $this->getRawSql();
-        }
-    }
-
-    protected function queryInternal($method, $fetchMode = null)
-    {
-        try {
-            return parent::queryInternal($method, $fetchMode);
-        } finally {
-            self::$queries[] = $this->getRawSql();
+            try {
+                $this->fixture->cleanup();
+            } finally {
+                try {
+                    \Yii::setLogger($this->originalLogger);
+                } finally {
+                    if ($this->restoreConnection) {
+                        call_user_func($this->restoreConnection);
+                    }
+                }
+            }
         }
     }
 }
@@ -102,6 +96,7 @@ trait Api116B3c3fFacultyDraftRetrySupport
             'course_title' => $data['courseInfo']['courseTitle'],
             'status' => FacultySubmission::STATUS_DRAFT,
             'draft_version' => 1,
+            'link_state' => $offeringId === null ? 'needs_linking' : 'linked',
             'offering_id' => $offeringId,
         ]);
         (new SubmissionPayloadService())->replace($submissionId, $data, ['user_id' => $ownerId]);
@@ -121,7 +116,8 @@ trait Api116B3c3fFacultyDraftRetrySupport
         $db = \Yii::$app->db;
         return [
             'submission' => $db->createCommand(
-                'SELECT status, draft_version, course_title, submission_notes, submitted_at, updated_at '
+                'SELECT submission_uuid, status, draft_version, course_title, '
+                . 'submission_notes, submitted_at, updated_at '
                 . 'FROM faculty_submissions WHERE submission_id = :id', [':id' => $submissionId]
             )->queryOne(),
             'metadata' => $db->createCommand(
@@ -227,5 +223,32 @@ trait Api116B3c3fFacultyDraftRetrySupport
             }
         }
         return null;
+    }
+
+    private function queryIndexes(array $queries, $pattern)
+    {
+        $indexes = [];
+        foreach ($queries as $index => $query) {
+            if (preg_match($pattern, $query)) {
+                $indexes[] = $index;
+            }
+        }
+        return $indexes;
+    }
+
+    private function tokenFor($username, $role)
+    {
+        $now = time();
+        return \Firebase\JWT\JWT::encode([
+            'iat' => $now - 1,
+            'exp' => $now + 3600,
+            'username' => $username,
+            'role' => $role,
+            'id' => $username,
+            'full_name' => 'Synthetic API-116B3c3f User',
+            'email' => $username . '@example.test',
+            'institution' => 'SM',
+            'internal_id' => '999000116',
+        ], getenv('JWT_SECRET_KEY'), 'HS256');
     }
 }

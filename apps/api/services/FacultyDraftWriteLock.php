@@ -33,40 +33,36 @@ class FacultyDraftWriteLock
             return null;
         }
 
-        $offeringId = PublicationDestinationLock::positiveId($discovered->offering_id);
-        if ($offeringId !== null) {
-            $this->destinations->lock(['offering_ids' => [$offeringId]]);
-        }
-        $submission = $this->submissions->lockSubmission($discovered->submission_id);
-        if (!$submission
-            || PublicationDestinationLock::positiveId($submission->offering_id) !== $offeringId
-            || $submission->status !== $discovered->status
-            || (int)$submission->draft_version !== (int)$discovered->draft_version
-        ) {
-            throw new ItemAssociationChanged('The submission changed during faculty write discovery.');
-        }
-
-        return $submission;
+        return $this->lockDiscoveredRow($discovered);
     }
 
-    /** Finds a draft by UUID, then locks its offering and current submission row. */
-    public function lockByUuid($uuid)
+    /** Finds a draft by its requested route ID, then locks its offering and current row. */
+    public function lockById($submissionId)
     {
-        $discovered = FacultySubmission::find()->where(['submission_uuid' => $uuid])->one();
+        $discovered = FacultySubmission::findOne((int)$submissionId);
         if (!$discovered) {
             throw new NotFoundHttpException('Submission not found');
         }
 
+        return $this->lockDiscoveredRow($discovered, true);
+    }
+
+    /** Locks a discovered parent after its offering and verifies the complete discovery snapshot. */
+    private function lockDiscoveredRow(FacultySubmission $discovered, $missingIsNotFound = false)
+    {
         $offeringId = PublicationDestinationLock::positiveId($discovered->offering_id);
         if ($offeringId !== null) {
             $this->destinations->lock(['offering_ids' => [$offeringId]]);
         }
         $submission = $this->submissions->lockSubmission($discovered->submission_id);
         if (!$submission) {
-            throw new NotFoundHttpException('Submission not found');
+            if ($missingIsNotFound) {
+                throw new NotFoundHttpException('Submission not found');
+            }
+            throw new ItemAssociationChanged('The submission changed during faculty write discovery.');
         }
-        if (PublicationDestinationLock::positiveId($submission->offering_id) !== $offeringId) {
-            throw new ItemAssociationChanged('The submission offering changed during draft update.');
+        if ($submission->getAttributes() !== $discovered->getAttributes()) {
+            throw new ItemAssociationChanged('The submission changed during faculty write discovery.');
         }
 
         return $submission;

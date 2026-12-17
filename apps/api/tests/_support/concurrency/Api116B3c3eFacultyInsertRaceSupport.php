@@ -26,6 +26,21 @@ trait Api116B3c3eFacultyInsertRaceSupport
         Assert::assertSame([0, 0], [$sweep['level_before'], $sweep['level_after']]);
         Assert::assertSame($expectedStatus, $writerResult['status'], json_encode($writerResult));
         Assert::assertSame([0, 0], [$writerResult['level_before'], $writerResult['level_after']]);
+        if ($writer === 'update') {
+            $sweepQueries = $frames['sweep']['queries'];
+            Assert::assertNotEmpty($this->queriesMatching(
+                $sweepQueries,
+                '/FROM `?faculty_submissions`? s STRAIGHT_JOIN `?submission_new_resources`? item .*FOR UPDATE/i'
+            ), 'The sweep must scan new items while holding the parent rows.');
+            Assert::assertNotEmpty($this->queriesMatching(
+                $sweepQueries,
+                '/FROM `?faculty_submissions`? s STRAIGHT_JOIN `?submission_reuse_resources`? item .*FOR UPDATE/i'
+            ), 'The sweep must scan reused items while holding the parent rows.');
+            Assert::assertCount(1, $this->queriesMatching(
+                $sweepQueries,
+                '/SELECT \* FROM `?resources`? WHERE `?resource_id`? = .*FOR UPDATE/i'
+            ), 'The sweep must lock the source resource.');
+        }
         $this->assertInsertedReuse($writerResult, $source['resource_id'], $expectedStatus);
     }
 
@@ -138,10 +153,19 @@ trait Api116B3c3eFacultyInsertRaceSupport
         ];
         if ($unlinked) {
             $changes['offering_id'] = null;
+            $changes['link_state'] = 'needs_linking';
         }
         $db->createCommand()->update('faculty_submissions', $changes, [
             'submission_id' => $draft['submission_id'],
         ])->execute();
+        if ($unlinked) {
+            $link = $db->createCommand(
+                'SELECT offering_id, link_state FROM faculty_submissions WHERE submission_id = :id',
+                [':id' => $draft['submission_id']]
+            )->queryOne();
+            Assert::assertNull($link['offering_id']);
+            Assert::assertNotSame('linked', $link['link_state']);
+        }
         $db->createCommand()->update('submission_new_resources', [
             'submission_id' => $holder['submission_id'],
         ], ['id' => $draft['id']])->execute();
@@ -197,6 +221,8 @@ trait Api116B3c3eFacultyInsertRaceSupport
     {
         $pattern = '/^(?:SELECT `?offering_id`? FROM `?course_offerings`?.*FOR UPDATE'
             . '|SELECT \* FROM `?faculty_submissions`?.*FOR UPDATE'
+            . '|SELECT \* FROM `?faculty_submissions`? WHERE .*shibboleth_user_id.*'
+            . '(?:its_course_id|term_code|course_code)'
             . '|INSERT INTO `?faculty_submissions`'
             . '|SELECT \* FROM `?resources`?.*LOCK IN SHARE MODE'
             . '|INSERT INTO `?submission_new_resources`)/i';
