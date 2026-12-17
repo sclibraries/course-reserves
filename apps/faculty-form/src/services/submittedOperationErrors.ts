@@ -14,11 +14,12 @@ const GENERIC_ERROR: SubmittedOperationErrorRule = {
   message: "Couldn't save submitted changes. Your local work is still here.",
 };
 const RECOVERY_FAILURE_MESSAGE = "Couldn't restore changes after the submission changed. Your local work is still here.";
+export const SUBMITTED_SAVE_CONTENTION_MESSAGE = 'Items kept changing. Your changes are still here; try saving again.';
 
 const ERROR_RULES: Record<string, SubmittedOperationErrorRule> = {
   '409:item_locked': { action: 'recover', message: 'Some item changes conflict with updates made by library staff.' },
   '409:order_stale': { action: 'recover', message: 'The submission order changed while you were editing.' },
-  '409:save_contention': { action: 'keep', message: 'Items kept changing. Your changes are still here; try saving again.' },
+  '409:save_contention': { action: 'keep', message: SUBMITTED_SAVE_CONTENTION_MESSAGE },
   '409:folder_ambiguous': { action: 'folder-name', message: AMBIGUOUS_FOLDER_ERROR },
   '409:folder_name_shared': { action: 'folder-name', message: "This folder can't be renamed or deleted because its name is shared. To change it, send a message." },
   '422:folder_name_taken': { action: 'folder-name', message: 'A folder already uses that name. Choose another folder name.' },

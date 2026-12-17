@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CourseItem, CourseReserve } from '@/store/reserve/types';
 import { adoptSubmittedServerReserve } from '@/store/reserve/submittedEditSession';
+import { SUBMITTED_SAVE_CONTENTION_MESSAGE } from '@/services/submittedOperationErrors';
 
 vi.mock('@/services/submittedOperationSave', () => ({ saveSubmittedOperations: vi.fn() }));
 
@@ -126,10 +127,11 @@ describe('createSubmissionHandlers', () => {
   });
 
   it.each([
-    [422, 'roster_course_required', { error_code: 'roster_course_required' }, "This course isn't on your teaching roster for that term - contact the library"],
-    [403, 'roster_course_not_found', { error_code: 'roster_course_not_found' }, "This course isn't on your teaching roster for that term - contact the library"],
-    [422, 'folder_name_taken', { error_code: 'folder_name_taken', folder_name: 'Week 1' }, 'Two folders are named "Week 1". Rename one to save.'],
-  ])('shows guidance for %s %s responses', async (status, errorCode, body, expectedMessage) => {
+    [422, 'roster_course_required', { error_code: 'roster_course_required' }, "This course isn't on your teaching roster for that term - contact the library", undefined],
+    [403, 'roster_course_not_found', { error_code: 'roster_course_not_found' }, "This course isn't on your teaching roster for that term - contact the library", undefined],
+    [422, 'folder_name_taken', { error_code: 'folder_name_taken', folder_name: 'Week 1' }, 'Two folders are named "Week 1". Rename one to save.', undefined],
+    [409, 'save_contention', { error_code: 'save_contention', reference: 'CNT-409' }, SUBMITTED_SAVE_CONTENTION_MESSAGE, 'CNT-409'],
+  ])('shows guidance for %s %s responses', async (status, errorCode, body, expectedMessage, expectedReference) => {
     const { createSubmissionHandlers } = await import('./submissionHandlers');
     const { notify } = await import('@/services/notify');
     const reserve = buildReserve();
@@ -150,7 +152,7 @@ describe('createSubmissionHandlers', () => {
     await vi.waitFor(() => {
       expect(notify.error).toHaveBeenCalledWith(
         expectedMessage,
-        { reference: undefined }
+        { reference: expectedReference }
       );
     });
   });

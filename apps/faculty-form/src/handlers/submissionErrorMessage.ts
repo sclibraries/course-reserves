@@ -1,5 +1,6 @@
 import { getSafeErrorFeedback } from '@/services/notify';
 import { getFolderNameTakenMessage } from '@/services/api/facultyDraftApi';
+import { SUBMITTED_SAVE_CONTENTION_MESSAGE } from '@/services/submittedOperationErrors';
 
 const ROSTER_COURSE_ERROR_MESSAGE = "This course isn't on your teaching roster for that term - contact the library";
 
@@ -27,7 +28,11 @@ export const getSubmissionErrorMessage = async (response: Response): Promise<Sub
 
   const folderNameMessage = getFolderNameTakenMessage(body);
   const isRosterError = body.error_code === 'roster_course_required' || body.error_code === 'roster_course_not_found';
-  const message = folderNameMessage || (isRosterError ? ROSTER_COURSE_ERROR_MESSAGE : "Couldn't submit this reserve request");
+  const isSaveContention = response.status === 409 && body.error_code === 'save_contention';
+  let message = "Couldn't submit this reserve request";
+  if (folderNameMessage) message = folderNameMessage;
+  else if (isRosterError) message = ROSTER_COURSE_ERROR_MESSAGE;
+  else if (isSaveContention) message = SUBMITTED_SAVE_CONTENTION_MESSAGE;
   const feedback = getSafeErrorFeedback({ response: { data: body } }, message);
   return new SubmissionResponseError(feedback.message, feedback.reference);
 };

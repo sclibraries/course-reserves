@@ -13,6 +13,8 @@ import { getSubmissionErrorMessage, SubmissionResponseError } from "./submission
 import { buildSubmissionPayload } from './submissionPayload';
 import { useReserveStore } from '@/store/useReserveStore';
 import { shouldSubmitAsDraft } from './shouldSubmitAsDraft';
+import { isSaveContention } from '@/services/api/facultyDraftApi';
+import { SUBMITTED_SAVE_CONTENTION_MESSAGE } from '@/services/submittedOperationErrors';
 
 type MixedContentItem = { 
   type: 'folder' | 'item'; 
@@ -72,7 +74,15 @@ export const createSubmissionHandlers = (
       }
 
       if (draftActions && shouldSubmitAsDraft(reserve, draftActions.hasUnsavedChanges || false)) {
-        const submissionUuid = await draftActions.submitDraft(emailConfirmation);
+        let submissionUuid: string | null;
+        try {
+          submissionUuid = await draftActions.submitDraft(emailConfirmation);
+        } catch (error) {
+          if (!isSaveContention(error)) throw error;
+          const feedback = getSafeErrorFeedback(error, SUBMITTED_SAVE_CONTENTION_MESSAGE);
+          notify.error(feedback.message, { reference: feedback.reference });
+          return { success: false, message: feedback.message };
+        }
         if (!submissionUuid) {
           const draftStore = useDraftStore.getState();
           const saveError = draftStore.getSaveError(reserve.id);

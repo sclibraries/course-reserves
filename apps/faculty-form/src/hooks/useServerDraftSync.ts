@@ -3,10 +3,13 @@ import type { CourseReserve } from '@/store/courseReservesStore';
 import { useDraftStore } from '@/store/draftStore';
 import { useReserveStore } from '@/store/useReserveStore';
 import { buildSubmissionPayload } from '@/handlers/submissionPayload';
+import { getSafeErrorFeedback, notify } from '@/services/notify';
+import { SUBMITTED_SAVE_CONTENTION_MESSAGE } from '@/services/submittedOperationErrors';
 import {
   getDraft,
   getFolderNameTakenMessage,
   isDraftConflict,
+  isSaveContention,
   isRetryableSaveError,
   syncDraft,
   submitDraft as submitServerDraft,
@@ -14,6 +17,7 @@ import {
 } from '@/services/api/facultyDraftApi';
 
 export type DraftSaveStatus = 'idle' | 'saving' | 'saved' | 'retrying' | 'conflict' | 'error';
+const MAX_SAVE_CONTENTION_RETRIES = 3;
 
 interface ServerDraftSyncConfig {
   autoSaveDelay?: number;
@@ -35,6 +39,7 @@ export function useServerDraftSync(
   const revisionRef = useRef(0);
   const savedRevisionRef = useRef(0);
   const retryCountRef = useRef(0);
+  const contentionRetryCountRef = useRef(0);
   const [saveStatus, setSaveStatus] = useState<DraftSaveStatus>(
     reserve?.status === 'draft' && reserve.draftVersion ? 'saved' : 'idle',
   );
@@ -79,6 +84,7 @@ export function useServerDraftSync(
     const request = (async () => {
       try {
         const response = await syncDraft(current, buildSubmissionPayload(current, false));
+        contentionRetryCountRef.current = 0;
         if (response.existing) {
           updateDraftIdentity(reserveId, response.submission_uuid, response.draft_version);
           markConflict();
@@ -101,8 +107,28 @@ export function useServerDraftSync(
         return true;
       } catch (error) {
         console.error('Failed to save faculty draft:', error);
-        if (isDraftConflict(error)) { markConflict(); return false; }
+        if (isDraftConflict(error)) {
+          contentionRetryCountRef.current = 0;
+          markConflict();
+          return false;
+        }
         const errorData = (error as { response?: { data?: unknown } })?.response?.data;
+        const saveContention = isSaveContention(error);
+        if (saveContention) {
+          if (contentionRetryCountRef.current >= MAX_SAVE_CONTENTION_RETRIES) {
+            clearTimer();
+            setSaveStatus('error');
+            draftStore.setSavingStatus(reserveId, 'error');
+            const feedback = getSafeErrorFeedback(error, SUBMITTED_SAVE_CONTENTION_MESSAGE);
+            draftStore.setSaveError(reserveId, feedback.message);
+            notify.error(feedback.message, { reference: feedback.reference });
+            return false;
+          }
+
+          contentionRetryCountRef.current += 1;
+        } else {
+          contentionRetryCountRef.current = 0;
+        }
         const folderNameMessage = getFolderNameTakenMessage(errorData);
         if (folderNameMessage) {
           setSaveStatus('error');
@@ -111,7 +137,7 @@ export function useServerDraftSync(
           return false;
         }
 
-        if (!isRetryableSaveError(error)) {
+        if (!saveContention && !isRetryableSaveError(error)) {
           setSaveStatus('error');
           draftStore.setSavingStatus(reserveId, 'error');
           draftStore.setSaveError(reserveId, 'Not saved. Please contact the library if this continues.');
@@ -133,11 +159,13 @@ export function useServerDraftSync(
     })();
     inFlightPromiseRef.current = request;
     return request;
-  }, [autoSaveDelay, autoSaveEnabled, draftStore, markSaved, queueSave, reserveId]);
+  }, [autoSaveDelay, autoSaveEnabled, clearTimer, draftStore, markSaved, queueSave, reserveId]);
   performSaveRef.current = performSave;
 
   const saveDraft = useCallback(async (): Promise<boolean> => {
     clearTimer();
+    retryCountRef.current = 0;
+    contentionRetryCountRef.current = 0;
     const current = reserveRef.current;
     if (current?.submissionUuid && savedRevisionRef.current === revisionRef.current) return true;
     if (!current?.submissionUuid && savedRevisionRef.current === revisionRef.current) return false;
@@ -148,6 +176,7 @@ export function useServerDraftSync(
     if (!reserveId || !autoSaveEnabled || reserveRef.current?.status !== 'draft' || conflictRef.current) return;
     revisionRef.current += 1;
     retryCountRef.current = 0;
+    contentionRetryCountRef.current = 0;
     draftStore.markAsChanged(reserveId);
     draftStore.clearSaveError(reserveId);
     setSaveStatus('idle');

@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   getDraft: vi.fn(),
   submitDraft: vi.fn(),
 }));
+const toast = vi.hoisted(() => ({ error: vi.fn() }));
 
 vi.mock('@/services/api/facultyDraftApi', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/api/facultyDraftApi')>(),
@@ -16,6 +17,11 @@ vi.mock('@/services/api/facultyDraftApi', async (importOriginal) => ({
   getDraft: api.getDraft,
   submitDraft: api.submitDraft,
 }));
+
+vi.mock('@/services/notify', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/services/notify')>();
+  return { ...actual, notify: { ...actual.notify, error: toast.error } };
+});
 
 vi.hoisted(() => {
   const values: Record<string, string> = {};
@@ -34,6 +40,7 @@ import { useServerDraftSync } from './useServerDraftSync';
 import { DraftConflictNotice } from '@/components/SubmissionEditor/DraftConflictNotice';
 import { useReserveStore } from '@/store/useReserveStore';
 import { useDraftStore } from '@/store/draftStore';
+import { SUBMITTED_SAVE_CONTENTION_MESSAGE } from '@/services/submittedOperationErrors';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -224,6 +231,68 @@ describe('useServerDraftSync', () => {
 
     expect(api.syncDraft).toHaveBeenCalledTimes(2);
     expect(sync?.saveStatus).toBe('saved');
+  });
+
+  it('retries save contention three times, preserves the draft, and resets after edits and manual saves', async () => {
+    const serverDraft = {
+      ...initialReserve,
+      submissionUuid: 'server-draft-1',
+      draftVersion: 7,
+      items: [{ id: 'item-1', title: 'Local edit', materialType: 'book' as const, status: 'draft' as const }],
+    };
+    act(() => useReserveStore.setState({ reserves: [serverDraft] }));
+    const contention = {
+      response: { status: 409, data: { error_code: 'save_contention', reference: 'CNT-409' } },
+    };
+    api.syncDraft
+      .mockRejectedValueOnce(contention)
+      .mockRejectedValueOnce(contention)
+      .mockRejectedValueOnce(contention)
+      .mockRejectedValueOnce(contention)
+      .mockRejectedValueOnce(contention)
+      .mockRejectedValueOnce(contention)
+      .mockRejectedValueOnce(contention)
+      .mockRejectedValueOnce(contention)
+      .mockResolvedValueOnce({ submission_uuid: 'server-draft-1', status: 'draft', draft_version: 8 });
+
+    act(() => sync?.markChanged());
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+    expect(api.syncDraft).toHaveBeenCalledTimes(3);
+    expect(toast.error).not.toHaveBeenCalled();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(12000); });
+    expect(api.syncDraft).toHaveBeenCalledTimes(4);
+    expect(sync?.saveStatus).toBe('error');
+    expect(useDraftStore.getState().hasChanges(initialReserve.id)).toBe(true);
+    expect(useReserveStore.getState().getReserveById(initialReserve.id)).toMatchObject({
+      submissionUuid: 'server-draft-1', draftVersion: 7,
+    });
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(toast.error).toHaveBeenCalledWith(
+      SUBMITTED_SAVE_CONTENTION_MESSAGE,
+      { reference: 'CNT-409' },
+    );
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+    expect(api.syncDraft).toHaveBeenCalledTimes(4);
+
+    act(() => sync?.markChanged());
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(api.syncDraft).toHaveBeenCalledTimes(5);
+    await act(async () => { await sync?.saveDraft(); });
+    expect(api.syncDraft).toHaveBeenCalledTimes(6);
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(api.syncDraft).toHaveBeenCalledTimes(7);
+    await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+    expect(api.syncDraft).toHaveBeenCalledTimes(8);
+    await act(async () => { await vi.advanceTimersByTimeAsync(12000); });
+
+    expect(api.syncDraft).toHaveBeenCalledTimes(9);
+    expect(sync?.saveStatus).toBe('saved');
+    expect(useDraftStore.getState().hasChanges(initialReserve.id)).toBe(false);
+    expect(toast.error).toHaveBeenCalledTimes(1);
   });
 
   it('retries a server error', async () => {

@@ -79,6 +79,11 @@ export const isDraftConflict = (error: unknown): boolean => {
   return data?.error_code === 'draft_conflict';
 };
 
+export const isSaveContention = (error: unknown): boolean => {
+  const response = error as { response?: { status?: number; data?: { error_code?: string } } };
+  return response?.response?.status === 409 && response.response.data?.error_code === 'save_contention';
+};
+
 export const getFolderNameTakenMessage = (data: unknown): string | undefined => {
   const body = data as { error_code?: string; folder_name?: string };
   return body?.error_code === 'folder_name_taken' && typeof body.folder_name === 'string'

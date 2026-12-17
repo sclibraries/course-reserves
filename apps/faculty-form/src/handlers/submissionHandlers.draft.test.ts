@@ -4,10 +4,12 @@ import { useDraftStore } from '@/store/draftStore';
 
 const mocks = vi.hoisted(() => ({
   notify: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
-  getSafeErrorFeedback: vi.fn((_error: unknown, message: string) => ({ message })),
 }));
 
-vi.mock('@/services/notify', () => mocks);
+vi.mock('@/services/notify', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/services/notify')>(),
+  notify: mocks.notify,
+}));
 
 vi.hoisted(() => {
   const values: Record<string, string> = {};
@@ -23,6 +25,7 @@ vi.hoisted(() => {
 import { createSubmissionHandlers } from './submissionHandlers';
 import { shouldSubmitAsDraft } from './shouldSubmitAsDraft';
 import { notify } from '@/services/notify';
+import { SUBMITTED_SAVE_CONTENTION_MESSAGE } from '@/services/submittedOperationErrors';
 
 describe('submissionHandlers server draft submit', () => {
   beforeEach(() => {
@@ -134,7 +137,13 @@ describe('submissionHandlers server draft submit', () => {
     { description: 'without existing feedback', status: 'idle' as const, saveError: undefined, expectedMessage: "Couldn't submit this reserve request", toast: true },
     { description: 'after a conflict warning', status: 'error' as const, saveError: undefined, expectedMessage: 'This list was changed on another device', toast: false },
     { description: 'after a save error', status: 'error' as const, saveError: 'Not saved. Please contact the library if this continues.', expectedMessage: 'Not saved. Please contact the library if this continues.', toast: false },
-  ])('gives one visible result when draft submission returns null $description', async ({ status, saveError, expectedMessage, toast }) => {
+    {
+      description: 'after save contention', status: 'idle' as const, saveError: undefined,
+      expectedMessage: SUBMITTED_SAVE_CONTENTION_MESSAGE, toast: true,
+      error: { response: { status: 409, data: { error_code: 'save_contention', reference: 'CNT-409' } } },
+      reference: 'CNT-409',
+    },
+  ])('gives one visible result when draft submission returns null or contention $description', async ({ status, saveError, expectedMessage, toast, error, reference }) => {
     const reserve: CourseReserve = {
       id: 'reserve-local', courseCode: 'BIO 101', courseTitle: 'Synthetic Biology', section: '01',
       instructors: 'Test Faculty', term: '2027SP', status: 'draft',
@@ -144,6 +153,7 @@ describe('submissionHandlers server draft submit', () => {
     const submitDraft = vi.fn(async () => {
       if (status !== 'idle') useDraftStore.getState().setSavingStatus(reserve.id, status);
       if (saveError) useDraftStore.getState().setSaveError(reserve.id, saveError);
+      if (error) throw error;
       return null;
     });
     const navigate = vi.fn();
@@ -154,7 +164,8 @@ describe('submissionHandlers server draft submit', () => {
 
     await expect(handlers.confirmSubmit(false)).resolves.toEqual({ success: false, message: expectedMessage });
     expect(notify.error).toHaveBeenCalledTimes(toast ? 1 : 0);
-    if (toast) expect(notify.error).toHaveBeenCalledWith(expectedMessage);
+    if (toast && reference) expect(notify.error).toHaveBeenCalledWith(expectedMessage, { reference });
+    else if (toast) expect(notify.error).toHaveBeenCalledWith(expectedMessage);
     expect(navigate).not.toHaveBeenCalled();
   });
 });
