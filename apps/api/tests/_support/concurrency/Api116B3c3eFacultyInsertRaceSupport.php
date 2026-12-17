@@ -20,10 +20,9 @@ trait Api116B3c3eFacultyInsertRaceSupport
 
         $this->startOperation('writer', $writerRequest['operation'], $writerRequest['payload']);
         if ($writer === 'update') {
-            $submissionPattern = '/^SELECT \* FROM `?faculty_submissions`? WHERE `?submission_id`? = .*FOR UPDATE/i';
-            $this->awaitWaiting('writer', $submissionPattern, 1000);
+            $this->awaitWaiting('writer', '/^SELECT `?offering_id`? FROM `?course_offerings`?.*FOR UPDATE/i', 1000);
         } else {
-            $this->awaitWriterLockWait('writer', '/^INSERT INTO `?submission_new_resources`?/i');
+            $this->awaitWaiting('writer', '/^INSERT INTO `?submission_new_resources`?/i', 1000);
         }
         $this->supervisor->release('sweep', 'locked', 1);
 
@@ -58,7 +57,12 @@ trait Api116B3c3eFacultyInsertRaceSupport
     private function assertReverseResourceEditRace($writer, $expectedStatus)
     {
         $source = $this->sourceWithReusedItem('reverse-' . $writer);
-        $writerRequest = $this->writerRequest($writer, $source['resource_id'], 'reverse-' . $writer);
+        $writerRequest = $this->writerRequest(
+            $writer,
+            $source['resource_id'],
+            'reverse-' . $writer,
+            $writer === 'update'
+        );
         $this->startOperation('edit', 'faculty_submission_resource_edit', [
             'resource_id' => $source['resource_id'],
             'external_note' => 'Synthetic reverse-order source edit',
@@ -105,7 +109,7 @@ trait Api116B3c3eFacultyInsertRaceSupport
         return $source;
     }
 
-    private function writerRequest($writer, $sourceId, $suffix)
+    private function writerRequest($writer, $sourceId, $suffix, $unlinkedDraft = false)
     {
         $data = $this->writerData($suffix);
         $data['resources'] = [[
@@ -115,7 +119,7 @@ trait Api116B3c3eFacultyInsertRaceSupport
             'display_order' => 0,
         ]];
         if ($writer === 'update') {
-            $draft = $this->emptyDraft($suffix);
+            $draft = $this->emptyDraft($suffix, $unlinkedDraft);
             $this->ownerIds[] = $draft['owner_id'];
             $data['draft_version'] = 1;
             return [
@@ -148,15 +152,21 @@ trait Api116B3c3eFacultyInsertRaceSupport
         ];
     }
 
-    private function emptyDraft($suffix)
+    private function emptyDraft($suffix, $unlinked = false)
     {
         $draft = $this->item('empty-draft-' . $suffix);
         $holder = $this->item('empty-draft-holder-' . $suffix);
         $db = \Yii::$app->db;
-        $db->createCommand()->update('faculty_submissions', [
+        $changes = [
             'status' => 'draft',
             'draft_version' => 1,
-        ], ['submission_id' => $draft['submission_id']])->execute();
+        ];
+        if ($unlinked) {
+            $changes['offering_id'] = null;
+        }
+        $db->createCommand()->update('faculty_submissions', $changes, [
+            'submission_id' => $draft['submission_id'],
+        ])->execute();
         $db->createCommand()->update('submission_new_resources', [
             'submission_id' => $holder['submission_id'],
         ], ['id' => $draft['id']])->execute();
@@ -229,25 +239,6 @@ trait Api116B3c3eFacultyInsertRaceSupport
             }
         }
         return $indexes;
-    }
-
-    private function awaitWriterLockWait($label, $statementPattern)
-    {
-        $deadline = microtime(true) + 8.0;
-        while (microtime(true) <= $deadline) {
-            $thread = \Yii::$app->db->createCommand(
-                'SELECT trx_state, trx_query FROM information_schema.INNODB_TRX '
-                . 'WHERE trx_mysql_thread_id = :id',
-                [':id' => $this->connections[$label]]
-            )->queryOne();
-            if ($thread && $thread['trx_state'] === 'LOCK WAIT'
-                && preg_match($statementPattern, (string)$thread['trx_query'])
-            ) {
-                return;
-            }
-            $this->supervisor->assertSilent($label, 0.05);
-        }
-        Assert::fail($label . ' did not wait on the expected row insert: ' . json_encode($thread));
     }
 
     private function newOwnerId($suffix)

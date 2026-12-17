@@ -4,6 +4,8 @@ use app\models\FacultySubmission;
 use app\services\SubmissionPayloadService;
 use PHPUnit\Framework\Assert;
 
+require_once __DIR__ . '/../../services/SubmissionPayloadService.php';
+
 class Api116B3c3fFaultingPayloadService extends SubmissionPayloadService
 {
     public $calls = 0;

@@ -147,7 +147,8 @@ class FacultySubmissionConcurrencyWorkerOps
     {
         if ($phase === 'after' && !self::$courseDiscoveryPaused
             && !empty(self::$request['pause_course_discovery'])
-            && preg_match('/^SELECT \* FROM `?faculty_submissions`? WHERE `?shibboleth_user_id`? = .*$/i', $sql)
+            && preg_match('/^SELECT \* FROM `?faculty_submissions`?/i', $sql)
+            && stripos($sql, 'shibboleth_user_id') !== false
             && stripos($sql, 'FOR UPDATE') === false
         ) {
             self::$courseDiscoveryPaused = true;
