@@ -54,10 +54,12 @@ class Api116B3c3fFacultyDraftRetryCest extends BaseFunctionalCest
             try {
                 $this->fixture->cleanup();
             } finally {
-                \Yii::setLogger($this->originalLogger);
-                parent::_after($I);
-                if ($this->restoreConnection) {
-                    call_user_func($this->restoreConnection);
+                try {
+                    \Yii::setLogger($this->originalLogger);
+                } finally {
+                    if ($this->restoreConnection) {
+                        call_user_func($this->restoreConnection);
+                    }
                 }
             }
         }

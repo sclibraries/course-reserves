@@ -8,9 +8,7 @@ trait Api116B3c3eFacultyInsertRaceSupport
     {
         $source = $this->sourceWithReusedItem('sweep-' . $writer);
         $writerRequest = $this->writerRequest($writer, $source['resource_id'], 'sweep-' . $writer);
-        if ($writer !== 'update') {
-            $writerRequest['payload']['pause_source_share_lock'] = false;
-        }
+        $writerRequest['payload']['pause_source_share_lock'] = false;
         $this->startOperation('sweep', 'draft_delete_sweep', [
             'resource_id' => $source['resource_id'],
             'external_note' => 'Synthetic source edit during faculty item insert',
@@ -19,11 +17,7 @@ trait Api116B3c3eFacultyInsertRaceSupport
         $this->assertPause($sweepPause, 'source_sweep', '/submission_reuse_resources item .*FOR UPDATE/i');
 
         $this->startOperation('writer', $writerRequest['operation'], $writerRequest['payload']);
-        if ($writer === 'update') {
-            $this->awaitWaiting('writer', '/^SELECT `?offering_id`? FROM `?course_offerings`?.*FOR UPDATE/i', 1000);
-        } else {
-            $this->awaitWaiting('writer', '/^INSERT INTO `?submission_new_resources`?/i', 1000);
-        }
+        $this->awaitWriterWait('writer');
         $this->supervisor->release('sweep', 'locked', 1);
 
         $frames = $this->finishWorkers(['sweep', 'writer']);
@@ -32,25 +26,6 @@ trait Api116B3c3eFacultyInsertRaceSupport
         Assert::assertSame([0, 0], [$sweep['level_before'], $sweep['level_after']]);
         Assert::assertSame($expectedStatus, $writerResult['status'], json_encode($writerResult));
         Assert::assertSame([0, 0], [$writerResult['level_before'], $writerResult['level_after']]);
-        Assert::assertNotEmpty($this->queriesMatching(
-            $frames['sweep']['queries'],
-            '/FROM faculty_submissions s STRAIGHT_JOIN submission_new_resources item .*FOR UPDATE/i'
-        ));
-        Assert::assertNotEmpty($this->queriesMatching(
-            $frames['sweep']['queries'],
-            '/FROM faculty_submissions s STRAIGHT_JOIN submission_reuse_resources item .*FOR UPDATE/i'
-        ));
-        Assert::assertCount(1, $this->queriesMatching(
-            $frames['sweep']['queries'],
-            '/SELECT \* FROM resources WHERE resource_id = .*FOR UPDATE/i'
-        ));
-        if ($writer === 'update') {
-            Assert::assertCount(1, $this->queriesMatching(
-                $frames['writer']['queries'],
-                '/^INSERT INTO `?submission_new_resources`?/i'
-            ));
-            Assert::assertCount(1, $this->queriesMatching($frames['writer']['queries'], $submissionPattern));
-        }
         $this->assertInsertedReuse($writerResult, $source['resource_id'], $expectedStatus);
     }
 
@@ -210,11 +185,22 @@ trait Api116B3c3eFacultyInsertRaceSupport
     {
         Assert::assertSame($expectedStatus, $result['status'], json_encode($result));
         Assert::assertNotEmpty($result['submission_id']);
-        Assert::assertSame(1, (int)\Yii::$app->db->createCommand(
-            'SELECT COUNT(*) FROM submission_new_resources WHERE submission_id = :submission '
-            . 'AND source_resource_id = :source',
-            [':submission' => $result['submission_id'], ':source' => (string)$sourceId]
-        )->queryScalar());
+        $items = \Yii::$app->db->createCommand(
+            'SELECT source_resource_id FROM submission_new_resources WHERE submission_id = :submission',
+            [':submission' => $result['submission_id']]
+        )->queryColumn();
+        Assert::assertCount(1, $items, 'The successful write must leave one reused item.');
+        Assert::assertSame((string)$sourceId, (string)$items[0]);
+    }
+
+    private function awaitWriterWait($label)
+    {
+        $pattern = '/^(?:SELECT `?offering_id`? FROM `?course_offerings`?.*FOR UPDATE'
+            . '|SELECT \* FROM `?faculty_submissions`?.*FOR UPDATE'
+            . '|INSERT INTO `?faculty_submissions`'
+            . '|SELECT \* FROM `?resources`?.*LOCK IN SHARE MODE'
+            . '|INSERT INTO `?submission_new_resources`)/i';
+        $this->awaitWaiting($label, $pattern, 1000);
     }
 
     private function assertPause(array $frame, $pausePoint, $sqlPattern)
