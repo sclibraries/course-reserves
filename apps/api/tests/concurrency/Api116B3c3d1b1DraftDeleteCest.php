@@ -104,7 +104,7 @@ class Api116B3c3d1b1DraftDeleteCest extends Api116B1ConcurrencyCase
         Assert::assertSame((int)$this->otherOffering, $moved['result']['offering_id']);
         $this->api116B1AssertOutsideTransactions($deleted);
         Assert::assertSame(204, $deleted['result']['status']);
-        $attempts = $this->attemptQueries('delete', $deleted);
+        $attempts = $this->attemptsFromDiscovery($deleted['queries']);
         Assert::assertCount(2, $attempts);
         foreach ($attempts as $index => $queries) {
             $offeringLock = (string)$this->firstLockingStatement($queries);
@@ -342,4 +342,18 @@ class Api116B3c3d1b1DraftDeleteCest extends Api116B1ConcurrencyCase
         )->queryScalar();
     }
 
+    /** The delete worker reports no attempt_started; each attempt begins with its submission_uuid discovery. */
+    private function attemptsFromDiscovery(array $queries)
+    {
+        $attempts = [];
+        foreach ($queries as $sql) {
+            if (preg_match('/FROM\s+`?faculty_submissions`?\s+WHERE\s+`?submission_uuid`?\s*=/i', $sql)) {
+                $attempts[] = [];
+            }
+            if ($attempts) {
+                $attempts[count($attempts) - 1][] = $sql;
+            }
+        }
+        return $attempts;
+    }
 }

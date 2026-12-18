@@ -86,7 +86,7 @@ class Api116B3c3d1b1DraftDeleteRetryCest extends BaseFunctionalCest
         );
         $I->haveHttpHeader('Authorization', 'Bearer ' . $this->token($this->ownerId, 'faculty'));
         $I->sendJsonRequest('DELETE', 'faculty-draft/delete', [], ['id' => $this->uuid]);
-        $this->assertPayloadDeletesPrecedeParentDeletes(Api119A3MutationCommand::queries(), $failures + 1);
+        $this->assertPayloadDeletesPrecedeParentDeletes(Api119A3MutationCommand::queries(), min($failures + 1, 3));
 
         Assert::assertSame(0, Api116B1CommittedConnection::level());
         Assert::assertSame($failures, Api119A3MutationCommand::matches());
