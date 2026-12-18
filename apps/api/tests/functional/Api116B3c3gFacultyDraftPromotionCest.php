@@ -72,7 +72,7 @@ class Api116B3c3gFacultyDraftPromotionCest extends BaseFunctionalCest
 
     public function promotionRetriesAfterPublicationInsertDeadlockAndSavesLockedModel(FunctionalTester $I)
     {
-        $fixture = $this->draftFixture('retry-success', false);
+        $fixture = $this->draftFixture('retry-success', true);
         \Yii::$app->db->commandClass = Api116B3c3gPromotionFaultingCommand::class;
         Api116B3c3gPromotionFaultingCommand::arm(1);
         $this->submit($I, $fixture);
