@@ -6,6 +6,7 @@ use Yii;
 use app\components\Roles;
 use app\models\FacultySubmission;
 use yii\web\BadRequestHttpException;
+use yii\web\ForbiddenHttpException;
 
 /** Owns the faculty draft lifecycle and shared submit-complete promotion. */
 class FacultyDraftService

@@ -137,6 +137,18 @@ class Api116B3c3gFacultyDraftPromotionCest extends BaseFunctionalCest
         Assert::assertFalse(strpos(json_encode($body), 'submission_publication_state') !== false);
     }
 
+    public function staffSubmitOfDraftIsForbiddenAndChangesNothing(FunctionalTester $I)
+    {
+        $fixture = $this->draftFixture('staff-forbidden', true);
+        $before = $this->promotionSnapshot($fixture['submission_id']);
+        $this->submit($I, ['uuid' => $fixture['uuid'], 'actor' => [
+            'username' => 'test-api116b3c3g-staff', 'role' => 'staff', 'internal_id' => '',
+        ]]);
+
+        Assert::assertSame(403, \Yii::$app->response->statusCode, json_encode($I->grabJsonResponse()));
+        Assert::assertSame($before, $this->promotionSnapshot($fixture['submission_id']));
+    }
+
     private function draftFixture($suffix, $emailConfirmation)
     {
         $ownerId = 'test-api116b3c3g-' . $suffix . '-' . substr(md5(uniqid('', true)), 0, 8);
