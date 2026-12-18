@@ -34,6 +34,7 @@ class FacultyProxyPermission extends ActiveRecord
     const PERMISSION_FULL_ACCESS = 'full_access';
     const PERMISSION_VIEW_ONLY = 'view_only';
     const PERMISSION_SPECIFIC_COURSES = 'specific_courses';
+    private const UNSCOPED_PERMISSION_TYPES = [self::PERMISSION_FULL_ACCESS, self::PERMISSION_VIEW_ONLY];
     
     const STATUS_PENDING = 'pending';
     const STATUS_ACTIVE = 'active';
@@ -204,8 +205,7 @@ class FacultyProxyPermission extends ActiveRecord
         }
 
         if ($currentRead) {
-            if ($this->permission_type === self::PERMISSION_FULL_ACCESS
-                || $this->permission_type === self::PERMISSION_VIEW_ONLY) {
+            if (in_array($this->permission_type, self::UNSCOPED_PERMISSION_TYPES, true)) {
                 return true;
             }
             if ($this->permission_type !== self::PERMISSION_SPECIFIC_COURSES) {
@@ -238,7 +238,7 @@ class FacultyProxyPermission extends ActiveRecord
 
         return [
             'or',
-            [$permissionAlias . '.permission_type' => [self::PERMISSION_FULL_ACCESS, self::PERMISSION_VIEW_ONLY]],
+            [$permissionAlias . '.permission_type' => self::UNSCOPED_PERMISSION_TYPES],
             [
                 'and',
                 [$permissionAlias . '.permission_type' => self::PERMISSION_SPECIFIC_COURSES],

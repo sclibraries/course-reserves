@@ -174,6 +174,28 @@ class Api119A4ItemWriteLockCest extends BaseFunctionalCest
         }
     }
 
+    public function submissionLockBindsAnUnsignedBigintWithoutNarrowing(FunctionalTester $I)
+    {
+        $db = \Yii::$app->db;
+        $originalCommandClass = $db->commandClass;
+        $transaction = $db->beginTransaction();
+        try {
+            $db->commandClass = Api116B3c3d1b3CaptureCommand::class;
+            Api116B3c3d1b3CaptureCommand::$params = [];
+            try {
+                (new ItemWriteLock())->lockSubmission('9223372036854775808');
+                Assert::fail('The capture command must stop the query before database execution.');
+            } catch (Api116B3c3d1b3CapturedQuery $exception) {
+                Assert::assertSame('9223372036854775808', Api116B3c3d1b3CaptureCommand::$params[':id']);
+            }
+        } finally {
+            if ($transaction->isActive) {
+                $transaction->rollBack();
+            }
+            $db->commandClass = $originalCommandClass;
+        }
+    }
+
     private function materialType($label)
     {
         \Yii::$app->db->createCommand()->insert('material_types', ['name' => $this->prefix . $label])->execute();
@@ -191,5 +213,20 @@ class Api119A4ItemWriteLockCest extends BaseFunctionalCest
         $id = (int)\Yii::$app->db->getLastInsertID();
         $this->resourceIds[] = $id;
         return $id;
+    }
+}
+
+class Api116B3c3d1b3CapturedQuery extends \RuntimeException
+{
+}
+
+class Api116B3c3d1b3CaptureCommand extends \yii\db\Command
+{
+    public static $params = [];
+
+    protected function queryInternal($method, $fetchMode = null)
+    {
+        self::$params = $this->params;
+        throw new Api116B3c3d1b3CapturedQuery();
     }
 }

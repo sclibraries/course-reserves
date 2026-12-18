@@ -15,6 +15,7 @@ class Api116B3c3d1b1DraftDeleteRetryCest extends BaseFunctionalCest
     private $ownerId;
     private $uuid;
     private $submissionId;
+    private $item;
 
     public function _before(FunctionalTester $I)
     {
@@ -24,9 +25,9 @@ class Api116B3c3d1b1DraftDeleteRetryCest extends BaseFunctionalCest
         $this->fixture = new Api116AFixture($prefix);
         $this->ownerId = $prefix . 'faculty';
         $offeringId = $this->fixture->createOffering('draft-delete');
-        $item = $this->fixture->createItem('draft-delete', $offeringId);
-        $this->uuid = $item['uuid'];
-        $this->submissionId = (int)$item['submission_id'];
+        $this->item = $this->fixture->createItem('draft-delete', $offeringId);
+        $this->uuid = $this->item['uuid'];
+        $this->submissionId = (int)$this->item['submission_id'];
         \Yii::$app->db->createCommand()->update('faculty_submissions', [
             'status' => 'draft',
         ], ['submission_id' => $this->submissionId])->execute();
@@ -35,6 +36,19 @@ class Api116B3c3d1b1DraftDeleteRetryCest extends BaseFunctionalCest
             'faculty_notes' => 'Synthetic second draft child',
             'source_snapshot_json' => '{"title":"Synthetic second draft child"}',
             'item_status' => 'pending',
+        ])->execute();
+        \Yii::$app->db->createCommand()->insert('submission_metadata', [
+            'submission_id' => $this->submissionId,
+            'raw_payload' => '{"synthetic":"draft payload"}',
+        ])->execute();
+        \Yii::$app->db->createCommand()->insert('submission_folders', [
+            'submission_id' => $this->submissionId,
+            'folder_name' => 'Synthetic draft folder',
+        ])->execute();
+        \Yii::$app->db->createCommand()->insert('submission_publication_state', [
+            'item_kind' => $this->item['kind'],
+            'item_id' => $this->item['id'],
+            'submission_id' => $this->submissionId,
         ])->execute();
 
         $this->commandClass = \Yii::$app->db->commandClass;
@@ -60,7 +74,10 @@ class Api116B3c3d1b1DraftDeleteRetryCest extends BaseFunctionalCest
      * @example {"failures": 1}
      * @example {"failures": 3}
      */
-    public function deleteRetriesAfterChildWritesAndExhaustsAtomically(FunctionalTester $I, \Codeception\Example $example)
+    public function deleteCleansPayloadBeforeEachParentAttemptAndPreservesItOnExhaustion(
+        FunctionalTester $I,
+        \Codeception\Example $example
+    )
     {
         $failures = (int)$example['failures'];
         Api119A3MutationCommand::failNext(
@@ -69,6 +86,7 @@ class Api116B3c3d1b1DraftDeleteRetryCest extends BaseFunctionalCest
         );
         $I->haveHttpHeader('Authorization', 'Bearer ' . $this->token($this->ownerId, 'faculty'));
         $I->sendJsonRequest('DELETE', 'faculty-draft/delete', [], ['id' => $this->uuid]);
+        $this->assertPayloadDeletesPrecedeParentDeletes(Api119A3MutationCommand::queries(), $failures + 1);
 
         Assert::assertSame(0, Api116B1CommittedConnection::level());
         Assert::assertSame($failures, Api119A3MutationCommand::matches());
@@ -93,7 +111,32 @@ class Api116B3c3d1b1DraftDeleteRetryCest extends BaseFunctionalCest
                 [':id' => $this->submissionId]
             )->queryScalar(), $table);
         }
+        foreach (['submission_metadata', 'submission_folders', 'submission_publication_state'] as $table) {
+            Assert::assertSame($expectedRows, (int)\Yii::$app->db->createCommand(
+                'SELECT COUNT(*) FROM ' . $table . ' WHERE submission_id = :id',
+                [':id' => $this->submissionId]
+            )->queryScalar(), $table);
+        }
         Api119A3MutationCommand::clearConfiguration();
+    }
+
+    public function deleteWithoutAnOfferingSkipsTheOfferingLock(FunctionalTester $I)
+    {
+        \Yii::$app->db->createCommand()->update('faculty_submissions', [
+            'offering_id' => null,
+        ], ['submission_id' => $this->submissionId])->execute();
+        Api119A3MutationCommand::resetQueries();
+        $I->haveHttpHeader('Authorization', 'Bearer ' . $this->token($this->ownerId, 'faculty'));
+        $I->sendJsonRequest('DELETE', 'faculty-draft/delete', [], ['id' => $this->uuid]);
+
+        $I->seeResponseCodeIs(204);
+        Assert::assertSame([], array_values(array_filter(Api119A3MutationCommand::queries(), function ($sql) {
+            return preg_match('/FROM\s+`?course_offerings`?\s+.*FOR UPDATE/i', $sql) === 1;
+        })));
+        Assert::assertSame(0, (int)\Yii::$app->db->createCommand(
+            'SELECT COUNT(*) FROM faculty_submissions WHERE submission_id = :id',
+            [':id' => $this->submissionId]
+        )->queryScalar());
     }
 
     /**
@@ -137,5 +180,35 @@ class Api116B3c3d1b1DraftDeleteRetryCest extends BaseFunctionalCest
             'role' => $role,
             'id' => $username,
         ], getenv('JWT_SECRET_KEY'), 'HS256');
+    }
+
+    private function assertPayloadDeletesPrecedeParentDeletes(array $queries, $expectedAttempts)
+    {
+        $parentIndexes = [];
+        foreach ($queries as $index => $sql) {
+            if (preg_match('/DELETE\s+FROM\s+`?faculty_submissions`?/i', $sql)) {
+                $parentIndexes[] = $index;
+            }
+        }
+        Assert::assertCount($expectedAttempts, $parentIndexes);
+
+        $childPatterns = [
+            '/DELETE\s+FROM\s+`?submission_publication_state`?/i',
+            '/DELETE\s+FROM\s+`?submission_metadata`?/i',
+            '/DELETE\s+FROM\s+`?submission_new_resources`?/i',
+            '/DELETE\s+FROM\s+`?submission_reuse_resources`?/i',
+            '/DELETE\s+FROM\s+`?submission_folders`?/i',
+        ];
+        $previousParentIndex = -1;
+        foreach ($parentIndexes as $parentIndex) {
+            $attemptQueries = array_slice($queries, $previousParentIndex + 1, $parentIndex - $previousParentIndex - 1);
+            foreach ($childPatterns as $pattern) {
+                $matches = array_filter($attemptQueries, function ($sql) use ($pattern) {
+                    return preg_match($pattern, $sql) === 1;
+                });
+                Assert::assertNotEmpty($matches, 'Expected payload delete before parent delete: ' . $pattern);
+            }
+            $previousParentIndex = $parentIndex;
+        }
     }
 }

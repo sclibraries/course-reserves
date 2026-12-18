@@ -88,7 +88,7 @@ class ItemWriteLock
         $this->requireTransaction();
         return FacultySubmission::findBySql(
             'SELECT * FROM faculty_submissions WHERE submission_id = :id FOR UPDATE',
-            [':id' => (int)$submissionId]
+            [':id' => $submissionId]
         )->one();
     }
 

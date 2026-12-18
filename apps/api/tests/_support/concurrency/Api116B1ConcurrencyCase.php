@@ -163,6 +163,32 @@ abstract class Api116B1ConcurrencyCase
         Assert::assertSame(1205, $probe['mysql_code']);
     }
 
+    protected function queriesMatching(array $queries, $pattern)
+    {
+        return array_values(array_filter($queries, function ($query) use ($pattern) {
+            return preg_match($pattern, $query) === 1;
+        }));
+    }
+
+    protected function assertPause(array $frame, $pausePoint, $sqlPattern = null)
+    {
+        $context = $frame['context'] ?? [];
+        Assert::assertSame($pausePoint, $context['pause_point'] ?? null);
+        if ($sqlPattern !== null) {
+            Assert::assertSame(1, preg_match($sqlPattern, $context['sql'] ?? ''));
+        }
+    }
+
+    protected function assertOutsideTransactions(array ...$operations)
+    {
+        foreach ($operations as $operation) {
+            Assert::assertSame([0, 0], [
+                $operation['result']['level_before'],
+                $operation['result']['level_after'],
+            ]);
+        }
+    }
+
     protected function assertStatus(array $frame, $status, $errorCode = null)
     {
         $result = $frame['result']['registry'] ?? $frame['result'];

@@ -15,19 +15,16 @@ class FacultyDraftDeletionService
     private $payloads;
     private $submissionLocks;
 
-    public function __construct(
-        SubmissionOwnershipPolicy $ownership,
-        SubmissionPayloadService $payloads,
-        ?ItemWriteLock $submissionLocks = null
-    ) {
+    public function __construct(SubmissionOwnershipPolicy $ownership, SubmissionPayloadService $payloads)
+    {
         $this->ownership = $ownership;
         $this->payloads = $payloads;
-        $this->submissionLocks = $submissionLocks ?: new ItemWriteLock();
+        $this->submissionLocks = new ItemWriteLock();
     }
 
     public function delete($uuid, array $actor)
     {
-        $result = Transactional::retrying(function ($transaction) use ($uuid, $actor) {
+        $result = Transactional::retrying(function () use ($uuid, $actor) {
             $discovered = FacultySubmission::find()->where(['submission_uuid' => $uuid])->one();
             if (!$discovered) {
                 throw new NotFoundHttpException('Submission not found');
@@ -46,8 +43,8 @@ class FacultyDraftDeletionService
                 throw new ItemAssociationChanged('The submission offering changed during draft deletion.');
             }
             if ($submission->status !== FacultySubmission::STATUS_DRAFT) {
-                $transaction->rollBack();
-                return ['status_code' => 409, 'body' => ['error_code' => 'not_a_draft']];
+                Yii::$app->response->statusCode = 409;
+                return ['error_code' => 'not_a_draft'];
             }
             if (Roles::isStaff($actor['role'] ?? null)) {
                 throw new ForbiddenHttpException('Only the faculty owner or proxy may discard a draft');
@@ -64,11 +61,9 @@ class FacultyDraftDeletionService
             return null;
         });
 
-        if (is_array($result) && isset($result['status_code'])) {
-            Yii::$app->response->statusCode = $result['status_code'];
-            return $result['body'];
+        if ($result === null) {
+            Yii::$app->response->statusCode = 204;
         }
-        Yii::$app->response->statusCode = 204;
-        return null;
+        return $result;
     }
 }
