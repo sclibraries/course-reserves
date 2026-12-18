@@ -66,8 +66,8 @@ class Api116B3c3fFacultyDraftRetryCest extends BaseFunctionalCest
             $I->sendJsonRequest('POST', 'faculty-submission/submit-complete', $data);
         }
 
-        $I->seeResponseCodeIs(409);
         $body = $I->grabJsonResponse();
+        Assert::assertSame(409, \Yii::$app->response->statusCode, json_encode($body));
         Assert::assertSame([
             'error_code' => 'save_contention',
             'message' => 'Items kept changing. Your changes are still here; try saving again.',

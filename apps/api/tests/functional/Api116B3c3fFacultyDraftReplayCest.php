@@ -24,6 +24,7 @@ class Api116B3c3fFacultyDraftReplayCest extends BaseFunctionalCest
         $data = $this->payload();
         $uuid = $this->createDraftFixture($ownerId, $data);
         $submissionId = $this->submissionId($uuid);
+        $submission = FacultySubmission::findOne($submissionId);
         $mainConnectionId = (int)\Yii::$app->db->createCommand('SELECT CONNECTION_ID()')->queryScalar();
         $observer = null;
         $competitorCommitted = false;
@@ -38,15 +39,15 @@ class Api116B3c3fFacultyDraftReplayCest extends BaseFunctionalCest
             &$transactionLevelAtCommit,
             &$observerConnectionId
         ) {
-            if ($competitorCommitted || stripos($sql, 'FOR UPDATE') !== false
+            $transaction = \Yii::$app->db->getTransaction();
+            if ($competitorCommitted || $transaction === null || !$transaction->isActive
+                || stripos($sql, 'FOR UPDATE') !== false
                 || !preg_match('/^SELECT \* FROM `?faculty_submissions`?/i', $sql)
                 || !preg_match('/submission_id/i', $sql)
             ) {
                 return;
             }
-            $transaction = \Yii::$app->db->getTransaction();
-            $transactionLevelAtCommit = $transaction !== null && $transaction->isActive
-                ? $transaction->level : 0;
+            $transactionLevelAtCommit = $transaction->level;
             $observer = Api116B1CommittedConnection::unforced(\Yii::$app->db);
             $observer->open();
             $observerConnectionId = (int)$observer->createCommand('SELECT CONNECTION_ID()')->queryScalar();
@@ -67,7 +68,7 @@ class Api116B3c3fFacultyDraftReplayCest extends BaseFunctionalCest
 
         try {
             $result = (new FacultyDraftService(new SubmissionOwnershipPolicy()))->updateDraft(
-                FacultySubmission::findOne($submissionId),
+                $submission,
                 ['user_id' => $ownerId, 'role' => 'faculty'],
                 $staleData
             );
@@ -83,7 +84,7 @@ class Api116B3c3fFacultyDraftReplayCest extends BaseFunctionalCest
         Assert::assertSame(1, $transactionLevelAtCommit, 'The competing commit must see an active first attempt.');
         Assert::assertNotSame($mainConnectionId, $observerConnectionId,
             'The competing save must use a distinct database connection.');
-        Assert::assertSame(409, \Yii::$app->response->statusCode);
+        Assert::assertSame(409, \Yii::$app->response->statusCode, json_encode($result));
         Assert::assertSame(['error_code' => 'draft_conflict', 'draft_version' => 2], $result);
         Assert::assertSame('Synthetic competing save', \Yii::$app->db->createCommand(
             'SELECT submission_notes FROM faculty_submissions WHERE submission_id = :id', [':id' => $submissionId]

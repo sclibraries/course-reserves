@@ -12,6 +12,7 @@ trait Api116B3c3fRetryLifecycle
     private $originalLogger;
     private $logger;
     private $originalCommandClass;
+    private $originalUrlManager;
     private $fixture;
     private $ownerIds = [];
     private $submissionUuids = [];
@@ -20,6 +21,7 @@ trait Api116B3c3fRetryLifecycle
     {
         $this->restoreConnection = Api116B1CommittedConnection::swap();
         parent::_before($I);
+        $this->originalUrlManager = $this->useProductionRouter();
         $this->originalLogger = \Yii::getLogger();
         $this->logger = new \yii\log\Logger();
         $this->logger->flushInterval = 0;
@@ -32,6 +34,7 @@ trait Api116B3c3fRetryLifecycle
     {
         try {
             \Yii::$app->db->commandClass = $this->originalCommandClass;
+            $this->restoreProductionRouter($this->originalUrlManager);
             Api116B3fRecordingCommand::setQueryObserver(null);
             foreach (array_unique($this->submissionUuids) as $uuid) {
                 TestSubmissionFixture::delete($uuid);
