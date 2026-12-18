@@ -181,12 +181,15 @@ class Api119A4ItemWriteLockCest extends BaseFunctionalCest
         $transaction = $db->beginTransaction();
         try {
             $db->commandClass = Api116B3c3d1b3CaptureCommand::class;
-            Api116B3c3d1b3CaptureCommand::$params = [];
+            Api116B3c3d1b3CaptureCommand::$capturedParams = [];
             try {
                 (new ItemWriteLock())->lockSubmission('9223372036854775808');
                 Assert::fail('The capture command must stop the query before database execution.');
             } catch (Api116B3c3d1b3CapturedQuery $exception) {
-                Assert::assertSame('9223372036854775808', Api116B3c3d1b3CaptureCommand::$params[':id']);
+                Assert::assertSame(
+                    '9223372036854775808',
+                    Api116B3c3d1b3CaptureCommand::$capturedParams[':id']
+                );
             }
         } finally {
             if ($transaction->isActive) {
@@ -222,11 +225,11 @@ class Api116B3c3d1b3CapturedQuery extends \RuntimeException
 
 class Api116B3c3d1b3CaptureCommand extends \yii\db\Command
 {
-    public static $params = [];
+    public static $capturedParams = [];
 
     protected function queryInternal($method, $fetchMode = null)
     {
-        self::$params = $this->params;
+        self::$capturedParams = $this->params;
         throw new Api116B3c3d1b3CapturedQuery();
     }
 }
