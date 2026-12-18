@@ -6,7 +6,6 @@ use Yii;
 use app\components\Roles;
 use app\models\FacultySubmission;
 use yii\web\BadRequestHttpException;
-use yii\web\ForbiddenHttpException;
 
 /** Owns the faculty draft lifecycle and shared submit-complete promotion. */
 class FacultyDraftService
@@ -17,6 +16,7 @@ class FacultyDraftService
     private $submittedSubmissions;
     private $publicationStates;
     private $writeLocks;
+    private $promotion;
 
     public function __construct(
         ?SubmissionOwnershipPolicy $ownership = null,
@@ -32,6 +32,7 @@ class FacultyDraftService
         $this->submittedSubmissions = new SubmittedSubmissionCreator($this->contexts, $this->payloads);
         $this->publicationStates = $publicationStates ?: new SubmissionPublicationStateRepository();
         $this->writeLocks = $writeLocks ?: new FacultyDraftWriteLock($this->contexts);
+        $this->promotion = new FacultyDraftPromotion($this->payloads, $this->contexts, $this->publicationStates);
     }
 
     public function create(array $actor, array $data)
@@ -176,42 +177,18 @@ class FacultyDraftService
 
     public function submitDraft($submission, array $actor)
     {
-        $this->assertDraftEditable($submission, $actor);
-        $payload = $this->payloads->rawPayload($submission->submission_id);
-        $access = $this->ownership->accessDetails($submission, $actor);
-        if ($access['access'] === 'proxy') {
-            $payload['acting_for_faculty_id'] = $submission->shibboleth_user_id;
+        $submissionId = (int)$submission->submission_id;
+        try {
+            return Transactional::retrying(function ($transaction) use ($submissionId, $actor) {
+                $locked = $this->writeLocks->lockById($submissionId);
+                $this->assertDraftEditable($locked, $actor, true);
+                $access = $this->ownership->accessDetails($locked, $actor, true);
+                return $this->promotion->promote($locked, $actor, $access, $transaction);
+            });
+        } catch (ItemContention $exception) {
+            Yii::$app->response->statusCode = 409;
+            return $this->contentionBody($exception);
         }
-        $context = $this->contexts->resolve($actor, $payload);
-        if (isset($context['error_code'])) {
-            Yii::$app->response->statusCode = $context['status_code'];
-            return ['error_code' => $context['error_code']];
-        }
-        if ($context['owner_id'] !== $submission->shibboleth_user_id) {
-            if ($access['access'] !== 'co_instructor') {
-                throw new ForbiddenHttpException('Draft ownership no longer matches the course roster');
-            }
-            $context['owner_id'] = $submission->shibboleth_user_id;
-        }
-        $this->payloads->validate(
-            $payload['courseInfo'] ?? [],
-            $this->payloads->validationResources($this->payloads->payloadResources($payload))
-        );
-
-        return Transactional::run(function () use ($submission, $context, $payload) {
-            $this->contexts->apply($submission, $context);
-            $submission->status = FacultySubmission::STATUS_SUBMITTED;
-            $submission->submitted_at = date('Y-m-d H:i:s');
-            SubmissionConfirmationState::request(
-                $submission,
-                !empty(($payload['metadata'] ?? [])['emailConfirmation'])
-            );
-            if (!$submission->save()) {
-                throw new \RuntimeException('Failed to submit draft: ' . json_encode($submission->errors));
-            }
-            $this->publicationStates->ensureForSubmission($submission->submission_id);
-            return ['status' => FacultySubmission::STATUS_SUBMITTED];
-        });
     }
 
     public function deleteDraft($uuid, array $actor)

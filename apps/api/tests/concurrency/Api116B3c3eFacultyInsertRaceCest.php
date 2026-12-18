@@ -3,6 +3,8 @@
 require_once __DIR__ . '/../_support/concurrency/Api116B1ConcurrencyCase.php';
 require_once __DIR__ . '/../_support/concurrency/Api116B3c3eFacultyInsertRaceSupport.php';
 require_once __DIR__ . '/../_support/concurrency/Api116B3c3eFacultyInsertRaceCleanup.php';
+require_once __DIR__ . '/../_support/concurrency/Api116B3c3gFacultyDraftPromotionRaceSupport.php';
+require_once __DIR__ . '/../_support/TestSubmissionFixture.php';
 
 use PHPUnit\Framework\Assert;
 
@@ -11,8 +13,10 @@ class Api116B3c3eFacultyInsertRaceCest extends Api116B1ConcurrencyCase
 {
     use Api116B3c3eFacultyInsertRaceSupport;
     use Api116B3c3eFacultyInsertRaceCleanup;
+    use Api116B3c3gFacultyDraftPromotionRaceSupport;
 
     private $ownerIds = [];
+    private $promotionRosterRows = [];
 
     public function _after(ConcurrencyTester $I)
     {
@@ -24,7 +28,13 @@ class Api116B3c3eFacultyInsertRaceCest extends Api116B1ConcurrencyCase
                     $this->cleanupOwnerSubmissions($ownerId);
                 }
             } finally {
-                parent::_after($I);
+                try {
+                    foreach ($this->promotionRosterRows as $row) {
+                        \Yii::$app->db->createCommand()->delete('course_assignments', $row)->execute();
+                    }
+                } finally {
+                    parent::_after($I);
+                }
             }
         }
     }
@@ -109,5 +119,21 @@ class Api116B3c3eFacultyInsertRaceCest extends Api116B1ConcurrencyCase
             ]
         )->queryScalar();
         Assert::assertSame([$storedUuid, $storedUuid], array_column(array_column($results, 'body'), 'submission_uuid'));
+    }
+
+    /**
+     * @example {"order":"update-first"}
+     * @example {"order":"promote-first"}
+     */
+    public function testDraftUpdateAndPromotionSerializeOnTheSubmissionRow(
+        ConcurrencyTester $I,
+        \Codeception\Example $example
+    ) {
+        $this->assertDraftPromotionRace($example['order']);
+    }
+
+    public function testConcurrentPromotionRejectsTheLockedDraftLoser(ConcurrencyTester $I)
+    {
+        $this->assertConcurrentPromotions();
     }
 }

@@ -3,6 +3,8 @@
 use app\services\FacultyDraftService;
 use app\services\ResourceMutationService;
 
+require_once __DIR__ . '/../Api116B3c3gPromotionHelpers.php';
+
 /** Runs faculty insert writers and a real source-resource edit in isolated workers. */
 class FacultySubmissionConcurrencyCommand extends PublicationDestinationConcurrencyCommand
 {
@@ -33,6 +35,7 @@ class FacultySubmissionConcurrencyWorkerOps
     private static $probe;
     private static $sourceShareLockPaused = false;
     private static $courseDiscoveryPaused = false;
+    private static $submissionLockPaused = false;
 
     public static function commandClass($operation)
     {
@@ -59,6 +62,7 @@ class FacultySubmissionConcurrencyWorkerOps
         self::$request = $request;
         self::$sourceShareLockPaused = false;
         self::$courseDiscoveryPaused = false;
+        self::$submissionLockPaused = false;
         self::$probe = new PublicationDestinationConcurrencyProbe($operation);
         FacultySubmissionConcurrencyCommand::setObserver(function ($sql, $phase) {
             self::observe($sql, $phase);
@@ -101,13 +105,21 @@ class FacultySubmissionConcurrencyWorkerOps
                 $submission = \app\models\FacultySubmission::findOne($request['submission_id']);
                 $body = $service->updateDraft($submission, $request['actor'], $request['data']);
                 $status = (int)\Yii::$app->response->statusCode;
+            } elseif ($operation === 'faculty_submission_promote') {
+                \Yii::$container->set(
+                    \app\services\FolioService::class,
+                    new Api116B3c3gPromotionFolioService()
+                );
+                $submission = \app\models\FacultySubmission::findOne($request['submission_id']);
+                $body = $service->submitDraft($submission, $request['actor']);
+                $status = (int)\Yii::$app->response->statusCode;
             } else {
                 $body = $service->submitComplete($request['actor'], $request['data']);
                 $status = (int)\Yii::$app->response->statusCode;
             }
             $error = null;
             $mysqlCode = null;
-            $submissionId = $operation === 'faculty_submission_update'
+            $submissionId = in_array($operation, ['faculty_submission_update', 'faculty_submission_promote'], true)
                 ? (int)$request['submission_id'] : self::submissionId($request);
         } catch (\Throwable $exception) {
             $status = $exception instanceof \yii\web\HttpException ? (int)$exception->statusCode : 500;
@@ -145,6 +157,15 @@ class FacultySubmissionConcurrencyWorkerOps
 
     private static function observe($sql, $phase)
     {
+        if ($phase === 'after' && !self::$submissionLockPaused
+            && !empty(self::$request['pause_submission_lock'])
+            && preg_match('/^SELECT \* FROM `?faculty_submissions`?.*submission_id.*FOR UPDATE/i', $sql)) {
+            self::$submissionLockPaused = true;
+            self::$probe->checkpoint('locked', 1, [
+                'pause_point' => 'faculty_submission_row',
+                'sql' => $sql,
+            ]);
+        }
         if ($phase === 'after' && !self::$courseDiscoveryPaused
             && !empty(self::$request['pause_course_discovery'])
             && preg_match('/^SELECT \* FROM `?faculty_submissions`?/i', $sql)
