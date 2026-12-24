@@ -264,15 +264,10 @@ class CourseOfferingLinkService
             $params[$parameter] = $value;
             $index++;
         }
-        $row = Yii::$app->db->createCommand(
+        return $class::findBySql(
             'SELECT * FROM {{%' . $table . '}} WHERE ' . implode(' AND ', $where) . ' LIMIT 1 FOR UPDATE',
             $params
-        )->queryOne();
-        if (!$row) return null;
-        $model = $class::instantiate($row);
-        $class::populateRecord($model, $row);
-        $model->afterFind();
-        return $model;
+        )->one();
     }
 
     private function validateData(array $course, array $offering)

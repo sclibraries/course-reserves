@@ -212,7 +212,6 @@ class SubmissionLinkService
         $matchAttributes = (new SubmissionRosterTermResolver($this->folioService))
             ->attributesForMatch($submission->attributes);
         // The top-level wrapper or staff-create caller owns retries for every link attempt.
-        $retryable = true;
         $attemptNumber = 0;
         try {
             return Transactional::retrying(function () use (
@@ -222,7 +221,6 @@ class SubmissionLinkService
                 $reason,
                 $override,
                 $matchAttributes,
-                $retryable,
                 $preflightRosterTermWasEmpty,
                 &$attemptNumber
             ) {
@@ -235,7 +233,6 @@ class SubmissionLinkService
                         $reason,
                         $override,
                         $matchAttributes,
-                        $retryable,
                         $attemptNumber,
                         $preflightRosterTermWasEmpty
                     );

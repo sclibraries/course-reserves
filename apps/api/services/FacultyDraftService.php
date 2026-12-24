@@ -120,6 +120,11 @@ class FacultyDraftService
     public function updateDraft($submission, array $actor, array $data)
     {
         $submissionId = (int)$submission->submission_id;
+        $access = $this->ownership->accessDetails($submission, $actor);
+        if ($access['access'] !== 'owner' &&
+            ($access['access'] !== 'proxy' || empty($access['proxy_can_edit']))) {
+            $this->ownership->loadFolioTerms();
+        }
         try {
             return Transactional::retrying(function ($transaction) use ($submissionId, $actor, $data) {
                 $submission = $this->writeLocks->lockById($submissionId);
@@ -179,6 +184,7 @@ class FacultyDraftService
     public function submitDraft($submission, array $actor)
     {
         $submissionId = (int)$submission->submission_id;
+        $this->ownership->loadFolioTerms();
         try {
             return Transactional::retrying(function ($transaction) use ($submissionId, $actor) {
                 $locked = $this->writeLocks->lockById($submissionId);

@@ -30,7 +30,6 @@ class SubmissionLinkAttempt
         $reason,
         $override,
         array $resolvedAttributes,
-        $retryable,
         $attemptNumber = 1,
         $preflightRosterTermWasEmpty = true
     )
@@ -47,7 +46,7 @@ class SubmissionLinkAttempt
         (new PublicationDestinationLock())->lock(['offering_ids' => $offeringIds]);
 
         $submission = (new SubmissionLinkRepository())->findForUpdate($uuid);
-        if ($retryable && (int)($submission->offering_id ?? 0) !== $sourceOfferingId) {
+        if ((int)($submission->offering_id ?? 0) !== $sourceOfferingId) {
             throw new ItemAssociationChanged('The submission offering changed during link.');
         }
         if ($body = (new SubmittedSubmissionScope())->guardStatus($submission->status)) {
@@ -70,7 +69,7 @@ class SubmissionLinkAttempt
             && empty($submission->roster_term_id)
             && !empty($resolvedAttributes['roster_term_id'])
             && !$resolvedTermIsCurrent;
-        if ($resolvedTermIsStale && $retryable && (int)$attemptNumber === 1) {
+        if ($resolvedTermIsStale && (int)$attemptNumber === 1) {
             throw new ItemAssociationChanged('The submission academic period changed during link.');
         }
         if ($resolvedTermIsCurrent) {
@@ -92,7 +91,7 @@ class SubmissionLinkAttempt
         $currentTargetIds = $this->normalizedIds(
             $this->courseOfferingService->existingOfferingIdsFromListing($listing, true)
         );
-        if ($retryable && $currentTargetIds !== $targetOfferingIds) {
+        if ($currentTargetIds !== $targetOfferingIds) {
             throw new ItemAssociationChanged('The target offering set changed during link.');
         }
         if (empty($submission->roster_term_id) && !empty($matchAttributes['roster_term_id'])) {
@@ -102,7 +101,7 @@ class SubmissionLinkAttempt
 
         $result = $this->courseOfferingService->findOrCreateFromListing($listing, true);
         $targetOfferingId = (int)$result['offering']->offering_id;
-        if ($retryable && empty($result['offering_created']) && !in_array($targetOfferingId, $targetOfferingIds, true)) {
+        if (empty($result['offering_created']) && !in_array($targetOfferingId, $targetOfferingIds, true)) {
             throw new ItemAssociationChanged('The target offering changed during link.');
         }
 

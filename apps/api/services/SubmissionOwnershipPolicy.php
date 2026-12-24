@@ -21,6 +21,11 @@ class SubmissionOwnershipPolicy
         $this->rosterService = $rosterService ?: new CourseRosterService();
     }
 
+    public function loadFolioTerms()
+    {
+        return $this->rosterService->getFolioTerms();
+    }
+
     /**
      * Resolve the owner from the actor, course roster, and optional proxy target.
      *

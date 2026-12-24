@@ -5,12 +5,13 @@ require_once __DIR__ . '/../_support/TestSubmissionFixture.php';
 require_once __DIR__ . '/../_support/Api116B3c3gPromotionHelpers.php';
 
 use app\services\FolioService;
-use app\services\SubmissionPayloadService;
 use PHPUnit\Framework\Assert;
 
 /** Exercises routed faculty draft promotion retries and rollback. */
 class Api116B3c3gFacultyDraftPromotionCest extends BaseFunctionalCest
 {
+    use Api116B3c3gPromotionTestSupport;
+
     private $restoreConnection;
     private $originalUrlManager;
     private $originalLogger;
@@ -18,6 +19,7 @@ class Api116B3c3gFacultyDraftPromotionCest extends BaseFunctionalCest
     private $originalCommandClass;
     private $submissionUuids = [];
     private $rosterRows = [];
+    private $proxyRows = [];
 
     public function _before(FunctionalTester $I)
     {
@@ -29,6 +31,7 @@ class Api116B3c3gFacultyDraftPromotionCest extends BaseFunctionalCest
         $this->logger->flushInterval = 0;
         \Yii::setLogger($this->logger);
         $this->originalCommandClass = \Yii::$app->db->commandClass;
+        Api116B3c3gPromotionFolioService::resetTermCalls();
         \Yii::$container->set(FolioService::class, new Api116B3c3gPromotionFolioService());
     }
 
@@ -51,18 +54,24 @@ class Api116B3c3gFacultyDraftPromotionCest extends BaseFunctionalCest
             }
         } finally {
             try {
-                foreach ($this->rosterRows as $row) {
-                    \Yii::$app->db->createCommand()->delete('course_assignments', $row)->execute();
+                foreach ($this->proxyRows as $row) {
+                    \Yii::$app->db->createCommand()->delete('faculty_proxy_permissions', $row)->execute();
                 }
             } finally {
                 try {
-                    \Yii::$container->clear(FolioService::class);
+                    foreach ($this->rosterRows as $row) {
+                        \Yii::$app->db->createCommand()->delete('course_assignments', $row)->execute();
+                    }
                 } finally {
                     try {
-                        \Yii::setLogger($this->originalLogger);
+                        \Yii::$container->clear(FolioService::class);
                     } finally {
-                        if ($this->restoreConnection) {
-                            call_user_func($this->restoreConnection);
+                        try {
+                            \Yii::setLogger($this->originalLogger);
+                        } finally {
+                            if ($this->restoreConnection) {
+                                call_user_func($this->restoreConnection);
+                            }
                         }
                     }
                 }
@@ -80,6 +89,7 @@ class Api116B3c3gFacultyDraftPromotionCest extends BaseFunctionalCest
 
         Assert::assertSame(200, \Yii::$app->response->statusCode, json_encode($body));
         Assert::assertSame(['status' => 'submitted'], $body);
+        Assert::assertSame([0], Api116B3c3gPromotionFolioService::$termCallLevels);
         Assert::assertSame(1, Api116B3c3gPromotionFaultingCommand::$faultHits);
         Assert::assertSame(2, Api116B3c3gPromotionFaultingCommand::$parentUpdates,
             'The parent row must be saved again from the newly locked model on attempt two.');
@@ -149,116 +159,81 @@ class Api116B3c3gFacultyDraftPromotionCest extends BaseFunctionalCest
         Assert::assertSame($before, $this->promotionSnapshot($fixture['submission_id']));
     }
 
-    private function draftFixture($suffix, $emailConfirmation)
+    public function coInstructorDraftUpdateLoadsTermsBeforeTransaction(FunctionalTester $I)
     {
-        $ownerId = 'test-api116b3c3g-' . $suffix . '-' . substr(md5(uniqid('', true)), 0, 8);
-        $smithId = sprintf('999%06d', mt_rand(0, 999999));
-        $courseId = 'TST-116B3G-01';
-        $period = 'AP_209909';
-        $this->rosterRows[] = [
-            'academic_period' => $period,
-            'course_id' => $courseId,
-            'smith_id' => $smithId,
+        $fixture = $this->draftFixture('co-instructor-update', true);
+        $smithId = sprintf('998%06d', mt_rand(0, 999999));
+        $this->addRosterRow($fixture['period'], $fixture['course_id'], $smithId);
+        $actor = [
+            'username' => 'test-api116b3c3g-co-' . substr(md5(uniqid('', true)), 0, 8),
+            'role' => 'faculty',
+            'internal_id' => $smithId,
         ];
-        \Yii::$app->db->createCommand()->insert('course_assignments', [
-            'academic_period' => $period,
-            'course_id' => $courseId,
-            'course_title' => 'Synthetic API-116B3c3g promotion course',
-            'smith_id' => $smithId,
-            'role' => 'Instructor',
-        ])->execute();
 
-        $uuid = $this->syntheticUuid();
-        $this->submissionUuids[] = $uuid;
-        $payload = [
-            'its_course_id' => $courseId,
-            'academic_period' => $period,
-            'courseInfo' => [
-                'courseCode' => 'TST 116B3G',
-                'courseTitle' => 'Synthetic API-116B3c3g promotion course',
-                'term' => 'Synthetic API-116B3c3g term',
-                'section' => '01',
-                'instructors' => 'Synthetic API-116B3c3g Faculty',
-            ],
-            'resources' => [[
-                'resource_data' => ['title' => 'Synthetic API-116B3c3g reading'],
-                'display_order' => 0,
-            ]],
-            'folders' => [],
-            'metadata' => [
-                'emailConfirmation' => $emailConfirmation,
-                'submittedBy' => ['fullName' => 'Synthetic API-116B3c3g Faculty'],
-                'totalItems' => 1,
-                'totalFolders' => 0,
-                'ungroupedItems' => 1,
-            ],
+        $this->updateDraftRoute($I, $fixture, $actor);
+        Assert::assertSame(200, \Yii::$app->response->statusCode, json_encode($I->grabJsonResponse()));
+        Assert::assertNotEmpty(Api116B3c3gPromotionFolioService::$termCallLevels);
+        Assert::assertSame(
+            array_fill(0, count(Api116B3c3gPromotionFolioService::$termCallLevels), 0),
+            Api116B3c3gPromotionFolioService::$termCallLevels
+        );
+    }
+
+    public function removedCoInstructorIsRejectedAfterTermsWarm(FunctionalTester $I)
+    {
+        $fixture = $this->draftFixture('co-instructor-removed', true);
+        $smithId = sprintf('998%06d', mt_rand(0, 999999));
+        $row = $this->addRosterRow($fixture['period'], $fixture['course_id'], $smithId);
+        $actor = [
+            'username' => 'test-api116b3c3g-removed-' . substr(md5(uniqid('', true)), 0, 8),
+            'role' => 'faculty',
+            'internal_id' => $smithId,
         ];
-        $submissionId = TestSubmissionFixture::create($uuid, $ownerId, [
-            'term_code' => $payload['courseInfo']['term'],
-            'course_code' => $payload['courseInfo']['courseCode'],
-            'section' => $payload['courseInfo']['section'],
-            'course_title' => $payload['courseInfo']['courseTitle'],
-            'its_course_id' => $courseId,
-            'academic_period' => $period,
-            'status' => 'draft',
-            'draft_version' => 1,
-        ]);
-        (new SubmissionPayloadService())->replace($submissionId, $payload, ['user_id' => $ownerId]);
-        Assert::assertSame(0, (int)\Yii::$app->db->createCommand(
-            'SELECT COUNT(*) FROM submission_publication_state WHERE submission_id = :id',
-            [':id' => $submissionId]
-        )->queryScalar(), 'The promotion fixture must start without publication state.');
+        Api116B3c3gPromotionFolioService::deleteRosterOnCall(2, $row);
 
-        return [
-            'uuid' => $uuid,
-            'submission_id' => $submissionId,
-            'owner_id' => $ownerId,
-            'smith_id' => $smithId,
-            'actor' => [
-                'username' => $ownerId,
+        $this->updateDraftRoute($I, $fixture, $actor);
+        Assert::assertSame(403, \Yii::$app->response->statusCode, json_encode($I->grabJsonResponse()));
+        Assert::assertSame(1, (int)\Yii::$app->db->createCommand(
+            'SELECT draft_version FROM faculty_submissions WHERE submission_id = :id',
+            [':id' => $fixture['submission_id']]
+        )->queryScalar());
+        Assert::assertSame([0, 0], Api116B3c3gPromotionFolioService::$termCallLevels);
+    }
+
+    /** @dataProvider _ownerAndEditingProxyCases */
+    public function ownerAndEditingProxyAutosavesSkipTermLookup(
+        FunctionalTester $I,
+        \Codeception\Example $example
+    ) {
+        list($actorType) = $example[0];
+        $fixture = $this->draftFixture('no-terms-' . $actorType, true);
+        $actor = $fixture['actor'];
+        if ($actorType === 'proxy') {
+            $actor = [
+                'username' => 'test-api116b3c3g-proxy-' . substr(md5(uniqid('', true)), 0, 8),
                 'role' => 'faculty',
-                'internal_id' => $smithId,
-            ],
-        ];
+                'internal_id' => sprintf('997%06d', mt_rand(0, 999999)),
+            ];
+            $row = [
+                'faculty_shibboleth_id' => $fixture['owner_id'],
+                'proxy_shibboleth_id' => $actor['username'],
+                'permission_type' => \app\models\FacultyProxyPermission::PERMISSION_FULL_ACCESS,
+                'status' => \app\models\FacultyProxyPermission::STATUS_ACTIVE,
+            ];
+            \Yii::$app->db->createCommand()->insert('faculty_proxy_permissions', $row)->execute();
+            $this->proxyRows[] = $row;
+        }
+
+        $this->updateDraftRoute($I, $fixture, $actor);
+        Assert::assertSame(200, \Yii::$app->response->statusCode, json_encode($I->grabJsonResponse()));
+        Assert::assertSame([], Api116B3c3gPromotionFolioService::$termCallLevels);
     }
 
-    private function submit(FunctionalTester $I, array $fixture)
-    {
-        $I->haveHttpHeader('Authorization', 'Bearer ' . $this->token($fixture['actor']));
-        $I->sendJsonRequest('POST', 'faculty-submission/' . $fixture['uuid'] . '/submit', []);
-    }
-
-    private function token(array $actor)
-    {
-        $now = time();
-        return \Firebase\JWT\JWT::encode([
-            'iat' => $now - 1,
-            'exp' => $now + 3600,
-            'username' => $actor['username'],
-            'role' => $actor['role'],
-            'id' => $actor['username'],
-            'full_name' => 'Synthetic API-116B3c3g Faculty',
-            'email' => $actor['username'] . '@example.test',
-            'institution' => 'SM',
-            'internal_id' => $actor['internal_id'],
-        ], getenv('JWT_SECRET_KEY'), 'HS256');
-    }
-
-    private function promotionSnapshot($submissionId)
+    private function _ownerAndEditingProxyCases()
     {
         return [
-            'submission' => \Yii::$app->db->createCommand(
-                'SELECT status, draft_version, submitted_at, email_confirmation_status, '
-                . 'email_confirmation_requested_at, email_confirmation_queued_at, email_confirmation_sent_at, '
-                . 'email_confirmation_failed_at, email_confirmation_error_at, email_confirmation_error, '
-                . 'email_confirmation_sent FROM faculty_submissions WHERE submission_id = :id',
-                [':id' => $submissionId]
-            )->queryOne(),
-            'publication_state' => \Yii::$app->db->createCommand(
-                'SELECT item_kind, item_id FROM submission_publication_state '
-                . 'WHERE submission_id = :id ORDER BY item_kind, item_id',
-                [':id' => $submissionId]
-            )->queryAll(),
+            'owner' => [['owner']],
+            'editing proxy with Smith ID' => [['proxy']],
         ];
     }
 }

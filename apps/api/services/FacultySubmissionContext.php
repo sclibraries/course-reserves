@@ -2,7 +2,6 @@
 
 namespace app\services;
 
-use Yii;
 use app\components\Roles;
 use app\models\FacultySubmission;
 use yii\web\BadRequestHttpException;
@@ -105,12 +104,7 @@ class FacultySubmissionContext
         if (!$currentRead) return $query->one();
 
         $command = $query->createCommand();
-        $row = Yii::$app->db->createCommand($command->getSql() . ' FOR UPDATE', $command->params)->queryOne();
-        if (!$row) return null;
-        $submission = FacultySubmission::instantiate($row);
-        FacultySubmission::populateRecord($submission, $row);
-        $submission->afterFind();
-        return $submission;
+        return FacultySubmission::findBySql($command->getSql() . ' FOR UPDATE', $command->params)->one();
     }
 
     public function newSubmission(array $context, $status)
