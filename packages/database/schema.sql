@@ -373,6 +373,21 @@ CREATE TABLE `course_resources` (
   CONSTRAINT `course_resources_ibfk_2` FOREIGN KEY (`resource_id`) REFERENCES `resources` (`resource_id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `course_resource_sources`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `course_resource_sources` (
+  `offering_id` int(11) NOT NULL,
+  `source_resource_id` int(11) NOT NULL,
+  `course_resource_id` int(11) NOT NULL,
+  `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
+  UNIQUE KEY `uq_course_resource_sources_offering_source` (`offering_id`,`source_resource_id`),
+  KEY `idx_course_resource_sources_source` (`source_resource_id`),
+  KEY `idx_course_resource_sources_entry` (`course_resource_id`),
+  CONSTRAINT `fk_course_resource_sources_source` FOREIGN KEY (`source_resource_id`) REFERENCES `resources` (`resource_id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_course_resource_sources_entry` FOREIGN KEY (`course_resource_id`) REFERENCES `course_resources` (`course_resource_id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `courses`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
