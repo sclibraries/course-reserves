@@ -117,14 +117,15 @@ class FacultySubmissionFieldsCest extends BaseFunctionalCest
             ]),
             ['submission_notes' => 'Synthetic API-077 update', 'draft_version' => 0]
         );
-        $replacementItemId = (int) \Yii::$app->db->createCommand(
-            'SELECT id FROM submission_new_resources WHERE submission_id = :id ORDER BY id DESC LIMIT 1',
-            [':id' => $this->submissionId]
-        )->queryScalar();
-        \PHPUnit\Framework\Assert::assertGreaterThan(0, $replacementItemId);
-        \Yii::$app->db->createCommand()->update('submission_new_resources', [
+        \Yii::$app->db->createCommand()->insert('submission_new_resources', [
+            'submission_id' => $this->submissionId,
+            'resource_data' => json_encode(['title' => 'Synthetic API-077 replacement item', 'materialType' => 'book']),
             'source_snapshot_json' => $this->frozenSourceSnapshot,
-        ], ['id' => $replacementItemId])->execute();
+            'staff_notes' => 'test-internal-item-note',
+            'claimed_by_staff_id' => 'test-api077-staff',
+            'claimed_at' => date('Y-m-d H:i:s'),
+            'item_status' => 'pending',
+        ])->execute();
         $responses['add-new-resource'] = $this->request(
             $I,
             $this->ownerToken(),
