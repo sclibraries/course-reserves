@@ -51,7 +51,7 @@ class Api117a1CourseEntrySourcesCest extends BaseFunctionalCest
             ])->execute();
             Assert::fail('The unique offering/source key must reject a second entry.');
         } catch (IntegrityException $exception) {
-            Assert::assertSame(1, $this->mappingCount($this->offering, $source['resource_id']));
+            Assert::assertSame(1, $this->mappingCount($this->offering));
         }
 
         $db->createCommand()->insert('course_resource_sources', [
@@ -114,7 +114,7 @@ class Api117a1CourseEntrySourcesCest extends BaseFunctionalCest
                 (new CourseEntrySources())->record($missingEntryId, $missingSource['resource_id']);
                 Assert::fail('A missing course entry must throw LogicException.');
             } catch (\LogicException $exception) {
-                Assert::assertSame(0, $this->mappingCount($this->offering, $missingSource['resource_id']));
+                Assert::assertSame(1, $this->mappingCount($this->offering));
             }
         });
         $this->withLocks($this->offering, [], [], function () use ($entry, $invalidSource) {
@@ -125,7 +125,7 @@ class Api117a1CourseEntrySourcesCest extends BaseFunctionalCest
                 );
                 Assert::fail('A noncanonical source id must throw InvalidArgumentException.');
             } catch (\InvalidArgumentException $exception) {
-                Assert::assertSame(0, $this->mappingCount($this->offering, $invalidSource['resource_id']));
+                Assert::assertSame(1, $this->mappingCount($this->offering));
             }
         });
     }
@@ -157,6 +157,9 @@ class Api117a1CourseEntrySourcesCest extends BaseFunctionalCest
         } elseif ($case === 'noncanonical') {
             $this->repoint($entry['course_resource_id'], $entry['resource_id'], $source['resource_id']);
             $lookupId .= 'abc';
+        } elseif ($case === 'noncanonical_recorded') {
+            $this->record($this->offering, $entry['course_resource_id'], $source['resource_id']);
+            $lookupId .= 'abc';
         }
 
         Assert::assertSame($expected, $this->find($this->offering, $lookupId), $case);
@@ -171,6 +174,7 @@ class Api117a1CourseEntrySourcesCest extends BaseFunctionalCest
             'other offering' => [['other_offering']],
             'none' => [['none']],
             'noncanonical exact prefix' => [['noncanonical']],
+            'noncanonical recorded prefix' => [['noncanonical_recorded']],
         ];
     }
 
@@ -247,7 +251,7 @@ class Api117a1CourseEntrySourcesCest extends BaseFunctionalCest
                 }
                 Assert::fail($method . ' must require the caller transaction.');
             } catch (\LogicException $exception) {
-                Assert::assertSame(0, $this->mappingCount($this->offering, $source['resource_id']));
+                Assert::assertSame(0, $this->mappingCount($this->offering));
             }
         }
     }
@@ -287,11 +291,11 @@ class Api117a1CourseEntrySourcesCest extends BaseFunctionalCest
         });
     }
 
-    private function mappingCount($offeringId, $sourceResourceId)
+    private function mappingCount($offeringId)
     {
         return (int)\Yii::$app->db->createCommand(
-            'SELECT COUNT(*) FROM course_resource_sources WHERE offering_id = :offering AND source_resource_id = :source',
-            [':offering' => $offeringId, ':source' => $sourceResourceId]
+            'SELECT COUNT(*) FROM course_resource_sources WHERE offering_id = :offering',
+            [':offering' => $offeringId]
         )->queryScalar();
     }
 }
