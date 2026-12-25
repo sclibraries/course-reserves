@@ -224,6 +224,10 @@ class Api117a1CourseEntrySourcesCest extends BaseFunctionalCest
         $entry = $this->fixtures->createElectronicDestination($this->offering, 'transaction-entry');
         $source = $this->fixtures->createElectronicDestination($this->externalOffering, 'transaction-source');
         $service = new CourseEntrySources();
+        $outer = \Yii::$app->db->getTransaction();
+        if ($outer !== null && $outer->isActive) {
+            $outer->commit();
+        }
 
         try {
             $service->record($entry['course_resource_id'], $source['resource_id']);
