@@ -139,6 +139,11 @@ class FacultySubmissionFieldsCest extends BaseFunctionalCest
                 'resource_data' => ['title' => 'Synthetic API-077 added item'],
             ]
         );
+        \Yii::$app->db->createCommand()->insert('resources', ['name' => 'Synthetic API-077 source'])->execute();
+        $sourceId = (int)\Yii::$app->db->getLastInsertID();
+        \Yii::$app->db->createCommand()->insert('resource_metadata', [
+            'resource_id' => $sourceId, 'field_name' => 'custom', 'field_value' => $this->frozenOnlySentinel,
+        ])->execute();
         $responses['add-reuse-resource'] = $this->request(
             $I,
             $this->ownerToken(),
@@ -147,8 +152,10 @@ class FacultySubmissionFieldsCest extends BaseFunctionalCest
                 'faculty-submission/add-reuse-resource',
                 'id' => $this->submissionId,
             ]),
-            ['source_resource_id' => 1]
+            ['source_resource_id' => $sourceId]
         );
+        $stored = \app\models\SubmissionReuseResource::findOne(['source_resource_id' => $sourceId])->source_snapshot_json;
+        \PHPUnit\Framework\Assert::assertStringContainsString($this->frozenOnlySentinel, $stored);
         $responses['create'] = $this->request(
             $I,
             $this->ownerToken(),

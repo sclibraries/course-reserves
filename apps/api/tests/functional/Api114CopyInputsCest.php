@@ -475,6 +475,9 @@ class Api114CopyInputsCest extends Api109FunctionalCest
             'field_name' => 'custom_refresh_key',
             'field_value' => 'Synthetic current custom metadata',
         ])->execute();
+        $db->createCommand()->insert('resource_metadata', [
+            'resource_id' => $resourceId, 'field_name' => 'DoI', 'field_value' => 'Synthetic case variant DOI',
+        ])->execute();
         $oldBibliographicMetadata = array_fill_keys(
             array_keys(SubmissionBibliographicFieldAliases::FIELDS), null
         );
@@ -569,11 +572,13 @@ class Api114CopyInputsCest extends Api109FunctionalCest
                 'field_value' => 'Synthetic current custom metadata',
                 'field' => null,
             ],
+            ['field_name' => 'DoI', 'field_value' => 'Synthetic case variant DOI', 'field' => null],
         ], $projection['copy_inputs']['public_metadata']);
         Assert::assertSame(
             'Synthetic current source metadata title',
             $projection['copy_inputs']['frozen_bibliographic_metadata']['title']
         );
+        Assert::assertNull($projection['copy_inputs']['frozen_bibliographic_metadata']['doi']);
         Assert::assertSame('Synthetic current item', $projection['copy_inputs']['bibliographic_metadata']['title']);
         $snapshot = json_decode(\Yii::$app->db->createCommand(
             'SELECT source_snapshot_json FROM submission_new_resources WHERE id = :id',
@@ -589,14 +594,22 @@ class Api114CopyInputsCest extends Api109FunctionalCest
                 'version' => 1,
                 'title' => 'Synthetic old v1 title',
                 'url' => 'https://old.example.test/v1',
-                'copy_inputs' => [
-                    'additional_links' => [],
-                    'bibliographic_metadata' => $oldBibliographicMetadata,
-                ],
+                'legacy_extension' => ['preserve' => 'v1'],
             ], JSON_UNESCAPED_SLASHES),
         ], ['id' => $itemId])->execute();
         $this->request($I, 'GET', 'workflow-publication/projection', [], ['kind' => 'new', 'id' => $itemId]);
         Assert::assertContains('copy_inputs_incomplete', $this->response($I)['projection']['blockers']);
+        $item = ['kind' => 'new', 'id' => $itemId];
+        $this->request($I, 'POST', 'workflow-publication/ready', ['reason' => 'Synthetic v1 readiness'], $item);
+        Assert::assertSame('manual', $this->response($I)['publication']['readiness']['source']);
+        $this->request($I, 'POST', 'workflow-publication/refresh-copy-inputs', [], $item);
+        $this->request($I, 'GET', 'workflow-publication/state', [], $item);
+        Assert::assertSame($beforeRevision + 2, (int)$this->response($I)['publication']['revision']['draft']);
+        Assert::assertNull($this->response($I)['publication']['readiness']['source']);
+        $this->request($I, 'GET', 'workflow-publication/projection', [], $item);
+        Assert::assertSame($projection['copy_inputs'], $this->response($I)['projection']['copy_inputs']);
+        Assert::assertNotContains('copy_inputs_incomplete', $this->response($I)['projection']['blockers']);
+        Assert::assertStringContainsString('{"preserve":"v1"}', SubmissionNewResource::findOne($itemId)->source_snapshot_json);
     }
 
     public function testSourceLessLegacyReuseRefreshIsRejectedWithoutDroppingFrozenFields(FunctionalTester $I)
