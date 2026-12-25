@@ -70,6 +70,16 @@ class SubmissionBibliographicFieldAliases
         return self::INPUT_FIELDS[$canonical] ?? null;
     }
 
+    public static function canonicalForName($name)
+    {
+        foreach (self::FIELDS as $canonical => $aliases) {
+            if (in_array($name, $aliases, true)) {
+                return $canonical;
+            }
+        }
+        return null;
+    }
+
     public static function firstPresent(array $data, $canonical)
     {
         foreach (self::FIELDS[$canonical] as $alias) {

@@ -7,6 +7,7 @@ use app\models\Resources;
 use app\models\SubmissionNewResource;
 use app\services\PublicationDraftSnapshot;
 use app\services\SubmissionInputProjection;
+use app\services\SubmissionSourceSnapshot;
 
 /** Exercises frozen course-copy inputs through the staff projection routes. */
 class Api114CopyInputsCest extends Api109FunctionalCest
@@ -84,6 +85,7 @@ class Api114CopyInputsCest extends Api109FunctionalCest
             [
                 'url' => 'https://links.example.test/first',
                 'label' => 'Synthetic first link',
+                'description' => 'Synthetic first link description',
                 'order' => 2,
                 'use_proxy' => 1,
                 'use_link_visibility' => 1,
@@ -93,6 +95,7 @@ class Api114CopyInputsCest extends Api109FunctionalCest
             [
                 'url' => 'https://links.example.test/second',
                 'label' => 'Synthetic second link',
+                'description' => null,
                 'order' => 8,
                 'use_proxy' => 0,
                 'use_link_visibility' => 0,
@@ -100,6 +103,14 @@ class Api114CopyInputsCest extends Api109FunctionalCest
                 'end_visibility' => null,
             ],
         ], $before['additional_links']);
+        $customMetadata = array_values(array_filter($before['public_metadata'], function ($row) {
+            return $row['field_name'] === 'custom_private_key';
+        }));
+        Assert::assertSame([
+            ['field_name' => 'custom_private_key', 'field_value' => 'Synthetic custom value one', 'field' => null],
+            ['field_name' => 'custom_private_key', 'field_value' => 'Synthetic custom value two', 'field' => null],
+        ], $customMetadata);
+        Assert::assertNotContains('internal_note', array_column($before['public_metadata'], 'field_name'));
 
         $allowedMetadata = [
             'title', 'authors', 'publisher', 'publicationYear', 'isbn', 'issn', 'doi',
@@ -117,7 +128,7 @@ class Api114CopyInputsCest extends Api109FunctionalCest
         $encoded = json_encode($before);
         foreach ([
             'Synthetic private faculty note', 'Synthetic internal library note', 'Synthetic raw-only value',
-            'Synthetic private metadata',
+            'Synthetic source internal note',
         ] as $privateValue) {
             Assert::assertStringNotContainsString($privateValue, $encoded);
         }
@@ -125,10 +136,16 @@ class Api114CopyInputsCest extends Api109FunctionalCest
         $resource = Resources::findOne($resourceId);
         $resource->name = 'Synthetic later source title';
         Assert::assertTrue($resource->save());
-        \Yii::$app->db->createCommand()->delete('resource_links', [
+        \Yii::$app->db->createCommand()->update('resource_links', [
+            'description' => 'Synthetic later link description',
+        ], [
             'resource_id' => $resourceId,
             'url' => 'https://links.example.test/first',
         ])->execute();
+        \Yii::$app->db->createCommand()->update('resource_metadata', [
+            'field_value' => 'Synthetic later custom value',
+        ], ['resource_id' => $resourceId, 'field_name' => 'custom_private_key',
+            'field_value' => 'Synthetic custom value one'])->execute();
         \Yii::$app->db->createCommand()->insert('resource_links', [
             'resource_id' => $resourceId,
             'url' => 'https://links.example.test/later',
@@ -183,6 +200,14 @@ class Api114CopyInputsCest extends Api109FunctionalCest
         Assert::assertSame('Synthetic admin EDS article metadata', $captured['title']);
         Assert::assertSame('Synthetic admin journal', $captured['journalTitle']);
         Assert::assertSame('2025', $captured['publicationYear']);
+        $publicAuthor = array_values(array_filter(
+            $this->response($I)['projection']['copy_inputs']['public_metadata'], function ($row) {
+                return $row['field_name'] === 'author';
+            }
+        ));
+        Assert::assertSame([[
+            'field_name' => 'author', 'field_value' => 'Synthetic admin EDS author', 'field' => 'authors',
+        ]], $publicAuthor);
 
         $item->resource_data = json_encode([
             'title' => 'Synthetic item with explicit author clear',
@@ -196,6 +221,23 @@ class Api114CopyInputsCest extends Api109FunctionalCest
         );
     }
 
+    public function testCaptureFiltersExactPrivateMetadataNamesAndKeepsFootnotes(FunctionalTester $I)
+    {
+        $resourceId = $this->createSource($this->materialTypeId('ebook'));
+        foreach ([
+            'Internal_Note', 'internal-notes', 'staff_note', 'staff-notes', 'library note', 'library-notes',
+            'faculty_note', 'faculty-notes', 'private_note', 'private-notes', 'footnotes',
+        ] as $fieldName) {
+            \Yii::$app->db->createCommand()->insert('resource_metadata', [
+                'resource_id' => $resourceId,
+                'field_name' => $fieldName,
+                'field_value' => 'Synthetic metadata value',
+            ])->execute();
+        }
+        $metadata = SubmissionSourceSnapshot::capture($resourceId)['copy_inputs']['public_metadata'];
+        Assert::assertSame(['footnotes'], array_column($metadata, 'field_name'));
+    }
+
     public function testStoredPendingLinksAndExplicitClearReachProjectionAndSnapshot(FunctionalTester $I)
     {
         $ebookId = $this->materialTypeId('ebook');
@@ -205,6 +247,7 @@ class Api114CopyInputsCest extends Api109FunctionalCest
             'resource_id' => $resourceId,
             'url' => 'https://links.example.test/frozen',
             'title' => 'Synthetic frozen link',
+            'description' => 'Synthetic frozen description',
             'order' => 1,
         ])->execute();
         $submissionId = $this->createSubmission('pending-link-edits');
@@ -229,6 +272,7 @@ class Api114CopyInputsCest extends Api109FunctionalCest
         $pendingLinks = [[
             'url' => 'https://links.example.test/pending',
             'title' => 'Synthetic pending link',
+            'description' => 'Synthetic pending description',
             'order' => 4,
             'use_proxy' => 1,
             'use_link_visibility' => 1,
@@ -238,6 +282,7 @@ class Api114CopyInputsCest extends Api109FunctionalCest
         $expected = [[
             'url' => 'https://links.example.test/pending',
             'label' => 'Synthetic pending link',
+            'description' => 'Synthetic pending description',
             'order' => 4,
             'use_proxy' => 1,
             'use_link_visibility' => 1,
@@ -315,11 +360,11 @@ class Api114CopyInputsCest extends Api109FunctionalCest
         }
     }
 
-    public function testV1SnapshotBlocksUntilExplicitRefreshEditsDraftAndKeepsPublicationDisabled(FunctionalTester $I)
+    public function testV2SnapshotBlocksUntilExplicitRefreshEditsDraftAndKeepsPublicationDisabled(FunctionalTester $I)
     {
         $ebookId = $this->materialTypeId('ebook');
         $resourceId = $this->createSource($ebookId);
-        $submissionId = $this->createSubmission('v1-refresh');
+        $submissionId = $this->createSubmission('v2-refresh');
         $itemId = (int)\Yii::$app->db->createCommand(
             'SELECT id FROM submission_new_resources WHERE submission_id = :id LIMIT 1',
             [':id' => $submissionId]
@@ -329,7 +374,7 @@ class Api114CopyInputsCest extends Api109FunctionalCest
             'source_resource_id' => (string)$resourceId,
             'resource_data' => json_encode(['title' => 'Synthetic current item']),
             'source_snapshot_json' => json_encode([
-                'version' => 1,
+                'version' => 2,
                 'title' => 'Synthetic old frozen title',
                 'url' => 'https://old.example.test/item',
                 'eds' => ['an' => 'Synthetic preserved EDS identity'],
@@ -371,7 +416,7 @@ class Api114CopyInputsCest extends Api109FunctionalCest
             'SELECT source_snapshot_json FROM submission_new_resources WHERE id = :id',
             [':id' => $itemId]
         )->queryScalar(), true);
-        Assert::assertSame(2, $snapshot['version']);
+        Assert::assertSame(3, $snapshot['version']);
         Assert::assertSame('Synthetic preserved EDS identity', $snapshot['eds']['an']);
         Assert::assertSame(['preserve' => true], $snapshot['legacy_extension']);
         $this->assertNoDestination('new', $itemId);
@@ -561,7 +606,9 @@ class Api114CopyInputsCest extends Api109FunctionalCest
             ['publisher', 'Synthetic press'], ['publicationYear', '2025'], ['isbn', 'Synthetic ISBN'],
             ['issn', 'Synthetic ISSN'], ['doi', '10.0000/api114'], ['journalTitle', 'Synthetic journal'],
             ['volume', '4'], ['issue', '2'], ['edition', 'Third'], ['pages', '1-9'],
-            ['internal_note', 'Synthetic private metadata'], ['custom_private_key', 'Synthetic private metadata'],
+            ['internal_note', 'Synthetic source internal note'],
+            ['custom_private_key', 'Synthetic custom value one'],
+            ['custom_private_key', 'Synthetic custom value two'],
         ] as $field) {
             $db->createCommand()->insert('resource_metadata', [
                 'resource_id' => $resourceId, 'field_name' => $field[0], 'field_value' => $field[1],
@@ -570,10 +617,12 @@ class Api114CopyInputsCest extends Api109FunctionalCest
         foreach ([
             [
                 'url' => 'https://links.example.test/first', 'title' => 'Synthetic first link', 'order' => 2,
+                'description' => 'Synthetic first link description',
                 'use_proxy' => 1, 'use_link_visibility' => 1, 'start_visibility' => '2027-02-01',
             ],
             [
                 'url' => 'https://links.example.test/second', 'title' => 'Synthetic second link', 'order' => 8,
+                'description' => null,
                 'use_proxy' => 0, 'use_link_visibility' => 0,
             ],
         ] as $link) {

@@ -40,6 +40,16 @@ class FacultySubmissionFieldsCest extends BaseFunctionalCest
         \Yii::$app->db->createCommand()->insert('submission_new_resources', [
             'submission_id' => $this->submissionId,
             'resource_data' => json_encode(['title' => 'Synthetic API-077 item', 'materialType' => 'book']),
+            'source_snapshot_json' => json_encode([
+                'version' => 3,
+                'copy_inputs' => [
+                    'public_metadata' => [[
+                        'field_name' => 'custom_public_key',
+                        'field_value' => 'Synthetic frozen-only public metadata',
+                        'field' => null,
+                    ]],
+                ],
+            ]),
             'staff_notes' => 'test-internal-item-note',
             'claimed_by_staff_id' => 'test-api077-staff',
             'claimed_at' => date('Y-m-d H:i:s'),
@@ -395,6 +405,7 @@ class FacultySubmissionFieldsCest extends BaseFunctionalCest
             'test-internal-item-note',
             'test-internal-assignment-note',
             'test-api077-staff',
+            'Synthetic frozen-only public metadata',
         ];
         $found = [];
         if (!is_array($value)) {

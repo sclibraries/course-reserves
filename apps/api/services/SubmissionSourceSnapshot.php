@@ -7,6 +7,11 @@ use Yii;
 /** Captures the versioned, allowlisted source inputs a course-specific copy needs. */
 class SubmissionSourceSnapshot
 {
+    private const PRIVATE_METADATA_FIELDS = [
+        'internalnote', 'internalnotes', 'staffnote', 'staffnotes', 'librarynote', 'librarynotes',
+        'facultynote', 'facultynotes', 'privatenote', 'privatenotes',
+    ];
+
     public static function capture($resourceId)
     {
         $resourceId = SourceResourceId::canonical($resourceId);
@@ -24,7 +29,7 @@ class SubmissionSourceSnapshot
         }
 
         return [
-            'version' => 2,
+            'version' => 3,
             'title' => $source['name'],
             'url' => $source['item_url'],
             'description' => $source['description'],
@@ -42,6 +47,7 @@ class SubmissionSourceSnapshot
                 ],
                 'additional_links' => self::additionalLinks($resourceId),
                 'bibliographic_metadata' => self::bibliographicMetadata($resourceId),
+                'public_metadata' => self::publicMetadata($resourceId),
             ],
         ];
     }
@@ -49,7 +55,7 @@ class SubmissionSourceSnapshot
     public static function emptySnapshot()
     {
         return [
-            'version' => 2,
+            'version' => 3,
             'copy_inputs' => [
                 'primary_link' => [
                     'url' => null,
@@ -62,6 +68,7 @@ class SubmissionSourceSnapshot
                 'bibliographic_metadata' => array_fill_keys(
                     array_keys(SubmissionBibliographicFieldAliases::FIELDS), null
                 ),
+                'public_metadata' => [],
             ],
         ];
     }
@@ -69,14 +76,15 @@ class SubmissionSourceSnapshot
     private static function additionalLinks($resourceId)
     {
         $rows = Yii::$app->db->createCommand(
-            'SELECT url, title, `order`, use_proxy, use_link_visibility, start_visibility, end_visibility '
-            . 'FROM resource_links WHERE resource_id = :id ORDER BY `order`, url, title LOCK IN SHARE MODE',
+            'SELECT url, title, description, `order`, use_proxy, use_link_visibility, start_visibility, end_visibility '
+            . 'FROM resource_links WHERE resource_id = :id ORDER BY `order`, url, title, link_id LOCK IN SHARE MODE',
             [':id' => (int)$resourceId]
         )->queryAll();
         return array_map(function ($row) {
             return [
                 'url' => $row['url'],
                 'label' => $row['title'],
+                'description' => $row['description'],
                 'order' => $row['order'] === null ? null : (int)$row['order'],
                 'use_proxy' => (int)$row['use_proxy'],
                 'use_link_visibility' => (int)$row['use_link_visibility'],
@@ -84,6 +92,26 @@ class SubmissionSourceSnapshot
                 'end_visibility' => $row['end_visibility'],
             ];
         }, $rows);
+    }
+
+    private static function publicMetadata($resourceId)
+    {
+        $rows = Yii::$app->db->createCommand(
+            'SELECT field_name, field_value FROM resource_metadata WHERE resource_id = :resource_id '
+            . 'ORDER BY metadata_id LOCK IN SHARE MODE',
+            [':resource_id' => (int)$resourceId]
+        )->queryAll();
+        $rows = array_filter($rows, function ($row) {
+            $name = strtolower(str_replace(['_', '-', ' '], '', $row['field_name']));
+            return !in_array($name, self::PRIVATE_METADATA_FIELDS, true);
+        });
+        return array_values(array_map(function ($row) {
+            return [
+                'field_name' => $row['field_name'],
+                'field_value' => $row['field_value'],
+                'field' => SubmissionBibliographicFieldAliases::canonicalForName($row['field_name']),
+            ];
+        }, $rows));
     }
 
     private static function bibliographicMetadata($resourceId)

@@ -88,6 +88,9 @@ class SubmissionInputProjection
         $frozenMetadata = isset($frozen['bibliographic_metadata']) && is_array($frozen['bibliographic_metadata'])
             ? $frozen['bibliographic_metadata']
             : [];
+        $frozenBibliographicMetadata = array_key_exists('bibliographic_metadata', $frozen)
+            ? $frozen['bibliographic_metadata']
+            : null;
         foreach (SubmissionBibliographicFieldAliases::FIELDS as $field => $aliases) {
             $correctionField = $field === 'publicationYear' ? 'publication_year' : $field;
             if (array_key_exists($correctionField, $corrections)) {
@@ -120,6 +123,8 @@ class SubmissionInputProjection
                     ? $frozen['additional_links']
                     : []),
             'bibliographic_metadata' => $metadata,
+            'frozen_bibliographic_metadata' => $frozenBibliographicMetadata,
+            'public_metadata' => array_key_exists('public_metadata', $frozen) ? $frozen['public_metadata'] : null,
         ];
     }
 
@@ -146,6 +151,7 @@ class SubmissionInputProjection
             $projected[] = [
                 'url' => $url,
                 'label' => $this->normalize($label),
+                'description' => $this->normalize($link['description'] ?? null),
                 'order' => is_numeric($order) ? (int)$order : (int)$index + 1,
                 'use_proxy' => $this->flag($useProxy),
                 'use_link_visibility' => $this->flag($useVisibility),
@@ -158,7 +164,7 @@ class SubmissionInputProjection
 
     private function copyInputsIncomplete(array $source)
     {
-        return isset($source['version']) && (int)$source['version'] === 1;
+        return isset($source['version']) && (int)$source['version'] < 3;
     }
 
     private function flag($value)

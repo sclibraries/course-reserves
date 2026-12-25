@@ -118,6 +118,7 @@ class Api114ProjectionProtectionTest extends \Codeception\Test\Unit
                 'links' => [[
                     'url' => 'https://links.example.test/source-less',
                     'title' => 'Synthetic submitted link',
+                    'description' => 'Synthetic submitted description',
                     'use_proxy' => 1,
                     'use_link_visibility' => 1,
                     'start_visibility' => '2027-02-01',
@@ -129,6 +130,7 @@ class Api114ProjectionProtectionTest extends \Codeception\Test\Unit
         $this->assertSame([[
             'url' => 'https://links.example.test/source-less',
             'label' => 'Synthetic submitted link',
+            'description' => 'Synthetic submitted description',
             'order' => 1,
             'use_proxy' => 1,
             'use_link_visibility' => 1,
@@ -136,6 +138,78 @@ class Api114ProjectionProtectionTest extends \Codeception\Test\Unit
             'end_visibility' => null,
         ]], $result['copy_inputs']['additional_links']);
         $this->assertStringNotContainsString('private_link_property', json_encode($result['copy_inputs']));
+    }
+
+    public function testProjectionCarriesFrozenPublicMetadataAndCanonicalValuesAndOwnLinkDescription()
+    {
+        $frozenMetadata = [[
+            'field_name' => 'custom_public_key',
+            'field_value' => 'Synthetic frozen public value',
+            'field' => null,
+        ]];
+        $frozenBibliographicMetadata = array_fill_keys(array_keys(SubmissionBibliographicFieldAliases::FIELDS), null);
+        $frozenBibliographicMetadata['title'] = 'Synthetic frozen title';
+        $result = (new SubmissionInputProjection())->project('new', [
+            'id' => 114,
+            'material_type_id' => 9,
+            'resource_data' => json_encode(['links' => [[
+                'url' => 'https://links.example.test/own',
+                'description' => 'Synthetic own link description',
+            ]]]),
+            'source_snapshot_json' => json_encode(['version' => 3, 'copy_inputs' => [
+                'bibliographic_metadata' => $frozenBibliographicMetadata,
+                'public_metadata' => $frozenMetadata,
+            ]]),
+        ], 'ebook', null, true);
+
+        $this->assertSame('Synthetic own link description', $result['copy_inputs']['additional_links'][0]['description']);
+        $this->assertSame($frozenMetadata, $result['copy_inputs']['public_metadata']);
+        $this->assertSame($frozenBibliographicMetadata, $result['copy_inputs']['frozen_bibliographic_metadata']);
+
+        $empty = (new SubmissionInputProjection())->project('new', [
+            'id' => 114,
+            'material_type_id' => 9,
+            'source_snapshot_json' => json_encode(['version' => 3, 'copy_inputs' => [
+                'public_metadata' => [],
+            ]]),
+        ], 'ebook', null, true);
+        $missing = (new SubmissionInputProjection())->project('new', [
+            'id' => 115,
+            'material_type_id' => 9,
+        ], 'ebook', null, true);
+        $this->assertSame([], $empty['copy_inputs']['public_metadata']);
+        $this->assertNull($empty['copy_inputs']['frozen_bibliographic_metadata']);
+        $this->assertNull($missing['copy_inputs']['public_metadata']);
+        $this->assertNull($missing['copy_inputs']['frozen_bibliographic_metadata']);
+    }
+
+    public function testOnlyVersionTwoElectronicItemsWithLocalSourcesAreIncomplete()
+    {
+        $projection = new SubmissionInputProjection();
+        $item = [
+            'id' => 114,
+            'material_type_id' => 9,
+            'source_resource_id' => '501',
+            'source_snapshot_json' => json_encode(['version' => 2]),
+        ];
+        $blocked = $projection->project('new', $item, 'ebook', null, true);
+        $print = $projection->project('new', $item, 'book', null, true);
+        $sourceLess = $projection->project('new', [
+            'id' => 115,
+            'material_type_id' => 9,
+            'source_snapshot_json' => json_encode(['version' => 2]),
+        ], 'ebook', null, true);
+        $uncaptured = $projection->project('new', [
+            'id' => 116,
+            'material_type_id' => 9,
+            'source_resource_id' => '501',
+            'source_snapshot_json' => json_encode(['copy_inputs' => []]),
+        ], 'ebook', null, true);
+
+        $this->assertContains('copy_inputs_incomplete', $blocked['blockers']);
+        $this->assertNotContains('copy_inputs_incomplete', $print['blockers']);
+        $this->assertNotContains('copy_inputs_incomplete', $sourceLess['blockers']);
+        $this->assertNotContains('copy_inputs_incomplete', $uncaptured['blockers']);
     }
 
     public function testEveryBibliographicAliasClearMatchesInputAndCopyProjection()

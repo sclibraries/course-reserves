@@ -160,7 +160,7 @@ class Api119A5ItemInputsCest extends Api116B1ConcurrencyCase
                 'primary_link_start_visibility' => $start, 'primary_link_end_visibility' => $end,
             ],
             'additional_links' => [[
-                'url' => $currentLink, 'label' => 'Synthetic current link', 'order' => 8,
+                'url' => $currentLink, 'label' => 'Synthetic current link', 'description' => null, 'order' => 8,
                 'use_proxy' => 1, 'use_link_visibility' => 1,
                 'start_visibility' => $start, 'end_visibility' => $end,
             ]],
@@ -169,6 +169,9 @@ class Api119A5ItemInputsCest extends Api116B1ConcurrencyCase
                 'publicationYear' => null, 'isbn' => null, 'issn' => null, 'doi' => null,
                 'journalTitle' => null, 'volume' => null, 'issue' => null, 'edition' => null, 'pages' => null,
             ],
+            'public_metadata' => [[
+                'field_name' => 'title', 'field_value' => 'Synthetic current metadata title', 'field' => 'title',
+            ]],
         ], $snapshot['copy_inputs']);
         Assert::assertSame(1, $this->discoveryCount($result['queries']));
     }
