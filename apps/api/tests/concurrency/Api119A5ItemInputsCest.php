@@ -134,6 +134,7 @@ class Api119A5ItemInputsCest extends Api116B1ConcurrencyCase
         $db->createCommand()->insert('resource_links', [
             'resource_id' => $resourceId, 'url' => $currentLink,
             'title' => 'Synthetic current link', 'order' => 8,
+            'description' => 'Synthetic concurrently committed link description',
             'use_proxy' => 1, 'use_link_visibility' => 1,
             'start_visibility' => $start, 'end_visibility' => $end,
         ])->execute();
@@ -160,7 +161,8 @@ class Api119A5ItemInputsCest extends Api116B1ConcurrencyCase
                 'primary_link_start_visibility' => $start, 'primary_link_end_visibility' => $end,
             ],
             'additional_links' => [[
-                'url' => $currentLink, 'label' => 'Synthetic current link', 'description' => null, 'order' => 8,
+                'url' => $currentLink, 'label' => 'Synthetic current link',
+                'description' => 'Synthetic concurrently committed link description', 'order' => 8,
                 'use_proxy' => 1, 'use_link_visibility' => 1,
                 'start_visibility' => $start, 'end_visibility' => $end,
             ]],

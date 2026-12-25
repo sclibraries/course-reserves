@@ -152,10 +152,13 @@ class Api114ProjectionProtectionTest extends \Codeception\Test\Unit
         $result = (new SubmissionInputProjection())->project('new', [
             'id' => 114,
             'material_type_id' => 9,
-            'resource_data' => json_encode(['links' => [[
-                'url' => 'https://links.example.test/own',
-                'description' => 'Synthetic own link description',
-            ]]]),
+            'resource_data' => json_encode([
+                'title' => 'Synthetic effective title',
+                'links' => [[
+                    'url' => 'https://links.example.test/own',
+                    'description' => 'Synthetic own link description',
+                ]],
+            ]),
             'source_snapshot_json' => json_encode(['version' => 3, 'copy_inputs' => [
                 'bibliographic_metadata' => $frozenBibliographicMetadata,
                 'public_metadata' => $frozenMetadata,
@@ -165,6 +168,11 @@ class Api114ProjectionProtectionTest extends \Codeception\Test\Unit
         $this->assertSame('Synthetic own link description', $result['copy_inputs']['additional_links'][0]['description']);
         $this->assertSame($frozenMetadata, $result['copy_inputs']['public_metadata']);
         $this->assertSame($frozenBibliographicMetadata, $result['copy_inputs']['frozen_bibliographic_metadata']);
+        $this->assertSame('Synthetic effective title', $result['copy_inputs']['bibliographic_metadata']['title']);
+        $this->assertSame(
+            'Synthetic frozen title',
+            $result['copy_inputs']['frozen_bibliographic_metadata']['title']
+        );
 
         $empty = (new SubmissionInputProjection())->project('new', [
             'id' => 114,

@@ -87,9 +87,6 @@ class SubmissionInputProjection
         $metadata = array_fill_keys(array_keys(SubmissionBibliographicFieldAliases::FIELDS), null);
         $frozenMetadata = isset($frozen['bibliographic_metadata']) && is_array($frozen['bibliographic_metadata'])
             ? $frozen['bibliographic_metadata']
-            : [];
-        $frozenBibliographicMetadata = array_key_exists('bibliographic_metadata', $frozen)
-            ? $frozen['bibliographic_metadata']
             : null;
         foreach (SubmissionBibliographicFieldAliases::FIELDS as $field => $aliases) {
             $correctionField = $field === 'publicationYear' ? 'publication_year' : $field;
@@ -100,7 +97,7 @@ class SubmissionInputProjection
             list($found, $value) = SubmissionBibliographicFieldAliases::firstPresent($resourceData, $field);
             if ($found) {
                 $metadata[$field] = $this->normalize($value);
-            } elseif (array_key_exists($field, $frozenMetadata)) {
+            } elseif (is_array($frozenMetadata) && array_key_exists($field, $frozenMetadata)) {
                 $metadata[$field] = $this->normalize($frozenMetadata[$field]);
             } elseif (array_key_exists($field, $source)) {
                 $metadata[$field] = $this->normalize($source[$field]);
@@ -123,7 +120,7 @@ class SubmissionInputProjection
                     ? $frozen['additional_links']
                     : []),
             'bibliographic_metadata' => $metadata,
-            'frozen_bibliographic_metadata' => $frozenBibliographicMetadata,
+            'frozen_bibliographic_metadata' => $frozenMetadata,
             'public_metadata' => array_key_exists('public_metadata', $frozen) ? $frozen['public_metadata'] : null,
         ];
     }
@@ -164,7 +161,7 @@ class SubmissionInputProjection
 
     private function copyInputsIncomplete(array $source)
     {
-        return isset($source['version']) && (int)$source['version'] < 3;
+        return isset($source['version']) && (int)$source['version'] < SubmissionSourceSnapshot::VERSION;
     }
 
     private function flag($value)

@@ -14,6 +14,8 @@ class FacultySubmissionFieldsCest extends BaseFunctionalCest
     private $courseCode = 'TST 077';
     private $listingId = 'test-api077-course-listing';
     private $submissionId;
+    private $frozenOnlySentinel = 'Synthetic frozen-only public metadata';
+    private $frozenSourceSnapshot;
 
     public function _before(FunctionalTester $I)
     {
@@ -36,20 +38,21 @@ class FacultySubmissionFieldsCest extends BaseFunctionalCest
             'status' => 'draft',
         ])->execute();
         $this->submissionId = (int) \Yii::$app->db->getLastInsertID();
+        $this->frozenSourceSnapshot = json_encode([
+            'version' => 3,
+            'copy_inputs' => [
+                'public_metadata' => [[
+                    'field_name' => 'custom_public_key',
+                    'field_value' => $this->frozenOnlySentinel,
+                    'field' => null,
+                ]],
+            ],
+        ]);
 
         \Yii::$app->db->createCommand()->insert('submission_new_resources', [
             'submission_id' => $this->submissionId,
             'resource_data' => json_encode(['title' => 'Synthetic API-077 item', 'materialType' => 'book']),
-            'source_snapshot_json' => json_encode([
-                'version' => 3,
-                'copy_inputs' => [
-                    'public_metadata' => [[
-                        'field_name' => 'custom_public_key',
-                        'field_value' => 'Synthetic frozen-only public metadata',
-                        'field' => null,
-                    ]],
-                ],
-            ]),
+            'source_snapshot_json' => $this->frozenSourceSnapshot,
             'staff_notes' => 'test-internal-item-note',
             'claimed_by_staff_id' => 'test-api077-staff',
             'claimed_at' => date('Y-m-d H:i:s'),
@@ -114,6 +117,14 @@ class FacultySubmissionFieldsCest extends BaseFunctionalCest
             ]),
             ['submission_notes' => 'Synthetic API-077 update', 'draft_version' => 0]
         );
+        $replacementItemId = (int) \Yii::$app->db->createCommand(
+            'SELECT id FROM submission_new_resources WHERE submission_id = :id ORDER BY id DESC LIMIT 1',
+            [':id' => $this->submissionId]
+        )->queryScalar();
+        \PHPUnit\Framework\Assert::assertGreaterThan(0, $replacementItemId);
+        \Yii::$app->db->createCommand()->update('submission_new_resources', [
+            'source_snapshot_json' => $this->frozenSourceSnapshot,
+        ], ['id' => $replacementItemId])->execute();
         $responses['add-new-resource'] = $this->request(
             $I,
             $this->ownerToken(),
@@ -209,6 +220,11 @@ class FacultySubmissionFieldsCest extends BaseFunctionalCest
 
         $leaks = [];
         foreach ($responses as $endpoint => $response) {
+            \PHPUnit\Framework\Assert::assertStringNotContainsString(
+                $this->frozenOnlySentinel,
+                json_encode($response),
+                $endpoint . ' exposed frozen metadata inside serialized JSON.'
+            );
             $fields = $this->internalFieldNames($response);
             $sentinels = $this->sentinelValues($response);
             if ($fields || $sentinels) {
@@ -385,6 +401,8 @@ class FacultySubmissionFieldsCest extends BaseFunctionalCest
             'email_confirmation_error_at', 'email_confirmation_queued_at', 'email_confirmation_failed_at',
             'email_confirmation_legacy_sent', 'submitted_by_user_id', 'submitted_by_username',
             'submitted_by_full_name', 'submitted_by_email', 'submitted_by_institution', 'raw_payload',
+            'source_snapshot_json', 'input_projection', 'copy_inputs', 'public_metadata',
+            'frozen_bibliographic_metadata',
         ];
         $fields = [];
         if (!is_array($value)) {
@@ -405,7 +423,7 @@ class FacultySubmissionFieldsCest extends BaseFunctionalCest
             'test-internal-item-note',
             'test-internal-assignment-note',
             'test-api077-staff',
-            'Synthetic frozen-only public metadata',
+            $this->frozenOnlySentinel,
         ];
         $found = [];
         if (!is_array($value)) {

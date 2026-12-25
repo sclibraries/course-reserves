@@ -7,6 +7,8 @@ use Yii;
 /** Captures the versioned, allowlisted source inputs a course-specific copy needs. */
 class SubmissionSourceSnapshot
 {
+    public const VERSION = 3;
+
     private const PRIVATE_METADATA_FIELDS = [
         'internalnote', 'internalnotes', 'staffnote', 'staffnotes', 'librarynote', 'librarynotes',
         'facultynote', 'facultynotes', 'privatenote', 'privatenotes',
@@ -29,7 +31,7 @@ class SubmissionSourceSnapshot
         }
 
         return [
-            'version' => 3,
+            'version' => self::VERSION,
             'title' => $source['name'],
             'url' => $source['item_url'],
             'description' => $source['description'],
@@ -55,7 +57,7 @@ class SubmissionSourceSnapshot
     public static function emptySnapshot()
     {
         return [
-            'version' => 3,
+            'version' => self::VERSION,
             'copy_inputs' => [
                 'primary_link' => [
                     'url' => null,
