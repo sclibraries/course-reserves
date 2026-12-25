@@ -51,11 +51,7 @@ class Api117a1CourseEntrySourcesCest extends BaseFunctionalCest
             ])->execute();
             Assert::fail('The unique offering/source key must reject a second entry.');
         } catch (IntegrityException $exception) {
-            Assert::assertSame(1, (int)$db->createCommand(
-                'SELECT COUNT(*) FROM course_resource_sources '
-                . 'WHERE offering_id = :offering AND source_resource_id = :source',
-                [':offering' => $this->offering, ':source' => $source['resource_id']]
-            )->queryScalar());
+            Assert::assertSame(1, $this->mappingCount($this->offering, $source['resource_id']));
         }
 
         $db->createCommand()->insert('course_resource_sources', [
@@ -74,6 +70,8 @@ class Api117a1CourseEntrySourcesCest extends BaseFunctionalCest
         $entry = $this->fixtures->createElectronicDestination($this->offering, 'record-entry');
         $otherEntry = $this->fixtures->createElectronicDestination($this->offering, 'record-other-entry');
         $source = $this->fixtures->createElectronicDestination($this->externalOffering, 'record-source');
+        $missingSource = $this->fixtures->createElectronicDestination($this->externalOffering, 'record-missing-source');
+        $invalidSource = $this->fixtures->createElectronicDestination($this->externalOffering, 'record-invalid-source');
         $db = \Yii::$app->db;
 
         $this->record($this->offering, $entry['course_resource_id'], $source['resource_id']);
@@ -89,77 +87,91 @@ class Api117a1CourseEntrySourcesCest extends BaseFunctionalCest
             [':offering' => $this->offering, ':source' => $source['resource_id']]
         )->queryScalar());
 
-        try {
-            $this->record($this->offering, $otherEntry['course_resource_id'], $source['resource_id']);
-            Assert::fail('A source recorded for another entry must propagate the unique-key error.');
-        } catch (IntegrityException $exception) {
-            Assert::assertSame((int)$entry['course_resource_id'], (int)$db->createCommand(
-                'SELECT course_resource_id FROM course_resource_sources '
-                . 'WHERE offering_id = :offering AND source_resource_id = :source',
-                [':offering' => $this->offering, ':source' => $source['resource_id']]
-            )->queryScalar());
-        }
-
+        $this->withLocks($this->offering, [$source['resource_id']], [], function () use ($otherEntry, $source, $entry, $createdAt) {
+            try {
+                (new CourseEntrySources())->record($otherEntry['course_resource_id'], $source['resource_id']);
+                Assert::fail('A source recorded for another entry must propagate the unique-key error.');
+            } catch (IntegrityException $exception) {
+                Assert::assertSame(1062, (int)$exception->errorInfo[1]);
+                Assert::assertStringContainsString(
+                    'uq_course_resource_sources_offering_source',
+                    $exception->errorInfo[2]
+                );
+                $row = \Yii::$app->db->createCommand(
+                    'SELECT course_resource_id, created_at FROM course_resource_sources '
+                    . 'WHERE offering_id = :offering AND source_resource_id = :source FOR UPDATE',
+                    [':offering' => $this->offering, ':source' => $source['resource_id']]
+                )->queryOne();
+                Assert::assertSame((int)$entry['course_resource_id'], (int)$row['course_resource_id']);
+                Assert::assertSame($createdAt, $row['created_at']);
+            }
+        });
         $missingEntryId = (int)$db->createCommand(
             'SELECT COALESCE(MAX(course_resource_id), 0) + 1 FROM course_resources'
         )->queryScalar();
-        try {
-            $this->record($this->offering, $missingEntryId, $source['resource_id']);
-            Assert::fail('A missing course entry must throw LogicException.');
-        } catch (\LogicException $exception) {
-            Assert::assertSame(1, (int)$db->createCommand(
-                'SELECT COUNT(*) FROM course_resource_sources WHERE offering_id = :offering',
-                [':offering' => $this->offering]
-            )->queryScalar());
-        }
-
-        $before = (int)$db->createCommand(
-            'SELECT COUNT(*) FROM course_resource_sources WHERE offering_id = :offering',
-            [':offering' => $this->offering]
-        )->queryScalar();
-        try {
-            $this->record($this->offering, $entry['course_resource_id'], $source['resource_id'] . 'abc');
-            Assert::fail('A noncanonical source id must throw InvalidArgumentException.');
-        } catch (\InvalidArgumentException $exception) {
-            Assert::assertSame($before, (int)$db->createCommand(
-                'SELECT COUNT(*) FROM course_resource_sources WHERE offering_id = :offering',
-                [':offering' => $this->offering]
-            )->queryScalar());
-        }
+        $this->withLocks($this->offering, [$missingSource['resource_id']], [], function () use ($missingEntryId, $missingSource) {
+            try {
+                (new CourseEntrySources())->record($missingEntryId, $missingSource['resource_id']);
+                Assert::fail('A missing course entry must throw LogicException.');
+            } catch (\LogicException $exception) {
+                Assert::assertSame(0, $this->mappingCount($this->offering, $missingSource['resource_id']));
+            }
+        });
+        $this->withLocks($this->offering, [], [], function () use ($entry, $invalidSource) {
+            try {
+                (new CourseEntrySources())->record(
+                    $entry['course_resource_id'],
+                    $invalidSource['resource_id'] . 'abc'
+                );
+                Assert::fail('A noncanonical source id must throw InvalidArgumentException.');
+            } catch (\InvalidArgumentException $exception) {
+                Assert::assertSame(0, $this->mappingCount($this->offering, $invalidSource['resource_id']));
+            }
+        });
     }
 
-    public function testFindIsExactFirstRecordedAndOfferingScoped(FunctionalTester $I)
+    /** @dataProvider _findCases */
+    public function testFindIsExactFirstRecordedAndOfferingScoped(FunctionalTester $I, \Codeception\Example $example)
     {
-        $recordedEntry = $this->fixtures->createElectronicDestination($this->offering, 'find-recorded-entry');
-        $recordedEntryB = $this->fixtures->createElectronicDestination($this->offering, 'find-recorded-entry-b');
-        $sourceA = $this->fixtures->createElectronicDestination($this->externalOffering, 'find-source-a');
-        $sourceB = $this->fixtures->createElectronicDestination($this->externalOffering, 'find-source-b');
-        $sourceNone = $this->fixtures->createElectronicDestination($this->externalOffering, 'find-source-none');
-        $exact = $this->fixtures->createElectronicDestination($this->offering, 'find-exact');
+        list($case) = $example[0];
+        $source = $this->fixtures->createElectronicDestination($this->externalOffering, 'find-' . $case);
+        $entry = $this->fixtures->createElectronicDestination($this->offering, 'find-entry-' . $case);
+        $lookupId = $source['resource_id'];
+        $expected = null;
 
-        $this->record($this->offering, $recordedEntry['course_resource_id'], $sourceA['resource_id']);
-        $this->record($this->offering, $recordedEntryB['course_resource_id'], $sourceB['resource_id']);
+        if ($case === 'exact') {
+            $this->repoint($entry['course_resource_id'], $entry['resource_id'], $source['resource_id']);
+            $lookupId = (string)$source['resource_id'];
+            $expected = $entry['course_resource_id'];
+        } elseif ($case === 'recorded') {
+            $this->record($this->offering, $entry['course_resource_id'], $source['resource_id']);
+            $expected = $entry['course_resource_id'];
+        } elseif ($case === 'exact_beats_recorded') {
+            $this->record($this->offering, $entry['course_resource_id'], $source['resource_id']);
+            $exactEntry = $this->fixtures->createElectronicDestination($this->offering, 'find-exact-' . $case);
+            $this->repoint($exactEntry['course_resource_id'], $exactEntry['resource_id'], $source['resource_id']);
+            $expected = $exactEntry['course_resource_id'];
+        } elseif ($case === 'other_offering') {
+            $otherEntry = $this->fixtures->createElectronicDestination($this->otherOffering, 'find-other-entry');
+            $this->record($this->otherOffering, $otherEntry['course_resource_id'], $source['resource_id']);
+        } elseif ($case === 'noncanonical') {
+            $this->repoint($entry['course_resource_id'], $entry['resource_id'], $source['resource_id']);
+            $lookupId .= 'abc';
+        }
 
-        Assert::assertSame($exact['course_resource_id'], $this->find($this->offering, $exact['resource_id']));
-        Assert::assertSame($recordedEntry['course_resource_id'], $this->find($this->offering, $sourceA['resource_id']));
+        Assert::assertSame($expected, $this->find($this->offering, $lookupId), $case);
+    }
 
-        $exactForRecordedSource = $this->fixtures->createElectronicDestination(
-            $this->offering,
-            'find-exact-for-recorded-source'
-        );
-        $this->repoint(
-            $this->offering,
-            $exactForRecordedSource['course_resource_id'],
-            $exactForRecordedSource['resource_id'],
-            $sourceA['resource_id']
-        );
-        Assert::assertSame(
-            $exactForRecordedSource['course_resource_id'],
-            $this->find($this->offering, $sourceA['resource_id'])
-        );
-        Assert::assertNull($this->find($this->otherOffering, $sourceA['resource_id']));
-        Assert::assertNull($this->find($this->offering, $sourceNone['resource_id']));
-        Assert::assertNull($this->find($this->offering, $sourceB['resource_id'] . 'abc'));
+    private function _findCases()
+    {
+        return [
+            'exact' => [['exact']],
+            'recorded' => [['recorded']],
+            'exact beats recorded' => [['exact_beats_recorded']],
+            'other offering' => [['other_offering']],
+            'none' => [['none']],
+            'noncanonical exact prefix' => [['noncanonical']],
+        ];
     }
 
     public function testRecordedSourcesFollowRepointedEntryAndCascadeOnDelete(FunctionalTester $I)
@@ -171,21 +183,18 @@ class Api117a1CourseEntrySourcesCest extends BaseFunctionalCest
         $entry = $this->fixtures->createElectronicDestination($this->offering, 'sequence-entry');
 
         $this->repoint(
-            $this->offering,
             $entry['course_resource_id'],
             $entry['resource_id'],
             $sourceA['resource_id']
         );
         $this->record($this->offering, $entry['course_resource_id'], $sourceA['resource_id']);
         $this->repoint(
-            $this->offering,
             $entry['course_resource_id'],
             $sourceA['resource_id'],
             $sourceB['resource_id']
         );
         $this->record($this->offering, $entry['course_resource_id'], $sourceB['resource_id']);
         $this->repoint(
-            $this->offering,
             $entry['course_resource_id'],
             $sourceB['resource_id'],
             $sourceC['resource_id']
@@ -229,59 +238,60 @@ class Api117a1CourseEntrySourcesCest extends BaseFunctionalCest
             $outer->commit();
         }
 
-        try {
-            $service->record($entry['course_resource_id'], $source['resource_id']);
-            Assert::fail('record must require the caller transaction.');
-        } catch (\LogicException $exception) {
-            Assert::assertSame(0, (int)\Yii::$app->db->createCommand(
-                'SELECT COUNT(*) FROM course_resource_sources WHERE offering_id = :offering',
-                [':offering' => $this->offering]
-            )->queryScalar());
-        }
-        try {
-            $service->find($this->offering, $source['resource_id']);
-            Assert::fail('find must require the caller transaction.');
-        } catch (\LogicException $exception) {
-            Assert::assertSame(0, (int)\Yii::$app->db->createCommand(
-                'SELECT COUNT(*) FROM course_resource_sources WHERE offering_id = :offering',
-                [':offering' => $this->offering]
-            )->queryScalar());
+        foreach (['record', 'find'] as $method) {
+            try {
+                if ($method === 'record') {
+                    $service->record($entry['course_resource_id'], $source['resource_id']);
+                } else {
+                    $service->find($this->offering, $source['resource_id']);
+                }
+                Assert::fail($method . ' must require the caller transaction.');
+            } catch (\LogicException $exception) {
+                Assert::assertSame(0, $this->mappingCount($this->offering, $source['resource_id']));
+            }
         }
     }
 
     private function record($offeringId, $courseResourceId, $sourceResourceId)
     {
-        return Transactional::run(function () use ($offeringId, $courseResourceId, $sourceResourceId) {
-            (new PublicationDestinationLock())->lock([
-                'offering_ids' => [$offeringId],
-                'resource_ids' => [$sourceResourceId],
-            ]);
+        return $this->withLocks($offeringId, [$sourceResourceId], [], function () use ($courseResourceId, $sourceResourceId) {
             return (new CourseEntrySources())->record($courseResourceId, $sourceResourceId);
         });
     }
 
     private function find($offeringId, $sourceResourceId)
     {
-        return Transactional::run(function () use ($offeringId, $sourceResourceId) {
-            (new PublicationDestinationLock())->lock([
-                'offering_ids' => [$offeringId],
-                'resource_ids' => [$sourceResourceId],
-            ]);
+        return $this->withLocks($offeringId, [$sourceResourceId], [], function () use ($offeringId, $sourceResourceId) {
             return (new CourseEntrySources())->find($offeringId, $sourceResourceId);
         });
     }
 
-    private function repoint($offeringId, $courseResourceId, $oldResourceId, $newResourceId)
+    private function repoint($courseResourceId, $oldResourceId, $newResourceId)
     {
-        Transactional::run(function () use ($offeringId, $courseResourceId, $oldResourceId, $newResourceId) {
-            (new PublicationDestinationLock())->lock([
-                'offering_ids' => [$offeringId],
-                'resource_ids' => [$oldResourceId, $newResourceId],
-                'course_resource_ids' => [$courseResourceId],
-            ]);
+        $this->withLocks($this->offering, [$oldResourceId, $newResourceId], [$courseResourceId], function () use ($courseResourceId, $newResourceId) {
             \Yii::$app->db->createCommand()->update('course_resources', [
                 'resource_id' => $newResourceId,
             ], ['course_resource_id' => $courseResourceId])->execute();
         });
+    }
+
+    private function withLocks($offeringId, array $resourceIds, array $courseResourceIds, callable $callback)
+    {
+        return Transactional::run(function () use ($offeringId, $resourceIds, $courseResourceIds, $callback) {
+            (new PublicationDestinationLock())->lock([
+                'offering_ids' => [$offeringId],
+                'resource_ids' => $resourceIds,
+                'course_resource_ids' => $courseResourceIds,
+            ]);
+            return call_user_func($callback);
+        });
+    }
+
+    private function mappingCount($offeringId, $sourceResourceId)
+    {
+        return (int)\Yii::$app->db->createCommand(
+            'SELECT COUNT(*) FROM course_resource_sources WHERE offering_id = :offering AND source_resource_id = :source',
+            [':offering' => $offeringId, ':source' => $sourceResourceId]
+        )->queryScalar();
     }
 }

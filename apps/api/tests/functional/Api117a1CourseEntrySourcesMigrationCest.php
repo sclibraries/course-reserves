@@ -96,15 +96,20 @@ class Api117a1CourseEntrySourcesMigrationCest extends BaseFunctionalCest
             Assert::assertSame('NO', $row['IS_NULLABLE']);
         }
         $createdAt = $db->createCommand(
-            'SELECT DATA_TYPE, IS_NULLABLE, COLUMN_DEFAULT FROM information_schema.COLUMNS '
+            'SELECT DATA_TYPE, IS_NULLABLE, COLUMN_DEFAULT, EXTRA FROM information_schema.COLUMNS '
             . 'WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = "course_resource_sources" '
             . 'AND COLUMN_NAME = "created_at"'
         )->queryOne();
         Assert::assertSame('timestamp', strtolower($createdAt['DATA_TYPE']));
         Assert::assertSame('NO', $createdAt['IS_NULLABLE']);
         Assert::assertStringContainsString('current_timestamp', strtolower($createdAt['COLUMN_DEFAULT']));
+        Assert::assertSame('', $createdAt['EXTRA']);
         Assert::assertSame('InnoDB', $db->createCommand(
             'SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() '
+            . 'AND TABLE_NAME = "course_resource_sources"'
+        )->queryScalar());
+        Assert::assertSame('utf8mb4_unicode_ci', $db->createCommand(
+            'SELECT TABLE_COLLATION FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() '
             . 'AND TABLE_NAME = "course_resource_sources"'
         )->queryScalar());
 
