@@ -203,7 +203,7 @@ class Api134ResourceMetadataCharsetMigrationCest extends BaseFunctionalCest
             $this->offering = $this->fixtures->createOffering('one');
         }
         $destination = $this->fixtures->createElectronicDestination(
-            $this->offering['offering_id'],
+            $this->offering,
             $suffix
         );
         \Yii::$app->db->createCommand()->delete('resource_metadata', [
