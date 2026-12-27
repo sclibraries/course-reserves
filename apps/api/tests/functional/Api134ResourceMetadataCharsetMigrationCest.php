@@ -14,13 +14,13 @@ class Api134ResourceMetadataCharsetMigrationCest extends BaseFunctionalCest
     public function _before(FunctionalTester $I)
     {
         parent::_before($I);
+        $this->fixtures = new Api116AFixture('test-api134-migration-');
+        $this->offering = $this->fixtures->createOffering('one');
     }
 
     public function _after(FunctionalTester $I)
     {
-        if ($this->fixtures !== null) {
-            $this->fixtures->cleanup();
-        }
+        $this->fixtures->cleanup();
         \Yii::$app->db->schema->refresh();
     }
 
@@ -198,10 +198,6 @@ class Api134ResourceMetadataCharsetMigrationCest extends BaseFunctionalCest
 
     private function createResource($suffix)
     {
-        if ($this->fixtures === null) {
-            $this->fixtures = new Api116AFixture('test-api134-migration-');
-            $this->offering = $this->fixtures->createOffering('one');
-        }
         $destination = $this->fixtures->createElectronicDestination(
             $this->offering,
             $suffix
