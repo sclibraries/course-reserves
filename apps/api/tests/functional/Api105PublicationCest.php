@@ -55,14 +55,8 @@ class Api105PublicationCest extends BaseFunctionalCest
             . 'AND item_id = :id AND event_type = "item_marked_ready"', [':id' => $item['id']]
         )->queryOne();
         Assert::assertSame(['test-api105-staff', 'Synthetic manual readiness reason'], array_values($event));
-
-        $this->request($I, 'POST', 'submission-workflow/complete-processing', [], $this->staffToken, [
-            'itemId' => $item['id'],
-        ]);
-        $I->seeResponseCodeIs(409);
-        Assert::assertSame('publication_not_available_yet', $this->response($I)['error_code']);
-        $this->assertNoDestination($item['id']);
     }
+
     public function staffDetailContainsTheSameContractAndItemEditsInvalidateReadiness(FunctionalTester $I)
     {
         $item = $this->createItem('details');

@@ -284,24 +284,6 @@ class SubmissionWorkflowController extends Controller
         ];
     }
 
-    /** Publication is deferred to API-105; this legacy route cannot publish in API-103. */
-    public function actionCompleteProcessing($itemId)
-    {
-        $currentUser = Yii::$app->user->identity;
-        $this->assertClaimActor($currentUser);
-
-        $item = SubmissionNewResource::findOne($itemId);
-        if (!$item) throw new NotFoundHttpException('Item not found');
-        if ($blocked = SubmissionLinkGuard::errorResponse($item->submission)) return $blocked;
-
-        $this->assertItemCanBeMutatedBy($item, $currentUser, 'completed');
-        Yii::$app->response->statusCode = 409;
-        return [
-            'error_code' => 'publication_not_available_yet',
-            'message' => 'Publication will be available in a later release.',
-        ];
-    }
-
     private function assertClaimActor($identity): void
     {
         if (!$this->isStaffWorkflowUser($identity) || empty($identity->id)) {

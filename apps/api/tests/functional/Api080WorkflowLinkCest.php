@@ -476,7 +476,6 @@ class Api080WorkflowLinkCest extends BaseFunctionalCest
         $requests = [
             ['POST', 'submission-workflow/claim-item', [], ['itemId' => $itemId]],
             ['PUT', 'submission-workflow/update-item', ['item_status' => 'in_progress'], ['itemId' => $itemId]],
-            ['POST', 'submission-workflow/complete-processing', [], ['itemId' => $itemId]],
             ['POST', 'checklist/assign-checklist', ['template_id' => $templateId], ['itemId' => $itemId]],
             ['PATCH', 'checklist/update-task', ['completed' => true], ['itemId' => $itemId, 'taskId' => $taskId]],
             ['POST', 'checklist/complete-checklist', [], ['itemId' => $itemId]],

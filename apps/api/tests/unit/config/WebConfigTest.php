@@ -64,15 +64,4 @@ class WebConfigTest extends \Codeception\Test\Unit
         $this->assertContains('http://localhost:5174', $origins);
         $this->assertNotContains('http://127.0.0.1:8080', $origins);
     }
-
-    public function testSubmissionWorkflowCompleteProcessingRouteIsDeclared()
-    {
-        $config = require codecept_root_dir('config/web.php');
-        $rules = $config['components']['urlManager']['rules'];
-        $post = 'POST submission-workflow/item/<itemId:\\d+>/complete-processing';
-        $options = 'OPTIONS submission-workflow/item/<itemId:\\d+>/complete-processing';
-
-        $this->assertSame('submission-workflow/complete-processing', $rules[$post]);
-        $this->assertSame('submission-workflow/options', $rules[$options]);
-    }
 }

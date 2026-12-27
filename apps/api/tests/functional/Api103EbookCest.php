@@ -49,10 +49,6 @@ class Api103EbookCest extends BaseFunctionalCest
         $this->postStep($I, $unlimited['id'], 'readers', 'unlimited');
         Assert::assertSame('prepared', $this->response($I)['finished']['finish_state']);
         $this->assertNotMaterialized($unlimited['id']);
-        $this->request($I, 'POST', 'submission-workflow/complete-processing', [], ['itemId' => $unlimited['id']]);
-        $I->seeResponseCodeIs(409);
-        Assert::assertSame('publication_not_available_yet', $this->response($I)['error_code']);
-        $this->assertNotMaterialized($unlimited['id']);
 
         $limited = $this->createEbookItem('limited');
         $this->startAndClaim($I, $limited['id']);

@@ -551,28 +551,6 @@ class Api113PhysicalIdentityCest extends Api109FunctionalCest
         Assert::assertSame(1, $this->referenceCount($otherId));
     }
 
-    public function submissionPublicationRemainsDisabledForPhysicalIdentityWork(FunctionalTester $I)
-    {
-        $offeringId = $this->createOffering('publication-disabled');
-        $item = $this->createItemForOffering('publication-disabled', $offeringId, 'new');
-        \Yii::$app->db->createCommand()->update('submission_new_resources', [
-            'material_type_id' => $this->materialTypeId('book'),
-            'source_barcode' => 'API113-PUBLICATION-BARCODE',
-            'resource_data' => json_encode(['title' => 'API-113 synthetic print title']),
-        ], ['id' => $item['id']])->execute();
-
-        $this->request($I, 'POST', 'submission-workflow/complete-processing', [], [
-            'itemId' => $item['id'],
-        ]);
-        $I->seeResponseCodeIs(409);
-        Assert::assertSame('publication_not_available_yet', $this->response($I)['error_code']);
-        Assert::assertSame(0, (int)\Yii::$app->db->createCommand(
-            'SELECT COUNT(*) FROM physical_resource_references WHERE offering_id = :offering AND external_resource_id = :id',
-            [':offering' => $offeringId, ':id' => 'API113-PUBLICATION-BARCODE']
-        )->queryScalar());
-        $this->assertNoDestination('new', $item['id']);
-    }
-
     public function migrationUsesMaterializedMarkersKindAndOfferingWithProvenEvidence(FunctionalTester $I)
     {
         MigrationRollback::withTargetDown($this->migrationVersion, function () use ($I) {

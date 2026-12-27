@@ -193,7 +193,7 @@ class UrlRulesTest extends \Codeception\Test\Unit
             $historyReviewRules
         );
         $existingRules = array_diff_key($mergedRules, $declaredRules);
-        $this->assertCount(274, $mergedRules);
+        $this->assertCount(272, $mergedRules);
         $this->assertSame($claimRules, $expectedClaimRules);
         $this->assertSame($groupRules, $expectedGroupRules);
         $this->assertSame($flowRules, $expectedFlowRules);

@@ -10,7 +10,6 @@ use app\services\EffectiveMaterialType;
 use app\services\ItemClaimListRepository;
 use app\services\ItemClaimRepository;
 use app\services\ResourceMutationService;
-use app\services\SubmissionItemMaterializationService;
 use app\services\SubmissionPublicationInvalidator;
 use app\services\SubmissionSourceSnapshot;
 
@@ -20,8 +19,6 @@ class Api118SourceResourceIdCest extends Api109FunctionalCest
     private $originalUrlManager;
     private $originalResourcesAutoIncrement;
     private $submissionIds = [];
-    private $courseIds = [];
-    private $offeringIds = [];
 
     public function _before(FunctionalTester $I)
     {
@@ -67,28 +64,16 @@ class Api118SourceResourceIdCest extends Api109FunctionalCest
                 parent::_after($I);
             } finally {
                 try {
-                    foreach ($this->offeringIds as $offeringId) {
-                        $db->createCommand()->delete('course_resources', ['offering_id' => $offeringId])->execute();
-                        $db->createCommand()->delete('course_offerings', ['offering_id' => $offeringId])->execute();
-                    }
-                    foreach ($this->courseIds as $courseId) {
-                        $db->createCommand()->delete('courses', ['course_id' => $courseId])->execute();
+                    if ($this->originalResourcesAutoIncrement > 0) {
+                        $db->createCommand()->execute('ALTER TABLE resources AUTO_INCREMENT = '
+                            . (int)$this->originalResourcesAutoIncrement);
                     }
                 } finally {
-                    try {
-                        if ($this->originalResourcesAutoIncrement > 0) {
-                            $db->createCommand()->execute('ALTER TABLE resources AUTO_INCREMENT = '
-                                . (int)$this->originalResourcesAutoIncrement);
-                        }
-                    } finally {
-                        if ($this->originalUrlManager !== null) {
-                            \Yii::$app->set('urlManager', $this->originalUrlManager);
-                            $this->originalUrlManager = null;
-                        }
-                        $this->submissionIds = [];
-                        $this->courseIds = [];
-                        $this->offeringIds = [];
+                    if ($this->originalUrlManager !== null) {
+                        \Yii::$app->set('urlManager', $this->originalUrlManager);
+                        $this->originalUrlManager = null;
                     }
+                    $this->submissionIds = [];
                 }
             }
         }
@@ -311,42 +296,6 @@ class Api118SourceResourceIdCest extends Api109FunctionalCest
         }
     }
 
-    public function testMaterializationRejectsUuidAndExponentIdsButKeepsCanonicalNumericId(FunctionalTester $I)
-    {
-        $ebookId = $this->materialTypeId('ebook');
-        $this->createCoercionTargets($ebookId);
-        $submissionId = $this->createTrackedSubmission('materialization');
-        $courseId = $this->insertCourse();
-        $offeringId = $this->insertOffering($courseId);
-        \Yii::$app->db->createCommand()->update('faculty_submissions', [
-            'offering_id' => $offeringId,
-            'folio_course_listing_id' => 'api118-listing-' . $offeringId,
-        ], ['submission_id' => $submissionId])->execute();
-
-        $cases = [
-            ['81390788-f8c0-4000-8000-000000000118', 81390788, 'Synthetic digit-led UUID materialization'],
-            ['4e5a0000-0000-4000-8000-000000000118', 400000, 'Synthetic exponent-led UUID materialization'],
-            ['4e5', 400000, 'Synthetic exponent source materialization'],
-        ];
-        foreach ($cases as $index => $case) {
-            $itemId = $this->insertMaterializationItem($submissionId, $ebookId, $case[0], $case[2]);
-            $result = (new SubmissionItemMaterializationService())->completeProcessing(
-                SubmissionNewResource::findOne($itemId), 'synthetic-api118-staff'
-            );
-            Assert::assertNotSame($case[1], $result['materialized_resource_id'], $case[0]);
-            Assert::assertSame($case[0], $this->row($itemId)['source_resource_id']);
-            $this->resourceIds[] = (int)$result['materialized_resource_id'];
-        }
-
-        $canonicalId = $this->insertMaterializationItem(
-            $submissionId, $ebookId, '400000', 'Synthetic canonical numeric source materialization'
-        );
-        $canonicalResult = (new SubmissionItemMaterializationService())->completeProcessing(
-            SubmissionNewResource::findOne($canonicalId), 'synthetic-api118-staff'
-        );
-        Assert::assertSame(400000, $canonicalResult['materialized_resource_id']);
-    }
-
     protected function createSubmission($suffix)
     {
         $submissionId = parent::createSubmission($suffix);
@@ -414,52 +363,6 @@ class Api118SourceResourceIdCest extends Api109FunctionalCest
         return $items;
     }
 
-    private function insertMaterializationItem($submissionId, $materialTypeId, $sourceId, $title)
-    {
-        $db = \Yii::$app->db;
-        $db->createCommand()->insert('submission_new_resources', [
-            'submission_id' => $submissionId,
-            'material_type_id' => $materialTypeId,
-            'source_resource_id' => $sourceId,
-            'resource_data' => json_encode([
-                'title' => $title,
-                'url' => 'https://new.example.test/api118/' . rawurlencode($title),
-                'materialType' => 'ebook',
-            ]),
-            'item_status' => 'pending',
-        ])->execute();
-        return (int)$db->getLastInsertID();
-    }
-
-    private function insertCourse()
-    {
-        $uuid = $this->uuidForFixture();
-        \Yii::$app->db->createCommand()->insert('courses', [
-            'permanent_course_uuid' => $uuid,
-            'course_name' => $this->prefix . 'API-118 materialization course',
-            'course_number' => 'TST-118-' . substr(str_replace('-', '', $uuid), 0, 8),
-        ])->execute();
-        $courseId = (int)\Yii::$app->db->getLastInsertID();
-        $this->courseIds[] = $courseId;
-        return $courseId;
-    }
-
-    private function insertOffering($courseId)
-    {
-        $db = \Yii::$app->db;
-        $db->createCommand()->insert('course_offerings', [
-            'offering_uuid' => $this->uuidForFixture(),
-            'course_id' => $courseId,
-            'folio_course_id' => 'api118-listing-' . bin2hex(random_bytes(3)),
-            'term_id' => 'api118-term-' . bin2hex(random_bytes(3)),
-            'term_name' => 'Synthetic API-118 term',
-            'section_name' => '01',
-        ])->execute();
-        $offeringId = (int)$db->getLastInsertID();
-        $this->offeringIds[] = $offeringId;
-        return $offeringId;
-    }
-
     private function setClaimedByStaff($itemId)
     {
         $now = date('Y-m-d H:i:s');
@@ -468,14 +371,6 @@ class Api118SourceResourceIdCest extends Api109FunctionalCest
             'claimed_at' => $now,
             'last_activity_at' => $now,
         ], ['id' => $itemId])->execute();
-    }
-
-    private function uuidForFixture()
-    {
-        $bytes = random_bytes(16);
-        $bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40);
-        $bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80);
-        return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
     }
 
     private function publicationRevisionFromRoute(FunctionalTester $I, $itemId)

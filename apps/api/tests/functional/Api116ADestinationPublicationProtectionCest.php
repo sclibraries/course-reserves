@@ -44,28 +44,15 @@ class Api116ADestinationPublicationProtectionCest extends Api116ADestinationRegi
         $this->assertNoRegistryRowsForItem($this->owner);
     }
 
-    public function testProtectionPublicationRemainsDisabledOnTheFrontendCalledUrl(FunctionalTester $I)
+    public function testRemovedCompleteProcessingRouteReturnsNotFoundWithoutRegistryWrites(FunctionalTester $I)
     {
         $itemId = (int)$this->owner['id'];
-        $this->fixtures->setMarkers($this->owner, [
-            'materialized_resource_id' => null,
-            'materialized_course_resource_id' => null,
-            'materialized_physical_reference_id' => null,
-            'materialized_at' => null,
-        ]);
-        Assert::assertSame(200, $I->sendApiRequest(
-            'POST',
-            '/submission-workflow/item/' . $itemId . '/claim',
-            $this->staffToken
-        ));
-
         $status = $I->sendApiRequest(
             'POST',
             '/submission-workflow/item/' . $itemId . '/complete-processing',
             $this->staffToken
         );
-        Assert::assertSame(409, $status);
-        Assert::assertSame('publication_not_available_yet', $this->response($I)['error_code']);
+        Assert::assertSame(404, $status);
         $this->assertNoRegistryRowsForItem($this->owner);
     }
 
