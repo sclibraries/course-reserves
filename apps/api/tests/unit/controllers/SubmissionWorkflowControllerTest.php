@@ -195,49 +195,6 @@ class SubmissionWorkflowControllerTest extends \Codeception\Test\Unit
         ]));
     }
 
-    public function testItemMutationRejectsItemClaimedByAnotherStaffMember()
-    {
-        $controller = new SubmissionWorkflowController('submission-workflow', \Yii::$app);
-        $item = (object) [
-            'item_status' => 'in_progress',
-            'claimed_by' => 'test-other-staff',
-        ];
-
-        $this->expectException(ConflictHttpException::class);
-
-        $this->invokeMethod($controller, 'assertItemCanBeMutatedBy', [
-            $item,
-            (object) ['role' => 'staff', 'id' => 27, 'username' => 'test-current-staff'],
-            'updated',
-        ]);
-    }
-
-    public function testItemMutationAllowsUnclaimedItem()
-    {
-        $controller = new SubmissionWorkflowController('submission-workflow', \Yii::$app);
-        $item = (object) [
-            'item_status' => 'pending',
-            'claimed_by' => null,
-        ];
-
-        $this->assertNull($this->invokeMethod($controller, 'assertItemCanBeMutatedBy', [
-            $item,
-            (object) ['role' => 'staff', 'id' => 27, 'username' => 'test-current-staff'],
-            'updated',
-        ]));
-    }
-
-    public function testItemMutationAllowsClaimOwnerByUsername()
-    {
-        $controller = new SubmissionWorkflowController('submission-workflow', \Yii::$app);
-
-        $this->assertNull($this->invokeMethod($controller, 'assertItemCanBeMutatedBy', [
-            (object) ['claimed_by' => 'test-current-staff'],
-            (object) ['role' => 'staff', 'id' => 27, 'username' => 'test-current-staff'],
-            'updated',
-        ]));
-    }
-
     private function buildSubmission()
     {
         return [

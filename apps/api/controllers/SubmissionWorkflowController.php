@@ -299,20 +299,6 @@ class SubmissionWorkflowController extends Controller
         ];
     }
 
-    private function assertItemCanBeMutatedBy($item, $identity, $action): void
-    {
-        $claimedBy = $item->claimed_by ?? null;
-        $username = $identity->username ?? (string)$identity->id;
-
-        if ($claimedBy !== null && (string)$claimedBy !== (string)$username) {
-            throw new ConflictHttpException(sprintf(
-                'Item is already claimed by staff user %s and cannot be %s by the current user.',
-                $claimedBy,
-                $action
-            ));
-        }
-    }
-
     /**
      * Get all items claimed by the current user
      * Returns items with their parent submission info and course details
