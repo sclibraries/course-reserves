@@ -715,8 +715,8 @@ DROP TABLE IF EXISTS `resource_metadata`;
 CREATE TABLE `resource_metadata` (
   `metadata_id` int(11) NOT NULL AUTO_INCREMENT,
   `resource_id` int(11) NOT NULL,
-  `field_name` varchar(255) NOT NULL,
-  `field_value` text NOT NULL,
+  `field_name` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `field_value` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
   `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
   PRIMARY KEY (`metadata_id`),
   KEY `resource_id` (`resource_id`),

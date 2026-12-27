@@ -32,6 +32,13 @@ class MigrationRollback
 
     public static function migrate($direction)
     {
+        list($exitCode, $output) = self::runMigration($direction);
+        Assert::assertSame(0, $exitCode, $output);
+        return $output;
+    }
+
+    public static function runMigration($direction)
+    {
         $db = \Yii::$app->db;
         if ($db->isActive) {
             $transaction = $db->getTransaction();
@@ -45,8 +52,7 @@ class MigrationRollback
         $exitCode = 0;
         $phpCommand = self::phpCommand();
         exec('cd /app && ' . $phpCommand . ' yii migrate/' . $direction . ' 1 --interactive=0 2>&1', $output, $exitCode);
-        Assert::assertSame(0, $exitCode, implode("\n", $output));
-        return implode("\n", $output);
+        return [$exitCode, implode("\n", $output)];
     }
 
     public static function addColumn($tableName, $columnName, $type)
