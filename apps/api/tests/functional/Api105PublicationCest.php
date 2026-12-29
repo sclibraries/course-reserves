@@ -48,7 +48,7 @@ class Api105PublicationCest extends BaseFunctionalCest
         Assert::assertSame('manual', $publication['readiness']['source']);
         Assert::assertSame('Synthetic manual readiness reason', $publication['readiness']['reason']);
         Assert::assertTrue($publication['actions']['can_publish'] === false);
-        Assert::assertContains('publication_not_available_yet', $publication['actions']['blockers']);
+        Assert::assertContains('unknown_material_type', $publication['actions']['blockers']);
         $this->assertNoDestination($item['id']);
         $event = \Yii::$app->db->createCommand(
             'SELECT actor_username, reason FROM workflow_events WHERE item_kind = "new" '

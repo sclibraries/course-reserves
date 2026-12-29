@@ -29,7 +29,7 @@ class PublicationPolicyTest extends \Codeception\Test\Unit
         ];
         $ordinary = $policy->present($item, $state, ['username' => 'test-staff'], null);
         $this->assertSame('ready', $ordinary['state']);
-        $this->assertTrue($ordinary['pending_edits_publishable']);
+        $this->assertFalse($ordinary['pending_edits_publishable']);
         $publication = $policy->present(
             $item,
             $state,
@@ -58,7 +58,7 @@ class PublicationPolicyTest extends \Codeception\Test\Unit
         ], $publication['duplicate_notice']);
         $this->assertFalse($publication['actions']['can_mark_ready']);
         $this->assertContains('item_attached', $publication['actions']['blockers']);
-        $this->assertContains('publication_not_available_yet', $publication['actions']['blockers']);
+        $this->assertContains('republish_not_available', $publication['actions']['blockers']);
         $this->assertNotContains('not_ready', $publication['actions']['blockers']);
 
         $owned = $policy->present(
@@ -135,5 +135,52 @@ class PublicationPolicyTest extends \Codeception\Test\Unit
             'draft_revision' => 2, 'workflow_revision' => 4,
         ]));
         $this->assertFalse(PublicationPolicy::runMatchesDraft($run, ['draft_revision' => 2]));
+    }
+
+    public function testPublishabilityUsesTheClaimReadinessAndProjectionRules()
+    {
+        $policy = new PublicationPolicy();
+        $item = [
+            'item_kind' => 'new', 'claimed_by' => 'test-staff',
+            'material_type_id' => 999000007, 'access_path' => 'online',
+        ];
+        $state = [
+            'state' => 'ready', 'draft_revision' => 2, 'published_revision' => null,
+            'pending_changes' => 'none', 'readiness_source' => 'manual',
+            'readiness_reason' => 'Synthetic reason', 'readiness_revision' => 2,
+            'readiness_context_json' => json_encode($policy->context($item), JSON_UNESCAPED_SLASHES),
+            'published_destination_json' => null, 'reconciliation_status' => 'not_reconciled',
+            'reconciliation_reason' => null,
+        ];
+        $actor = ['username' => 'test-staff'];
+
+        $ready = $policy->present($item, $state, $actor, null);
+        $this->assertTrue($ready['actions']['can_publish']);
+        $this->assertSame([], $ready['actions']['blockers']);
+
+        $item['item_kind'] = 'reuse';
+        $reused = $policy->present($item, $state, $actor, null);
+        $this->assertFalse($reused['actions']['can_publish']);
+        $this->assertContains('reuse_publish_not_available', $reused['actions']['blockers']);
+
+        $item['item_kind'] = 'new';
+        $item['source_resource_id'] = '999000007';
+        $sourceReuse = $policy->present($item, $state, $actor, null);
+        $this->assertFalse($sourceReuse['actions']['can_publish']);
+        $this->assertContains('reuse_publish_not_available', $sourceReuse['actions']['blockers']);
+        unset($item['source_resource_id']);
+        $blocked = $policy->present($item, $state, $actor, null, null, null, null, ['unknown_material_type']);
+        $this->assertFalse($blocked['actions']['can_publish']);
+        $this->assertContains('unknown_material_type', $blocked['actions']['blockers']);
+
+        $publishedState = array_merge($state, ['published_revision' => 2, 'state' => 'published']);
+        $published = $policy->present($item, $publishedState, $actor, null, null, null, ['mode' => 'owned']);
+        $this->assertSame('published', $published['state']);
+        $this->assertFalse($published['pending_edits_publishable']);
+
+        $pendingState = array_merge($state, ['published_revision' => 1, 'state' => 'published_with_pending_edits']);
+        $pending = $policy->present($item, $pendingState, $actor, null, null, null, ['mode' => 'owned']);
+        $this->assertFalse($pending['actions']['can_publish']);
+        $this->assertContains('republish_not_available', $pending['actions']['blockers']);
     }
 }

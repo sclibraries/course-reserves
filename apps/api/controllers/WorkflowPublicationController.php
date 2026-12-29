@@ -29,6 +29,7 @@ class WorkflowPublicationController extends Controller
             'projection' => Roles::STAFF,
             'refresh-copy-inputs' => Roles::STAFF,
             'ready' => Roles::STAFF,
+            'publish' => Roles::STAFF,
             'options' => Roles::STAFF,
         ]);
     }
@@ -60,6 +61,13 @@ class WorkflowPublicationController extends Controller
     {
         $body = Yii::$app->request->getBodyParams();
         return $this->respond($this->service()->markReady($kind, $id, $this->actor(), $body['reason'] ?? null));
+    }
+
+    public function actionPublish($kind, $id)
+    {
+        $body = Yii::$app->request->getBodyParams();
+        return $this->respond(Yii::$container->get(\app\services\ItemPublisher::class)
+            ->publish($kind, $id, $this->actor(), $body['draft_revision'] ?? null));
     }
 
     private function service()

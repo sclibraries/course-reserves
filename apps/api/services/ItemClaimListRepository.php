@@ -149,6 +149,10 @@ class ItemClaimListRepository
             . 'LEFT JOIN item_flow_runs flow_run ON flow_run.id = (SELECT MAX(run.id) FROM item_flow_runs run '
             . 'WHERE run.item_kind = "' . $kind . '" AND run.item_id = i.id) '
             . 'LEFT JOIN flow_versions flow_version ON flow_version.flow_id = flow_run.flow_id '
-            . 'AND flow_version.version = flow_run.version WHERE ' . $condition;
+            . 'AND flow_version.version = flow_run.version WHERE ' . $condition . ' '
+            . 'AND NOT EXISTS (SELECT 1 FROM submission_publication_state published '
+            . 'WHERE published.item_kind = "' . $kind . '" AND published.item_id = i.id '
+            . 'AND published.published_revision IS NOT NULL '
+            . 'AND published.published_revision >= published.draft_revision)';
     }
 }

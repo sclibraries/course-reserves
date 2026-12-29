@@ -30,7 +30,7 @@ class Api116ADestinationPublicationProtectionCest extends Api116ADestinationRegi
         }
     }
 
-    public function testProtectionReadinessGateStillReportsPublicationUnavailable(FunctionalTester $I)
+    public function testProtectionReadinessGateReportsProjectionBlockers(FunctionalTester $I)
     {
         $itemId = (int)$this->owner['id'];
         $this->claim($I, 'new', $itemId);
@@ -40,7 +40,7 @@ class Api116ADestinationPublicationProtectionCest extends Api116ADestinationRegi
         $I->seeResponseCodeIs(200);
         $publication = $this->response($I)['publication'];
         Assert::assertFalse($publication['actions']['can_publish']);
-        Assert::assertContains('publication_not_available_yet', $publication['actions']['blockers']);
+        Assert::assertContains('unknown_material_type', $publication['actions']['blockers']);
         $this->assertNoRegistryRowsForItem($this->owner);
     }
 

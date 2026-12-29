@@ -138,10 +138,12 @@ class UrlRulesTest extends \Codeception\Test\Unit
             'GET workflow/item/<kind:(new|reuse)>/<id:\\d+>/projection' => 'workflow-publication/projection',
             'POST workflow/item/<kind:(new|reuse)>/<id:\\d+>/refresh-copy-inputs' => 'workflow-publication/refresh-copy-inputs',
             'POST workflow/item/<kind:(new|reuse)>/<id:\\d+>/ready' => 'workflow-publication/ready',
+            'POST workflow/item/<kind:(new|reuse)>/<id:\\d+>/publish' => 'workflow-publication/publish',
             'OPTIONS workflow/item/<kind:(new|reuse)>/<id:\\d+>/publication' => 'workflow-publication/options',
             'OPTIONS workflow/item/<kind:(new|reuse)>/<id:\\d+>/projection' => 'workflow-publication/options',
             'OPTIONS workflow/item/<kind:(new|reuse)>/<id:\\d+>/refresh-copy-inputs' => 'workflow-publication/options',
             'OPTIONS workflow/item/<kind:(new|reuse)>/<id:\\d+>/ready' => 'workflow-publication/options',
+            'OPTIONS workflow/item/<kind:(new|reuse)>/<id:\\d+>/publish' => 'workflow-publication/options',
         ];
         $corsRules = [
             'GET physical-resource/by-external-id/<external_id>' => 'physical-resource/get-by-external-id',
@@ -193,7 +195,7 @@ class UrlRulesTest extends \Codeception\Test\Unit
             $historyReviewRules
         );
         $existingRules = array_diff_key($mergedRules, $declaredRules);
-        $this->assertCount(272, $mergedRules);
+        $this->assertCount(274, $mergedRules);
         $this->assertSame($claimRules, $expectedClaimRules);
         $this->assertSame($groupRules, $expectedGroupRules);
         $this->assertSame($flowRules, $expectedFlowRules);
@@ -308,6 +310,12 @@ class UrlRulesTest extends \Codeception\Test\Unit
             ]],
             ['POST', 'workflow/item/reuse/999007220/refresh-copy-inputs', [
                 'workflow-publication/refresh-copy-inputs', ['kind' => 'reuse', 'id' => '999007220'],
+            ]],
+            ['POST', 'workflow/item/new/999007222/publish', [
+                'workflow-publication/publish', ['kind' => 'new', 'id' => '999007222'],
+            ]],
+            ['OPTIONS', 'workflow/item/reuse/999007223/publish', [
+                'workflow-publication/options', ['kind' => 'reuse', 'id' => '999007223'],
             ]],
             ['OPTIONS', 'workflow/item/new/999007221/refresh-copy-inputs', [
                 'workflow-publication/options', ['kind' => 'new', 'id' => '999007221'],

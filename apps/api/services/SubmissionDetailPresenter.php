@@ -116,13 +116,24 @@ class SubmissionDetailPresenter
                 }
             }
         }
+        $inputProjections = [];
+        if ($actor !== null) {
+            foreach ($publicationItems as $entry) {
+                $key = $entry['kind'] . ':' . (int)$entry['id'];
+                $result = $this->inputProjection->project($entry['kind'], (int)$entry['id']);
+                if (($result['status'] ?? null) === 200) {
+                    $inputProjections[$key] = $result['body']['projection'];
+                }
+            }
+        }
+
         $publicationContracts = [];
         if ($actor !== null) {
             $publicationContracts = $this->publication->contractsForSubmission(
                 (int)($submission['submission_id'] ?? 0), $publicationItems, [
                     'username' => $actor->username ?? (string)$actor->id,
                     'role' => $actor->role,
-                ], $flowRuns, $mappedFlows
+                ], $flowRuns, $mappedFlows, $inputProjections
             );
         }
 
@@ -149,11 +160,8 @@ class SubmissionDetailPresenter
                 $mappedFlow = $run ? null : ($mappedFlows[(int)EffectiveMaterialType::id($item)] ?? null);
                 $item['flow'] = $this->flowStatePresenter->summary($run, $mappedFlow);
                 $item['publication'] = $publicationContracts[$flowKey] ?? null;
-                if ($actor !== null && (int)($item['id'] ?? 0) > 0) {
-                    $projection = $this->inputProjection->project($kind, (int)$item['id']);
-                    if (($projection['status'] ?? null) === 200) {
-                        $item['input_projection'] = $projection['body']['projection'];
-                    }
+                if (isset($inputProjections[$flowKey])) {
+                    $item['input_projection'] = $inputProjections[$flowKey];
                 }
                 $submission[$collection][$index] = $item;
             }

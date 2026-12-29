@@ -17,6 +17,7 @@ class SubmissionPublicationStateService
     private $mappingReads;
     private $itemProjection;
     private $publicationItems;
+    private $inputProjection;
 
     public function __construct($states = null, $claims = null, $items = null, $flows = null, $events = null, $policy = null)
     {
@@ -28,6 +29,7 @@ class SubmissionPublicationStateService
         $this->mappingReads = new FlowMappingReadRepository();
         $this->itemProjection = new ItemWriteLockProjection();
         $this->publicationItems = new PublicationItemStatusReader();
+        $this->inputProjection = Yii::$container->get(SubmissionInputProjectionService::class);
     }
 
     public function contract($kind, $itemId, array $actor)
@@ -38,14 +40,23 @@ class SubmissionPublicationStateService
             $mapping = $run ? null : $this->mappingReads->materialTypeFlow(EffectiveMaterialType::id($item));
             $lastEvent = $this->states->lastClaimEvent($kind, $itemId);
             $publicationItemStatus = $this->publicationItems->forItem($kind, $itemId);
+            $projection = $this->inputProjection->projectLocked($kind, $item, $state);
             $publication = $this->policy->present(
-                $item, $state, $actor, $run, $lastEvent, $mapping, $publicationItemStatus
+                $item, $state, $actor, $run, $lastEvent, $mapping, $publicationItemStatus,
+                $projection['blockers']
             );
             return $this->result(200, ['publication' => $publication]);
         });
     }
 
-    public function contractsForSubmission($submissionId, array $items, array $actor, array $runs, array $mappings)
+    public function contractsForSubmission(
+        $submissionId,
+        array $items,
+        array $actor,
+        array $runs,
+        array $mappings,
+        array $inputProjections = []
+    )
     {
         $states = $this->states->forSubmission($submissionId);
         $references = [];
@@ -62,9 +73,11 @@ class SubmissionPublicationStateService
             $run = $runs[$key] ?? null;
             $materialTypeId = (int)EffectiveMaterialType::id($item);
             $mapping = $run ? null : ($mappings[$materialTypeId] ?? null);
+            $item['item_kind'] = $entry['kind'];
+            $projection = $inputProjections[$key] ?? null;
             $contracts[$key] = $this->policy->present(
                 $item, $state, $actor, $run, $lastEvents[$key] ?? null, $mapping,
-                $publicationStatuses[$key] ?? null
+                $publicationStatuses[$key] ?? null, is_array($projection) ? ($projection['blockers'] ?? []) : []
             );
         }
         return $contracts;
@@ -124,8 +137,10 @@ class SubmissionPublicationStateService
             $updated = $this->itemProjection->reread($kind, $itemId, $item['submission_id']);
             $saved = $this->states->find($kind, $itemId);
             $lastEvent = $this->states->lastClaimEvent($kind, $itemId);
+            $projection = $this->inputProjection->projectLocked($kind, $updated, $saved);
             $publication = $this->policy->present(
-                $updated, $saved, $actor, $run, $lastEvent, $mapping, $publicationItemStatus
+                $updated, $saved, $actor, $run, $lastEvent, $mapping, $publicationItemStatus,
+                $projection['blockers']
             );
             return $this->result(200, ['publication' => $publication]);
         });

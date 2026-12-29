@@ -53,7 +53,8 @@ class PublicationPolicy
         ?array $run,
         $lastClaimEvent = null,
         ?array $mapping = null,
-        ?array $publicationItemStatus = null
+        ?array $publicationItemStatus = null,
+        array $projectionBlockers = []
     )
     {
         $flowReady = self::runMatchesDraft($run, $state);
@@ -89,9 +90,8 @@ class PublicationPolicy
             $pendingChanges = 'pending';
         }
         $ready = $readiness !== null;
-        $publicationState = $ready ? 'ready' : ($hasPublished
-            ? ($publishedRevision < $draftRevision ? 'published_with_pending_edits' : 'published')
-            : 'pending');
+        $publicationState = $hasPublished && $publishedRevision >= $draftRevision ? 'published'
+            : ($ready ? 'ready' : ($hasPublished ? 'published_with_pending_edits' : 'pending'));
 
         $actorName = (string)($actor['username'] ?? $actor['id'] ?? '');
         $claimedBy = (string)($item['claimed_by'] ?? '');
@@ -115,7 +115,27 @@ class PublicationPolicy
         if (!$ready && !$isAttached) {
             $blockers[] = 'not_ready';
         }
-        $blockers[] = 'publication_not_available_yet';
+        $kind = $item['item_kind'] ?? ($item['kind'] ?? null);
+        $sourceId = $item['source_resource_id'] ?? null;
+        $isReused = $kind === 'reuse' || ($sourceId !== null && trim((string)$sourceId) !== '');
+        $changedRepublish = $hasPublished && $publishedRevision < $draftRevision;
+        $publishedDestinationMissing = $hasPublished && !$changedRepublish
+            && !$isAttached && ($publicationItemStatus['mode'] ?? null) !== 'owned';
+        if ($isAttached) {
+            $blockers[] = 'item_attached';
+        }
+        if ($isReused) {
+            $blockers[] = 'reuse_publish_not_available';
+        }
+        if ($changedRepublish) {
+            $blockers[] = 'republish_not_available';
+        }
+        if ($publishedDestinationMissing) {
+            $blockers[] = 'published_destination_missing';
+        }
+        $blockers = array_merge($blockers, $projectionBlockers);
+        $canPublish = $isClaimHolder && $ready && !$isAttached && !$isReused
+            && !$changedRepublish && !$publishedDestinationMissing && !$projectionBlockers;
 
         $publication = [
             'publication_mode' => $publicationItemStatus['mode'] ?? null,
@@ -123,7 +143,7 @@ class PublicationPolicy
             'has_published_version' => $hasPublished,
             'pending_changes' => $pendingChanges,
             'has_pending_edits' => $pendingChanges === 'unknown' ? null : $pendingChanges === 'pending',
-            'pending_edits_publishable' => $ready && (!$hasPublished || $draftRevision > $publishedRevision),
+            'pending_edits_publishable' => $ready && !$hasPublished,
             'readiness' => $readiness ?: [
                 'source' => null, 'reason' => null, 'revision' => null, 'context' => null,
             ],
@@ -135,7 +155,7 @@ class PublicationPolicy
             ],
             'actions' => [
                 'can_mark_ready' => $isClaimHolder,
-                'can_publish' => false,
+                'can_publish' => $canPublish,
                 'blockers' => array_values(array_unique($blockers)),
             ],
         ];
