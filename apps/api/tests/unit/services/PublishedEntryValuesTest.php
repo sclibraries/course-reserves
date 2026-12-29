@@ -66,6 +66,9 @@ class PublishedEntryValuesTest extends \Codeception\Test\Unit
                     'use_link_visibility' => 0, 'start_visibility' => null, 'end_visibility' => '2027-07-10',
                 ]],
             ]],
+            'day picked in California' => [['inputs' => ['display_end_date' => '2027-01-10T08:00:00.000Z']], 200, [
+                'display_end_date' => '2027-01-10',
+            ]],
             'bad date' => [['inputs' => ['display_end_date' => '2027-02-30']], 422, [
                 'error_code' => 'publication_data_too_long',
             ]],

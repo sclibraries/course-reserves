@@ -47,7 +47,7 @@ class Api110PublicationCest extends Api109FunctionalCest
         ]);
         $folderName = $this->prefix . 'folder';
         $this->linkRenamedFolder($item['submission_id'], $folderName);
-        $db->createCommand()->update('submission_new_resources', [
+        \Yii::$app->db->createCommand()->update('submission_new_resources', [
             'folder_name' => $folderName, 'position_in_folder' => 0, 'display_order' => 8,
             'public_note' => 'Synthetic student note', 'assigned_pages' => '4-6',
         ], ['id' => $item['id']])->execute();

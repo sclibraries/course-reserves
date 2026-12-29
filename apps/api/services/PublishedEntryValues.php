@@ -192,24 +192,13 @@ class PublishedEntryValues
         if ($date !== false && $date->format('Y-m-d') === $value) {
             return [true, $value];
         }
-        if (preg_match('/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?Z$/D', $value, $parts) !== 1) {
+        // The faculty form saves a picked day as a JavaScript ISO timestamp.
+        $format = 'Y-m-d\TH:i:s.v\Z';
+        $date = \DateTimeImmutable::createFromFormat('!' . $format, $value, new \DateTimeZone('UTC'));
+        if ($date === false || $date->format($format) !== $value) {
             return [false, null];
         }
-        $timestamp = $parts[1] . 'T' . $parts[2] . ':' . $parts[3] . ':' . $parts[4] . '.'
-            . str_pad($parts[5] ?? '', 6, '0');
-        $date = \DateTimeImmutable::createFromFormat(
-            '!Y-m-d\TH:i:s.u', $timestamp, new \DateTimeZone('UTC')
-        );
-        $errors = \DateTimeImmutable::getLastErrors();
-        if ($date === false || ($errors !== false && ($errors['warning_count'] || $errors['error_count']))
-            || $date->format('Y-m-d\TH:i:s.u') !== $timestamp) {
-            return [false, null];
-        }
-        $local = $date->setTimezone(new \DateTimeZone('America/New_York'));
-        if ($local->format('H:i:s.u') !== '00:00:00.000000') {
-            return [false, null];
-        }
-        return [true, $local->format('Y-m-d')];
+        return [true, $date->setTimezone(new \DateTimeZone('America/New_York'))->format('Y-m-d')];
     }
 
     private function fitsChars($value, $limit)
