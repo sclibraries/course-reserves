@@ -116,8 +116,7 @@ class PublicationPolicy
             $blockers[] = 'not_ready';
         }
         $kind = $item['item_kind'] ?? ($item['kind'] ?? null);
-        $sourceId = $item['source_resource_id'] ?? null;
-        $isReused = $kind === 'reuse' || ($sourceId !== null && trim((string)$sourceId) !== '');
+        $isReused = $kind === 'reuse' || SourceResourceId::canonical($item['source_resource_id'] ?? null) !== null;
         $changedRepublish = $hasPublished && $publishedRevision < $draftRevision;
         $publishedDestinationMissing = $hasPublished && !$changedRepublish
             && !$isAttached && ($publicationItemStatus['mode'] ?? null) !== 'owned';

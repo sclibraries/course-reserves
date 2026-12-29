@@ -13,7 +13,6 @@ trait Api110PublicationSupport
     public function _before(FunctionalTester $I)
     {
         parent::_before($I);
-        \Yii::$app->db->createCommand('DROP TRIGGER IF EXISTS ' . $this->failureTrigger)->execute();
         $db = \Yii::$app->db;
         $db->createCommand()->insert('courses', [
             'course_name' => $this->prefix . 'course',
@@ -38,6 +37,7 @@ trait Api110PublicationSupport
         $db->createCommand('DROP TRIGGER IF EXISTS ' . $this->failureTrigger)->execute();
         $this->cleanupPublishedRows();
         parent::_after($I);
+        $db->createCommand()->delete('users', ['username' => $this->prefix . 'other'])->execute();
         if ($this->groupId) {
             $db->createCommand()->delete('staff_groups', ['id' => $this->groupId])->execute();
         }
@@ -77,7 +77,7 @@ trait Api110PublicationSupport
 
     private function claimAndReady(FunctionalTester $I, array $item)
     {
-        $this->claim($I, $item);
+        $this->claim($I, $item['kind'], $item['id']);
         $this->ready($I, $item);
     }
 

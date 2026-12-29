@@ -32,7 +32,7 @@ class SubmissionInputProjectionService
         });
     }
 
-    public function projectLocked($kind, array $item, array $state)
+    public function projectLocked($kind, array $item, ?array $state)
     {
         $referenceId = (int)($item['materialized_physical_reference_id'] ?? 0);
         if ($referenceId > 0 && !empty($item['offering_id'])) {

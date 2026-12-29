@@ -78,7 +78,7 @@ class ItemPublisher
                 if (($publicationItemStatus['mode'] ?? null) === 'attached') {
                     $this->refuse(409, ['error_code' => 'item_attached']);
                 }
-                if ($kind === 'reuse' || trim((string)($item['source_resource_id'] ?? '')) !== '') {
+                if ($kind === 'reuse' || SourceResourceId::canonical($item['source_resource_id'] ?? null) !== null) {
                     $this->refuse(409, ['error_code' => 'reuse_publish_not_available']);
                 }
                 if ($state['published_revision'] !== null

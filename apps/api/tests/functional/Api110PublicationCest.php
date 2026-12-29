@@ -145,7 +145,7 @@ class Api110PublicationCest extends Api109FunctionalCest
         Assert::assertSame($counts, $this->publishedCounts());
         Assert::assertSame(1, $this->itemPublishedEvents($item));
 
-        $this->claim($I, $item);
+        $this->claim($I, $item['kind'], $item['id']);
         $this->request($I, 'PUT', 'workflow-item-details/update', [
             'public_note' => 'Synthetic pending edit',
         ], ['kind' => 'new', 'id' => $item['id']]);
@@ -169,7 +169,8 @@ class Api110PublicationCest extends Api109FunctionalCest
             'displayStartDate' => '2027-01-02',
         ]);
         \Yii::$app->db->createCommand()->update('submission_new_resources', [
-            'is_reuse' => 1, 'public_note' => 'Synthetic print note', 'assigned_pages' => '10-12',
+            'is_reuse' => 1, 'source_resource_id' => '00000000-0000-4000-8000-000000001112',
+            'public_note' => 'Synthetic print note', 'assigned_pages' => '10-12',
             'folder_name' => $this->prefix . 'print-folder', 'position_in_folder' => 5, 'display_order' => 9,
         ], ['id' => $item['id']])->execute();
         \Yii::$app->db->createCommand()->insert('submission_folders', [
@@ -187,7 +188,7 @@ class Api110PublicationCest extends Api109FunctionalCest
         Assert::assertSame($instanceId, $row['external_resource_id']);
         Assert::assertSame($instanceId, $row['folio_instance_id']);
         Assert::assertSame('verified', $row['identity_status']);
-        Assert::assertSame('Synthetic print title', $row['display_name']);
+        Assert::assertSame('Synthetic API-110 print title', $row['display_name']);
         Assert::assertSame('Synthetic print note', $row['public_note']);
         Assert::assertSame('10-12', $row['assigned_pages']);
         Assert::assertSame('2027-01-02', $row['start_visibility']);
@@ -257,7 +258,7 @@ class Api110PublicationCest extends Api109FunctionalCest
                 $this->requestAs($I, 'POST', 'workflow-claim/claim', [], $this->otherToken, $item);
                 $I->seeResponseCodeIs(200);
             } else {
-                $this->claim($I, $item);
+                $this->claim($I, $item['kind'], $item['id']);
                 if (!empty($case['ready'])) {
                     $this->ready($I, $item);
                 }
@@ -283,6 +284,7 @@ class Api110PublicationCest extends Api109FunctionalCest
         ]);
         $this->claimAndReady($I, $item);
         $db = \Yii::$app->db;
+        $db->getTransaction()->commit();
         $db->createCommand(
             'CREATE TRIGGER ' . $this->failureTrigger . ' BEFORE INSERT ON course_resources FOR EACH ROW '
             . 'SIGNAL SQLSTATE "45000" SET MESSAGE_TEXT = "Synthetic API-110 row failure"'
