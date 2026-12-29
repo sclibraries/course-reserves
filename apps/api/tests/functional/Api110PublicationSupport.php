@@ -105,6 +105,19 @@ trait Api110PublicationSupport
         $this->groupId = (int)\Yii::$app->db->getLastInsertID();
     }
 
+    private function linkRenamedFolder($submissionId, $folderName)
+    {
+        $db = \Yii::$app->db;
+        $db->createCommand()->insert('folders', ['name' => $this->prefix . 'folder-before-rename'])->execute();
+        $db->createCommand()->insert('submission_folders', [
+            'submission_id' => $submissionId, 'folder_name' => $this->prefix . 'folder-before-rename',
+            'course_folder_id' => (int)$db->getLastInsertID(), 'display_order' => 3,
+        ])->execute();
+        $db->createCommand()->update('submission_folders', ['folder_name' => $folderName], [
+            'folder_id' => (int)$db->getLastInsertID(),
+        ])->execute();
+    }
+
     private function assertAbsentFromLists(array $item)
     {
         \Yii::$app->db->createCommand()->update('submission_new_resources', [

@@ -17,7 +17,7 @@ class Api110PublicationCest extends Api109FunctionalCest
             'title' => 'Synthetic API-110 online title',
             'url' => $onlineUrl,
             'description' => 'Synthetic online description',
-            'authors' => 'Synthetic online author',
+            'authors' => ['Synthetic online author', ' ', 'Synthetic second author'],
             'publisher' => 'Synthetic Press',
             'publicationYear' => '2027',
             'isbn' => 'Synthetic ISBN',
@@ -28,7 +28,7 @@ class Api110PublicationCest extends Api109FunctionalCest
             'issue' => '2',
             'edition' => 'Third',
             'pages' => '1-9',
-            'displayStartDate' => '2027-01-10',
+            'displayStartDate' => '2027-01-10T05:00:00.000Z',
             'displayEndDate' => '2027-05-10',
             'useProxy' => 1,
             'usePrimaryLinkVisibility' => 1,
@@ -46,10 +46,8 @@ class Api110PublicationCest extends Api109FunctionalCest
             ]],
         ]);
         $folderName = $this->prefix . 'folder';
-        \Yii::$app->db->createCommand()->insert('submission_folders', [
-            'submission_id' => $item['submission_id'], 'folder_name' => $folderName, 'display_order' => 3,
-        ])->execute();
-        \Yii::$app->db->createCommand()->update('submission_new_resources', [
+        $this->linkRenamedFolder($item['submission_id'], $folderName);
+        $db->createCommand()->update('submission_new_resources', [
             'folder_name' => $folderName, 'position_in_folder' => 0, 'display_order' => 8,
             'public_note' => 'Synthetic student note', 'assigned_pages' => '4-6',
         ], ['id' => $item['id']])->execute();
@@ -71,7 +69,7 @@ class Api110PublicationCest extends Api109FunctionalCest
             . 'WHERE cr.offering_id = :offering', [':offering' => $this->offeringId]
         )->queryOne();
         Assert::assertSame('Synthetic API-110 online title', $entry['name']);
-        Assert::assertSame($onlineUrl, $entry['item_url']);
+        Assert::assertSame('https://libproxy.smith.edu/login?url=' . $onlineUrl, $entry['item_url']);
         Assert::assertSame(1, (int)$entry['use_proxy']);
         Assert::assertSame('Synthetic online description', $entry['description']);
         Assert::assertSame('Synthetic student note', $entry['external_note']);
@@ -93,7 +91,7 @@ class Api110PublicationCest extends Api109FunctionalCest
             [':id' => $entry['resource_id']]
         )->queryAll();
         Assert::assertSame([
-            'author' => 'Synthetic online author', 'publisher' => 'Synthetic Press',
+            'author' => 'Synthetic online author; Synthetic second author', 'publisher' => 'Synthetic Press',
             'publication_date' => '2027', 'isbn' => 'Synthetic ISBN', 'issn' => 'Synthetic ISSN',
             'doi' => '10.0000/api110', 'journal_title' => 'Synthetic Journal', 'volume' => '0',
             'issue' => '2', 'edition' => 'Third', 'pages' => '1-9',
@@ -102,6 +100,9 @@ class Api110PublicationCest extends Api109FunctionalCest
             'SELECT url, title, description, `order`, use_proxy, use_link_visibility, start_visibility, end_visibility '
             . 'FROM resource_links WHERE resource_id = :id', [':id' => $entry['resource_id']]
         )->queryOne();
+        Assert::assertSame(
+            'https://libproxy.smith.edu/login?url=https://links.example.test/api110/secondary', $link['url']
+        );
         Assert::assertSame('Synthetic secondary title', $link['title']);
         Assert::assertSame('Synthetic secondary description', $link['description']);
         Assert::assertSame(7, (int)$link['order']);
@@ -166,12 +167,12 @@ class Api110PublicationCest extends Api109FunctionalCest
         $item = $this->createItem('print', 'book', 'new', [
             'title' => 'Synthetic API-110 print title',
             'eds' => ['an' => $this->accession($instanceId)],
-            'displayStartDate' => '2027-01-02',
+            'displayStartDate' => '2027-01-02T05:00:00.000Z',
         ]);
         \Yii::$app->db->createCommand()->update('submission_new_resources', [
             'is_reuse' => 1, 'source_resource_id' => '00000000-0000-4000-8000-000000001112',
             'public_note' => 'Synthetic print note', 'assigned_pages' => '10-12',
-            'folder_name' => $this->prefix . 'print-folder', 'position_in_folder' => 5, 'display_order' => 9,
+            'folder_name' => $this->prefix . 'print-folder', 'position_in_folder' => null, 'display_order' => 9,
         ], ['id' => $item['id']])->execute();
         \Yii::$app->db->createCommand()->insert('submission_folders', [
             'submission_id' => $item['submission_id'], 'folder_name' => $this->prefix . 'print-folder',
@@ -193,7 +194,7 @@ class Api110PublicationCest extends Api109FunctionalCest
         Assert::assertSame('10-12', $row['assigned_pages']);
         Assert::assertSame('2027-01-02', $row['start_visibility']);
         Assert::assertSame(1, (int)$row['use_visibility']);
-        Assert::assertSame(5, (int)$row['order']);
+        Assert::assertSame(999, (int)$row['order']);
         Assert::assertNotEmpty($row['folder_id']);
         Assert::assertSame(4, (int)\Yii::$app->db->createCommand(
             'SELECT position FROM course_folder_order WHERE offering_id = :offering AND folder_id = :folder',
