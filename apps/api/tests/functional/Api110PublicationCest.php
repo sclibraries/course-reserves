@@ -6,6 +6,8 @@ require_once __DIR__ . '/Api110PublicationSupport.php';
 
 class Api110PublicationCest extends Api109FunctionalCest
 {
+    protected $prefix = 'test-api110-';
+
     use Api110PublicationSupport;
 
     public function publishesOnlineEntryAndKeepsOnlyPendingEditsInClaimLists(FunctionalTester $I)

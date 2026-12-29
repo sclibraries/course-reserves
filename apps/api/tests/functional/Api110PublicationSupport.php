@@ -4,7 +4,6 @@ use PHPUnit\Framework\Assert;
 
 trait Api110PublicationSupport
 {
-    protected $prefix = 'test-api110-';
     private $courseId;
     private $offeringId;
     private $groupId;
